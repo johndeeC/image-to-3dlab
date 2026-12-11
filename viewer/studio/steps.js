@@ -5,7 +5,8 @@ import { followJob, plainError, statusUrlFor, jobEnd, copyDetails, logScroll } f
 import { freshSeed } from './create.js';
 import { finishDetailSettings } from './library.js';
 import { mountBrush, brushForm, brushStage, closeBrushStage } from './brush.js';
-import { moveLists, firstMove, moveListsHtml, moveImportHtml, moveLicence, moveFileProblem, moveImportFields } from './moves.js';
+import { moveLists, firstMove, moveListsHtml, moveImportHtml, moveLicence, moveFileProblem, moveImportFields,
+  moveMakerHtml, moveMakerProblem, moveMakerRequest, moveMakerProgress, moveSeconds, madeMove } from './moves.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fileName = (path) => path?.split('/').pop() ?? '';
@@ -30,7 +31,7 @@ export function textureSettings(settings) {
 }
 
 /** The body for the step the asset can take next. `ctx` has engines, presets, url(); for Animate
- *  also yourMoves and moveImport (what "Add your own move" allows). */
+ *  also yourMoves, moveImport (what "Add your own move" allows) and moveMaker ("Describe a move"). */
 export function stepBody(stepId, asset, ctx) {
   if (stepId === 'picture') {
     const another = asset.prompt
@@ -316,8 +317,44 @@ function movePicker(asset, ctx, cta) {
       <label class="field" data-tip="Bulky characters (armour, big shoulders) can hide their hands in their hips. This moves hanging arms outward a little; raised arms are left alone.">Arms away from body <output data-o="spread">0°</output><input type="range" data-k="spread" min="0" max="25" step="1" value="0"></label>
       <label class="check" data-tip="Loops (walk, run, sneak, strafe, idle) play on the spot, as a game's locomotion does; one-offs (jump, roll, kicks) keep their travel. Flip it if a loop slides away or a one-off should stay put."><input type="checkbox" data-k="inplace" ${stays ? 'checked' : ''}><span>In place <span class="hint">stays on the spot instead of moving forward. Each move picks its own default.</span></span></label>
     </details>
+    ${moveMakerHtml(ctx.moveMaker)}
     ${moveImportHtml(ctx.moveImport)}
     <button class="primary" data-run="animated">${cta}</button>`;
+}
+
+/** "Describe a move": ask the move maker for it, show how it is going, then let the page show the
+ *  new move under "Your moves", picked. Nothing is sent until there are words. */
+function wireMoveMaker(card, ctx) {
+  const form = card.querySelector('[data-mm="form"]');
+  const at = (key) => form?.querySelector(`[data-mm="${key}"]`);
+  const make = at('make');
+  if (!make) return;   // no move maker, or it is not installed: the form is only a pointer to Setup
+  const say = (text) => { at('say').textContent = text; };
+  const failed = (text) => { say(String(text || '').replace(/^./, (c) => c.toUpperCase())); make.disabled = false; at('cancel').hidden = true; };
+  at('seconds').oninput = () => { at('seconds-out').textContent = moveSeconds(at('seconds').value); };
+  make.onclick = async () => {
+    const asked = { words: at('words').value, seconds: at('seconds').value, repeats: at('repeats').checked,
+      inPlace: at('inplace').checked, tries: at('tries').value };
+    const problem = moveMakerProblem(asked, ctx.moveMaker);
+    if (problem) { say(problem); return; }
+    make.disabled = true;
+    say('Starting…');
+    ctx.onBusy?.(true);
+    try {
+      const start = await postStart('/api/moves', JSON.stringify(moveMakerRequest(asked)));
+      at('cancel').hidden = false;
+      at('cancel').onclick = () => { at('cancel').hidden = true; fetch(`/api/animate/${start.job_id}/cancel`, { method: 'POST' }).catch(() => {}); };
+      const final = await followJob(statusUrlFor('animate', start), { onUpdate: (update) => say(moveMakerProgress(update)) }).done;
+      ctx.onBusy?.(false);
+      const made = madeMove(final);
+      // done, or stopped part-way with a move already saved: either way the page shows what there is
+      if (made) { await ctx.onMoveAdded?.(made); return; }
+      failed(jobEnd(final).why);
+    } catch (error) {
+      ctx.onBusy?.(false);
+      failed(error.message);
+    }
+  };
 }
 
 /** "Add your own move": send the clip with what the person said about it, then let the page
@@ -361,6 +398,7 @@ export function wireStep(card, stepId, asset, ctx) {
     }
   });
   wireMoveImport(card, ctx);
+  wireMoveMaker(card, ctx);
   const speed = k('speed'), spread = k('spread'), engine = k('engine');
   if (speed) speed.oninput = () => { card.querySelector('[data-o="speed"]').textContent = `${Number(speed.value).toFixed(2)}×`; };
   if (spread) spread.oninput = () => { card.querySelector('[data-o="spread"]').textContent = `${spread.value}°`; };

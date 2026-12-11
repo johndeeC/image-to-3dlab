@@ -90,7 +90,7 @@ let assets = [];
 let filter = 'all', query = '', showHidden = false, limit = 30;
 let stageFilter = 'all', engineFilter = 'all', starredOnly = false, sortBy = 'newest';
 let current = null;
-let engines = [], presets = [], yourMoves = [], moveImport = null, recipes = null, frontBack = null, pictureEngines = [], busy = false, playNext = null;
+let engines = [], presets = [], yourMoves = [], moveImport = null, moveMaker = null, recipes = null, frontBack = null, pictureEngines = [], busy = false, playNext = null;
 let libraryReady = false;
 let libraryLoadToken = 0;
 let blenderReady = true;  // Finish and Split need Blender; the Finish step says so before anyone clicks
@@ -514,6 +514,7 @@ const ctx = {
   get presets() { return presets; },
   get yourMoves() { return yourMoves; },
   get moveImport() { return moveImport; },
+  get moveMaker() { return moveMaker; },
   get blenderReady() { return blenderReady; },
   get frontBack() { return frontBack; },
   get pictureEngines() { return pictureEngines; },
@@ -742,6 +743,7 @@ function readMoves(animate) {
   presets = animate?.installed ? animate.presets : [];
   yourMoves = animate?.installed ? animate.your_moves || [] : [];
   moveImport = animate?.installed ? animate.move_import || null : null;
+  moveMaker = animate?.installed ? animate.move_maker || null : null;
 }
 
 async function loadMoves() {

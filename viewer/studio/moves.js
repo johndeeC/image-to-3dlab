@@ -1,5 +1,6 @@
-// Moves in the Animate step: the two lists ("Ready-made moves" and "Your moves") and the form that
-// brings your own clip in. Pure: it builds the markup and checks the form; steps.js wires it up.
+// Moves in the Animate step: the two lists ("Ready-made moves" and "Your moves"), the form that
+// brings your own clip in, and "Describe a move", which asks the move maker for a new one.
+// Pure: it builds the markup and checks the forms; steps.js wires it up.
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // One of your moves is saved as <name>__<the time it was saved>; that id is also its clip's name.
@@ -93,4 +94,59 @@ export function moveImportHtml(options) {
       <label class="check"><input type="checkbox" data-mv="inplace"><span>In place <span class="hint">stays on the spot instead of moving forward.</span></span></label>
       <p class="hint" data-mv="say" role="status"></p>
       <button type="button" class="ghost" data-mv="add">Add move</button></div></details>`;
+}
+
+/** A length as the slider shows it: "4 s", "2.5 s". */
+export function moveSeconds(value) {
+  return `${Number(value)} s`;
+}
+
+/** Why the move can't be made yet, in words, or null. */
+export function moveMakerProblem(asked, maker) {
+  const words = (asked?.words || '').trim();
+  if (!words) return 'Describe the move first.';
+  const most = maker?.limits?.max_prompt;
+  if (most && words.length > most) return `That description is longer than ${most} characters.`;
+  return null;
+}
+
+/** What "Make move" sends: the server's own names for each thing asked. */
+export function moveMakerRequest({ words, seconds, repeats, inPlace, tries }) {
+  return { description: (words || '').trim().replace(/\s+/g, ' '), seconds: Number(seconds), tries: Number(tries),
+    repeats: !!repeats, in_place: !!inPlace };
+}
+
+/** The line shown while a move is being made: what is happening, and how far along. */
+export function moveMakerProgress({ event, percent } = {}) {
+  const words = event?.message || 'Working…';
+  return percent == null || percent >= 100 ? words : `${words} · ${Math.round(percent)}%`;
+}
+
+/** The move to pick once a job is done: the first one it made, or null. */
+export function madeMove(final) {
+  return (final?.moves || []).find((move) => move && move.id) || null;
+}
+
+/** "Describe a move": words in, a move out, made on this machine. '' when the server did not say
+ *  it has a move maker. Not installed: it says so, with the sizes, and points at Setup. Nothing is
+ *  ever downloaded from here. */
+export function moveMakerHtml(maker) {
+  const limits = maker?.limits;
+  if (!limits) return '';
+  if (!maker.installed) {
+    return `<details class="adv" data-mm="form"><summary>Describe a move</summary><div class="move-form">
+      <p class="hint" role="status">${esc(maker.not_installed)}</p>
+      <a class="ghost" href="./setup.html">Open Setup</a></div></details>`;
+  }
+  const count = Array.from({ length: limits.max_tries }, (_, i) => i + 1);
+  return `<details class="adv" data-mm="form"><summary>Describe a move</summary><div class="move-form">
+      <label class="field"><textarea data-mm="words" rows="2" maxlength="${esc(limits.max_prompt)}" aria-label="Describe a move" placeholder="a person waves hello with the right hand"></textarea>
+        <small class="hint">Who does what, in plain words. It makes people moving: a wave, a jump, a sword swing.</small></label>
+      <label class="field"><span>Length <output data-mm="seconds-out">${esc(moveSeconds(limits.default_seconds))}</output></span><input type="range" data-mm="seconds" min="${esc(limits.min_seconds)}" max="${esc(limits.max_seconds)}" step="0.5" value="${esc(limits.default_seconds)}"></label>
+      <label class="check"><input type="checkbox" data-mm="repeats"><span>${esc(maker.repeats.label)} <span class="hint">${esc(maker.repeats.hint)}</span></span></label>
+      <label class="check"><input type="checkbox" data-mm="inplace"><span>${esc(maker.in_place.label)} <span class="hint">${esc(maker.in_place.hint)}</span></span></label>
+      <label class="field"><span>Tries</span><select data-mm="tries">${count.map((n) => `<option value="${n}" ${n === limits.tries ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <small class="hint">Each try is saved as its own move in Your moves.</small></label>
+      <p class="hint" data-mm="say" role="status"></p>
+      <div class="row"><button type="button" class="ghost" data-mm="make">Make move</button><button type="button" class="ghost" data-mm="cancel" hidden>Cancel</button></div></div></details>`;
 }

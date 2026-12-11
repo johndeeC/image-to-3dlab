@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Describe a move** in the Animate step: type what happens ("a person waves hello with the
+  right hand"), pick a **Length** from 1 to 10 seconds, and press **Make move**. It is made on
+  your own machine and shows up under **Your moves**, picked and ready to animate. **Repeats**
+  is for a move that loops round and round, like a walk; **In place** keeps it on the spot;
+  **Tries** makes up to four, each saved as its own move. A move made here carries a licence
+  record of its own and is never "Not checked": it is recorded as commercial-conditional,
+  because the part that reads your words is Meta Llama 3 (see `docs/moves.md`). Needs the Move
+  maker, from Setup; until it is installed the step says so, with the sizes, and links there.
 - **Move maker** on the Setup page: NVIDIA Kimodo, which makes a move from a description. Setup
   names every download before you say yes: the move model (1.13 GB, NVIDIA Open Model License),
   the text reader (Meta Llama 3, 16.06 GB, Meta's own licence) and two small reader add-ons

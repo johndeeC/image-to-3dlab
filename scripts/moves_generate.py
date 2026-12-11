@@ -278,9 +278,9 @@ def main(argv: list[str] | None = None, load: Callable[[moves_api.MoveEngine, st
     parser.add_argument("--seconds", type=float, help="How long, in seconds (1 to 10). Default 4.")
     parser.add_argument("--tries", type=int, help="How many tries to make (1 to 4). Default 1.")
     parser.add_argument("--seed", type=int, help="Try 1's seed; try n uses seed + n - 1. Random if left out.")
-    parser.add_argument("--repeats", action="store_true",
-                        help="Loops round and round, like a walk. Leave off for a one-off like a jump.")
-    parser.add_argument("--in-place", action="store_true", help="Stays on the spot instead of moving forward.")
+    # the studio's own hints, word for word
+    parser.add_argument("--repeats", action="store_true", help=moves_api.REPEATS_HINT)
+    parser.add_argument("--in-place", action="store_true", help=moves_api.IN_PLACE_HINT)
     parser.add_argument("--steps", type=int, help="How many passes the model takes (10 to 200). Default 100.")
     parser.add_argument("--name", help="A name for the move. Default: taken from the description.")
     parser.add_argument("--out", type=Path, help="Your moves folder to save into. Default: output/moves/.")
