@@ -92,7 +92,7 @@ STUDIO_ONLY = {
     "api/animate/play": "via create / continue_asset", "api/rig/rebind": "re-rigs from the Steps panel",
     "api/generate/*/cancel": "via cancel_run", "api/finish/*/cancel": "via cancel_run",
     "api/props/*/cancel": "via cancel_run", "api/image/*/cancel": "via cancel_run",
-    "api/animate/*/cancel": "via cancel_run", "api/rig/rebind/*/cancel": "via cancel_run",
+    "api/rig/rebind/*/cancel": "via cancel_run",
 }
 # Server actions the tools below call.
 USED = {"api/chains", "api/chains/*/cancel", "api/setup/*/download", "api/reveal", "api/roblox-export", "api/bug-report", "api/usage",
@@ -102,7 +102,7 @@ USED = {"api/chains", "api/chains/*/cancel", "api/setup/*/download", "api/reveal
         "api/graphs", "api/graphs/check", "api/graphs/*/run", "api/graph-runs/*/cancel",
         "api/sound", "api/sound/*/keep", "api/sound/*/cancel", "api/sounds/*/set", "api/footsteps",
         "api/sound/layers/split", "api/sound/layers/add", "api/sound/layers/save",
-        "api/animate/moves/import",
+        "api/animate/moves/import", "api/moves", "api/animate/*/cancel",
         "api/voice", "api/voice/join", "api/music"}
 
 
@@ -934,6 +934,62 @@ def list_moves(studio: Studio) -> dict[str, Any]:
               "licence": m.get("licence"), "licence_checked": bool(m.get("checked"))}
              for m in payload.get("your_moves") or []]
     return {"installed": True, "default": first_move(payload["presets"]), "moves": ready + yours}
+
+
+MOVE_LICENCE_NOTE = ("A move made here is recorded as commercial-conditional: its text reader is Meta Llama 3, "
+                     "whose licence asks for a \"Built with Meta Llama 3\" credit. Played on a character of "
+                     "another licence class, it makes that character's record unverified. Tell the user.")
+
+
+def make_move(studio: Studio, *, description: str, seconds: float | None = None, repeats: bool | None = None,
+              in_place: bool | None = None, tries: int | None = None, seed: int | None = None,
+              name: str | None = None) -> dict[str, Any]:
+    """Start the move maker on a description. Each try lands in the user's own moves.
+    Never downloads the engine."""
+    body: dict[str, Any] = {"description": description}
+    for key, value in (("seconds", seconds), ("repeats", repeats), ("in_place", in_place), ("tries", tries),
+                       ("seed", seed), ("name", name)):
+        if value is not None:
+            body[key] = value
+    started = studio.post_json("api/moves", body)
+    return {"job_id": started["job_id"], "seed": started.get("seed"), "tries": started.get("tries"),
+            "seconds": started.get("seconds"), "repeats": started.get("repeats"), "in_place": started.get("in_place"),
+            "next": "Takes about half a minute: move_status(job_id, wait_seconds=50) until done. Each try is then "
+                    "one of the user's own moves (list_moves)."}
+
+
+def move_status(studio: Studio, *, job_id: str, wait_seconds: int = 0, cancel: bool = False,
+                sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """A make_move job: where it is and each move made so far, waiting up to `wait_seconds` for it to
+    end. `cancel` stops it; moves it already made are kept."""
+    if not re.fullmatch(r"[0-9a-f]{32}", str(job_id)):
+        raise StudioError("job_id is the 32-character id make_move gave you.")
+    if studio.get(f"api/animate/{job_id}/status").get("kind") != "make-move":
+        raise StudioError("That job is not a make_move job. run_status follows a rig or an animation.")
+    if cancel:
+        studio.post_json(f"api/animate/{job_id}/cancel", {})
+    deadline = time.monotonic() + max(0, min(int(wait_seconds), 50))
+    while True:
+        job = studio.get(f"api/animate/{job_id}/status")
+        if job.get("status") in {"done", "error", "cancelled"} or time.monotonic() >= deadline:
+            break
+        sleep(5)
+    event = job.get("last_event") or {}
+    made = [{"id": m.get("id"), "label": m.get("label"), "seconds": m.get("seconds"), "seed": m.get("seed"),
+             "list": YOURS, "licence": m.get("licence"), "licence_checked": bool(m.get("checked"))}
+            for m in job.get("moves") or []]
+    out = {"job_id": job_id, "status": job.get("status"), "description": job.get("description"),
+           "message": event.get("message"), "percent": event.get("overall_pct"), "moves": made,
+           "repeats": job.get("repeats"), "in_place": job.get("in_place")}
+    if job.get("status") == "error":
+        out["error"] = event.get("message")
+        if event.get("needs_setup"):
+            out["next"] = ('The move maker is not installed. install_backend("move-maker") names what it fetches '
+                           "and asks the user first; start nothing without their yes.")
+    elif job.get("status") == "done":
+        out["next"] = 'Play one on a rigged character: continue_asset(asset_id, up_to="animated", move=<its id>).'
+        out["tell_user"] = MOVE_LICENCE_NOTE
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def pick_move(studio: Studio, move: str | None) -> str | None:
@@ -1780,7 +1836,8 @@ version of a character. Skins: make_skin(asset_id, change="make the skirt gold")
 finished Pixal3D model's own pictures; show each to the user (skin_picture) and approve or redo, front
 then back; build_skin then repaints the same model (same mesh, so the rig and moves still fit).
 Moves: list_moves shows the ready-made ones and the user's own. import_move brings in a Kimodo clip
-the user has, with the licence the user states; never state a licence for them.
+the user has, with the licence the user states; never state a licence for them. make_move makes a new one
+from a description ("a person waves with the right hand"), then move_status; it lands in the user's own moves.
 Never download model weights without the user's explicit yes (install_backend asks first).
 If status shows usage_counts.ask_user, put that question to the user; if they say yes, record it with
 usage_counts(user_said_yes=true). Never answer it for them. Only the user can turn sharing on or off, on the
@@ -1840,6 +1897,32 @@ def build_server(studio: Studio | None = None):
         return safe(lambda: import_move(studio, clip_path=clip_path, name=name, licence=licence,
                                         where_from=where_from, description=description, repeats=repeats,
                                         in_place=in_place))
+
+    @server.tool(name="make_move", structured_output=False)
+    def tool_make_move(description: str, seconds: float | None = None, repeats: bool | None = None,
+                       in_place: bool | None = None, tries: int | None = None, seed: int | None = None,
+                       name: str | None = None):
+        """Make a new animation move from a description, on this machine (the "Move maker": NVIDIA Kimodo).
+        description: who does what, plainly: "a person waves hello with the right hand", "a person jumps up and
+        lands". Humanoid moves only. seconds: 1 to 10 (default 4). repeats: true for a move that loops round and
+        round, like a walk; leave it off for a one-off like a jump. in_place: true to stay on the spot instead of
+        moving forward. tries: 1 to 4 (default 1); each try becomes one of the user's own moves, and try n uses
+        seed + n - 1. name: what to call it (default: taken from the description).
+        Needs the "move-maker" engine (list_engines); if it is missing this says so and downloads nothing:
+        install_backend("move-maker") names what it fetches (17.5 GB; its text reader, Meta Llama 3, is gated and
+        needs Meta's go-ahead on the user's Hugging Face account) and asks the user first.
+        About half a minute. Then move_status(job_id) to wait; the moves it lists play with
+        continue_asset(asset_id, up_to="animated", move=<id>)."""
+        return safe(lambda: make_move(studio, description=description, seconds=seconds, repeats=repeats,
+                                      in_place=in_place, tries=tries, seed=seed, name=name))
+
+    @server.tool(name="move_status", structured_output=False)
+    def tool_move_status(job_id: str, wait_seconds: int = 0, cancel: bool = False):
+        """Status of a make_move job; waits up to wait_seconds (max 50) for it to end. Answers each move made so
+        far (its id, name, length and licence) and, when done, what to tell the user about its licence: a move made
+        here is commercial-conditional, because its text reader is Meta Llama 3. cancel=true stops the job; moves
+        it already made are kept."""
+        return safe(lambda: move_status(studio, job_id=job_id, wait_seconds=wait_seconds, cancel=cancel))
 
     @server.tool(name="options", structured_output=False)
     def tool_options():

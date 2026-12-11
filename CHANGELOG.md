@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (1 to 10 seconds), how many tries, a seed, and whether it repeats or stays in place. Each try
   is saved into Your moves with its own record. It runs on Metal in about 4 seconds a move
   once loaded, falls back to the processor with a plain note, and never downloads anything.
+- Agents can make a move: `make_move(description="a person waves hello with the right hand")`,
+  then `move_status`. Each try lands in Your moves. If the Move maker is not installed the tool
+  says so and downloads nothing. The studio's API: `POST /api/moves`, `GET /api/moves/defaults`;
+  a move being made is followed and cancelled like any Animate job, and other heavy jobs wait.
 - **Your moves** in the Animate step: bring your own move clip and play it on a rigged
   character, the same way as a ready-made one. The step now shows two lists, **Ready-made
   moves** and **Your moves** (hidden until you have one). **Add your own move** takes a Kimodo

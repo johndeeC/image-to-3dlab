@@ -166,7 +166,7 @@ def test_the_server_registers_every_tool():
 
     server = ms.build_server(ms.Studio("http://127.0.0.1:8777", http=FakeHttp(), start=lambda: None))
     names = {t.name for t in asyncio.run(server.list_tools())}
-    assert names == {"status", "list_engines", "list_moves", "import_move", "create", "continue_asset", "run_status", "cancel_run",
+    assert names == {"status", "list_engines", "list_moves", "import_move", "make_move", "move_status", "create", "continue_asset", "run_status", "cancel_run",
                      "list_assets", "list_versions", "options", "preview", "open_in_studio", "install_backend", "blender_helpers",
                      "model_info", "show_in_folder", "export_roblox", "report_bug", "make_skin", "skin_status", "skin_picture",
                      "approve_skin_picture", "redo_skin_picture", "build_skin", "cancel_skin", "export_skins",
@@ -1790,3 +1790,104 @@ def test_a_refusal_from_the_studio_reaches_the_agent_in_its_words():
 def test_a_layered_sound_says_so_in_the_list():
     assert ms.sound_summary({"id": "a__20261120-101500", "file": "sounds/a__20261120-101500/sound.wav", "layers": 3})["layers"] == 3
     assert "layers" not in ms.sound_summary({"id": "a", "file": "sounds/a/sound.wav", "layers": 0})
+
+
+# --------------------------------------------------------------------------- the move maker
+MOVE_JOB = "c" * 32
+
+
+class MoveHttp:
+    """The studio's move maker door, as an agent's tool sees it."""
+
+    def __init__(self, error=None, status="done", kind="make-move", needs_setup=False):
+        self.calls, self.error, self.status, self.kind, self.needs_setup = [], error, status, kind, needs_setup
+
+    def get(self, url, params=None, timeout=None):
+        self.calls.append(("GET", url.split("8777/", 1)[1], params))
+        made = [{"number": 1, "seed": 7, "id": "waves-hello__20261211-131430", "label": "Waves hello", "seconds": 3.0,
+                 "frames": 90, "licence": "NVIDIA Open Model License (move model) + Meta Llama 3 Community License "
+                                          "(text reader)", "checked": True, "took": 4.2}]
+        if self.status == "error":
+            event = {"phase": "error", "message": "The move maker is not set up yet. Missing: the move model (1.13 GB). "
+                                                  "Open Setup to download it (17.5 GB in all).",
+                     **({"needs_setup": True} if self.needs_setup else {})}
+            made = []
+        elif self.status == "done":
+            event = {"phase": "done", "overall_pct": 100, "message": 'Made "Waves hello". It is in Your moves.'}
+        else:
+            event, made = {"phase": "making", "overall_pct": 40.0, "message": "Making the move"}, []
+        return Response(200, {"status": self.status, "kind": self.kind, "last_event": event, "log_tail": "",
+                              "description": "a person waves hello", "seconds": 3.0, "seed": 7, "tries": 1,
+                              "repeats": False, "in_place": False, "moves": made})
+
+    def post(self, url, json=None, files=None, timeout=None):
+        self.calls.append(("POST", url.split("8777/", 1)[1], json))
+        if self.error:
+            return Response(*self.error)
+        if url.endswith("/cancel"):
+            self.status = "cancelled"
+            return Response(202, {"job_id": MOVE_JOB, "status": "cancelling"})
+        return Response(202, {"job_id": MOVE_JOB, "kind": "make-move", "seed": json.get("seed", 7),
+                              "tries": json.get("tries", 1), "seconds": json.get("seconds", 4.0),
+                              "repeats": bool(json.get("repeats")), "in_place": bool(json.get("in_place")),
+                              "engine": "kimodo"})
+
+
+def test_make_move_sends_what_was_asked_in_the_studios_own_words():
+    http = MoveHttp()
+    out = ms.make_move(sound_studio(http), description="a person waves hello", seconds=3, repeats=True, tries=2,
+                       seed=7, name="Wave")
+    assert http.calls == [("POST", "api/moves", {"description": "a person waves hello", "seconds": 3, "repeats": True,
+                                                 "tries": 2, "seed": 7, "name": "Wave"})]
+    assert out["job_id"] == MOVE_JOB and out["tries"] == 2 and out["repeats"] is True and out["in_place"] is False
+    assert "move_status" in out["next"] and "list_moves" in out["next"]
+    # left out, the length, the tries and the seed are the studio's to choose
+    http = MoveHttp()
+    ms.make_move(sound_studio(http), description="a person jumps")
+    assert http.calls[0][2] == {"description": "a person jumps"}
+
+
+def test_a_missing_move_maker_or_a_refusal_reaches_the_agent_in_words():
+    http = MoveHttp(error=(503, {"error": "The move maker is not set up yet. Missing: the text reader (Meta Llama 3) "
+                                          "(16.06 GB). Open Setup to download it (17.5 GB in all).",
+                                 "needs_setup": True}))
+    with pytest.raises(ms.StudioError, match=r"not set up yet.*17.5 GB"):
+        ms.make_move(sound_studio(http), description="a person waves hello")
+    assert [c[1] for c in http.calls] == ["api/moves"]           # no install was started on the agent's behalf
+    http = MoveHttp(error=(422, {"error": "the move maker makes moves from 1 to 10 seconds long"}))
+    with pytest.raises(ms.StudioError, match="from 1 to 10 seconds long"):
+        ms.make_move(sound_studio(http), description="a person waves hello", seconds=60)
+
+
+def test_move_status_lists_each_move_and_what_to_tell_the_user_about_its_licence():
+    http = MoveHttp()
+    out = ms.move_status(sound_studio(http), job_id=MOVE_JOB)
+    assert out["status"] == "done" and out["percent"] == 100 and out["description"] == "a person waves hello"
+    (move,) = out["moves"]
+    assert move["id"] == "waves-hello__20261211-131430" and move["list"] == "yours" and move["licence_checked"] is True
+    assert "Meta Llama 3" in move["licence"] and move["seed"] == 7 and move["seconds"] == 3.0
+    assert 'up_to="animated"' in out["next"] and "move=" in out["next"]
+    assert "commercial-conditional" in out["tell_user"] and "Built with Meta Llama 3" in out["tell_user"]
+    assert "unverified" in out["tell_user"]
+    assert {c[1] for c in http.calls} == {f"api/animate/{MOVE_JOB}/status"}
+
+
+def test_move_status_waits_while_it_runs_and_can_cancel():
+    http, naps = MoveHttp(status="running"), []
+    out = ms.move_status(sound_studio(http), job_id=MOVE_JOB, wait_seconds=0, sleep=naps.append)
+    assert out["status"] == "running" and out["message"] == "Making the move" and out["percent"] == 40.0
+    assert "tell_user" not in out and "next" not in out and naps == []
+    out = ms.move_status(sound_studio(http), job_id=MOVE_JOB, cancel=True)
+    assert ("POST", f"api/animate/{MOVE_JOB}/cancel", {}) in http.calls and out["status"] == "cancelled"
+
+
+def test_move_status_points_at_setup_when_the_engine_is_missing_and_refuses_other_jobs():
+    out = ms.move_status(sound_studio(MoveHttp(status="error", needs_setup=True)), job_id=MOVE_JOB)
+    assert out["status"] == "error" and "not set up yet" in out["error"]
+    assert 'install_backend("move-maker")' in out["next"] and "asks the user first" in out["next"]
+    with pytest.raises(ms.StudioError, match="32-character id"):
+        ms.move_status(sound_studio(MoveHttp()), job_id="../../etc")
+    http = MoveHttp(kind="rig")
+    with pytest.raises(ms.StudioError, match="not a make_move job"):
+        ms.move_status(sound_studio(http), job_id=MOVE_JOB, cancel=True)
+    assert not any(c[0] == "POST" for c in http.calls)           # someone's rig is never cancelled by mistake

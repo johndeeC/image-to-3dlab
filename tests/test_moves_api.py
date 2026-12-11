@@ -7,14 +7,18 @@ temp directory, shaped like the Hugging Face cache.
 from __future__ import annotations
 
 import dataclasses
+import json
 import sys
+import textwrap
+import threading
 from pathlib import Path
 
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-sys.path[:0] = [str(REPO / "viewer")]
+sys.path[:0] = [str(REPO / "viewer"), str(REPO / "scripts")]
 
+import autorig_api
 import moves_api as api
 
 from image_to_3dlab import moves
@@ -275,3 +279,166 @@ def test_a_missing_engine_is_said_with_its_sizes_and_points_at_setup(monkeypatch
     words = told["not_installed"]
     assert "not installed" in words and "Setup" in words and "17.5 GB" in words
     assert "Meta Llama 3, 16.1 GB" in words and "Hugging Face" in words
+
+
+# ----------------------------------------------------------------- the job
+
+def manager_in(tmp_path: Path) -> autorig_api.AnimateJobManager:
+    return autorig_api.AnimateJobManager(tmp_path / "output" / "animate", activity_root=tmp_path / "output")
+
+
+def runner_that_prints(tmp_path: Path, lines: list[str], code: int = 0, wait: bool = False) -> list[str]:
+    """A command that stands in for the runner: prints these lines, then ends (or waits to be stopped)."""
+    script = tmp_path / "stand_in.py"
+    script.write_text(textwrap.dedent(f"""
+        import sys, time
+        for line in {lines!r}:
+            print(line, flush=True)
+        {"time.sleep(60)" if wait else ""}
+        sys.exit({code})
+    """))
+    return [sys.executable, str(script)]
+
+
+def test_the_command_runs_the_runner_in_the_engines_own_environment(tmp_path):
+    request = api.clean_request({"description": WAVE, "seconds": 3, "tries": 2, "seed": 7, "repeats": True})
+    command = api.build_command(request, tmp_path / "moves")
+    assert command[0] == str(ENGINE.python) and command[1] == str(REPO / "scripts" / "moves_generate.py")
+    assert command[2:] == ["--engine", "kimodo", "--description", WAVE, "--seconds", "3.0", "--tries", "2",
+                           "--seed", "7", "--steps", "100", "--name", "Waves hello with the right hand",
+                           "--out", str(tmp_path / "moves"), "--tool", "studio: Describe a move", "--repeats"]
+    stays = api.build_command({**request, "repeats": False, "in_place": True}, tmp_path, tool=api.AGENT_TOOL)
+    assert stays[-3:] == ["--tool", "agent: make_move", "--in-place"]
+
+
+def test_the_runner_itself_takes_every_argument_the_command_passes(tmp_path, monkeypatch):
+    """The real runner, parsing the real command: a flag one side renamed fails here, not minutes in."""
+    import moves_generate
+
+    request = api.clean_request({"description": WAVE, "seconds": 3, "tries": 2, "seed": 7, "repeats": True,
+                                 "in_place": True, "steps": 40, "name": "Big wave"})
+    seen = {}
+
+    def stop_here(raw, engine):
+        seen.update(raw)
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(moves_generate.moves_api, "clean_request", stop_here)
+    with pytest.raises(SystemExit, match="stop here"):
+        moves_generate.main(api.build_command(request, tmp_path)[2:])
+    assert seen == {"description": WAVE, "seconds": 3.0, "tries": 2, "seed": 7, "repeats": True, "in_place": True,
+                    "steps": 40, "name": "Big wave"}
+
+
+def test_only_the_runners_own_lines_are_events():
+    assert api.read_event('{"event":"step","number":1,"step":3,"total":100}') == {"event": "step", "number": 1,
+                                                                                  "step": 3, "total": 100}
+    for chatter in ("Loading weights", "{not json", '{"no":"event"}', "[1, 2]", ""):
+        assert api.read_event(chatter) is None
+
+
+def test_progress_reads_as_how_far_along_and_what_is_happening():
+    assert api.progress_of({"event": "loading"}, 1) == {"phase": "loading", "overall_pct": 2,
+                                                        "message": "Loading the move maker"}
+    assert api.progress_of({"event": "note", "note": api.NO_METAL}, 1)["message"] == api.NO_METAL
+    one = api.progress_of({"event": "step", "number": 1, "step": 50, "total": 100}, 1)
+    assert one == {"phase": "making", "overall_pct": 54.5, "message": "Making the move"}
+    second = api.progress_of({"event": "step", "number": 2, "step": 100, "total": 100}, 2)
+    assert second == {"phase": "making", "overall_pct": 99.0, "message": "Making try 2 of 2"}
+    saved = api.progress_of({"event": "move", "number": 1, "label": "Wave"}, 2)
+    assert saved == {"phase": "saved", "overall_pct": 54.5, "message": "Saved: Wave"}
+    assert api.progress_of({"event": "problem", "number": 2, "error": "Try 2: dropped."}, 2) \
+        == {"phase": "problem", "message": "Try 2: dropped."}
+    assert api.progress_of({"event": "done", "moves": 2}, 2) is None
+    assert api.made_words([{"label": "Wave"}]) == 'Made "Wave". It is in Your moves.'
+    assert api.made_words([{}, {}]) == "Made 2 moves. They are in Your moves."
+
+
+def test_a_job_is_an_animate_job_so_only_one_heavy_thing_runs(tmp_path):
+    manager = manager_in(tmp_path)
+    job = api.create_job({"description": WAVE, "seed": 3}, manager=manager, by_agent=True)
+    assert job.kind == "make-move" and manager.busy() and manager.get(job.id) is job
+    assert job.directory == tmp_path / "output" / "moves" / ".jobs" / job.id and job.directory.is_dir()
+    (command, cwd), = job.commands
+    assert cwd == REPO and command[-2:] == ["--tool", "agent: make_move"]
+    assert command[command.index("--out") + 1] == str(tmp_path / "output" / "moves")
+    told = api.status_payload(job)
+    assert told["status"] == "queued" and told["kind"] == "make-move" and told["moves"] == []
+    assert told["description"] == WAVE and told["seed"] == 3 and told["tries"] == 1
+    with pytest.raises(RuntimeError, match="already running"):
+        api.create_job({"description": WAVE}, manager=manager)
+    with pytest.raises(RuntimeError, match="already running"):          # ...and a rig or a retarget waits too
+        manager.create_rig("knight.glb", b"glb", None, "uploaded")
+    with pytest.raises(ValueError, match="describe the move first"):
+        api.create_job({}, manager=manager)
+    # a job's folder is never listed as a move
+    assert moves.list_moves(tmp_path / "output" / "moves") == []
+
+
+def test_a_job_passes_on_progress_and_each_move_as_it_lands(tmp_path):
+    manager = manager_in(tmp_path)
+    job = api.create_job({"description": WAVE, "tries": 2, "seed": 3}, manager=manager)
+    move = {"event": "move", "number": 1, "seed": 3, "id": "wave__20261211-120000", "label": "Wave", "seconds": 4.0,
+            "frames": 120, "licence": "NVIDIA", "checked": True, "took": 4.1}
+    lines = ['{"event":"loading","engine":"kimodo","device":"mps"}', "some library chatter",
+             '{"event":"step","number":1,"step":100,"total":100}', json.dumps(move),
+             json.dumps({**move, "number": 2, "seed": 4, "id": "wave-2__20261211-120005", "label": "Wave 2"}),
+             '{"event":"done","moves":2}']
+    api.run_job(job, manager, runner_that_prints(tmp_path, lines))
+    assert job.status == "done" and not manager.busy()
+    assert [m["id"] for m in job.moves] == ["wave__20261211-120000", "wave-2__20261211-120005"]
+    phases = [event["phase"] for event in job.events]
+    assert phases == ["queued", "loading", "making", "saved", "saved", "done"]
+    done = job.events[-1]
+    assert done["overall_pct"] == 100 and done["message"] == "Made 2 moves. They are in Your moves."
+    assert [m["label"] for m in done["moves"]] == ["Wave", "Wave 2"] and done["kind"] == "make-move"
+    told = api.status_payload(job)
+    assert told["status"] == "done" and told["last_event"] is done and len(told["moves"]) == 2
+    assert "some library chatter" in told["log_tail"] and '"event"' not in told["log_tail"]
+    assert not (job.directory / "pid").exists()
+    # the next job clears this one's folder
+    after = api.create_job({"description": WAVE}, manager=manager)
+    assert not job.directory.exists() and after.directory.is_dir()
+
+
+def test_a_job_that_made_nothing_ends_with_the_runners_own_reason(tmp_path):
+    manager = manager_in(tmp_path)
+    job = api.create_job({"description": WAVE}, manager=manager)
+    lines = ['{"event":"loading"}', '{"event":"problem","number":1,"error":"Try 1: it came out the wrong shape."}',
+             "No try came out as a move. Try other words, or another length."]
+    api.run_job(job, manager, runner_that_prints(tmp_path, lines, code=1))
+    assert job.status == "error" and not manager.busy()
+    assert job.events[-1]["phase"] == "error" and job.events[-1]["message"] == "Try 1: it came out the wrong shape."
+    crashed = api.create_job({"description": WAVE}, manager=manager)
+    api.run_job(crashed, manager, runner_that_prints(tmp_path, ["Traceback", "RuntimeError: MPS backend out of memory"],
+                                                    code=1))
+    assert crashed.events[-1]["message"] == "RuntimeError: MPS backend out of memory"
+    assert "Traceback" in crashed.events[-1]["log_tail"]
+
+
+def test_a_missing_engine_ends_the_job_pointing_at_setup_and_starts_nothing(tmp_path, monkeypatch):
+    manager = manager_in(tmp_path)
+    engine = dataclasses.replace(ENGINE, environment=tmp_path / "none")
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    job = api.create_job({"description": WAVE}, engine, manager=manager)
+    api.run_job(job, manager)
+    assert job.status == "error" and job.process is None and not manager.busy()
+    last = job.events[-1]
+    assert last["needs_setup"] is True and last["setup_id"] == "move-maker" and "17.5 GB" in last["message"]
+
+
+def test_a_job_can_be_cancelled_and_keeps_what_it_made(tmp_path):
+    manager = manager_in(tmp_path)
+    job = api.create_job({"description": WAVE, "tries": 2}, manager=manager)
+    move = {"event": "move", "number": 1, "id": "wave__20261211-120000", "label": "Wave"}
+    worker = threading.Thread(target=api.run_job,
+                              args=(job, manager, runner_that_prints(tmp_path, [json.dumps(move)], wait=True)))
+    worker.start()
+    for _ in range(500):
+        if job.moves:
+            break
+        threading.Event().wait(0.01)
+    autorig_api.cancel_job(job)
+    worker.join(timeout=20)
+    assert not worker.is_alive() and job.status == "cancelled" and not manager.busy()
+    assert job.events[-1]["message"] == "Cancelled" and [m["id"] for m in job.events[-1]["moves"]] == [move["id"]]

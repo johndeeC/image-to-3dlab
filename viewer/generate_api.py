@@ -42,6 +42,7 @@ import hf_api
 import image_api
 import kits_api
 import model_info_api
+import moves_api
 import music_api
 import notices_api
 import preview_api
@@ -1604,7 +1605,7 @@ BUSY_WORDS = {
     "setup": "setup is running", "generate": "a generation is running",
     "image": "a picture is being made", "finish": "a model is being finished",
     "props": "a prop sheet is baking", "rebind": "a rig rebind is running",
-    "animate": "an auto-rig or animation is running",
+    "animate": "an auto-rig, an animation or the move maker is running",
     "skin": "a skin is being made", "sound": "a sound is being made",
 }
 
@@ -3131,6 +3132,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parts == ["api", "animate", "moves", "import"]:
             self._import_move()
             return
+        if parts == ["api", "moves"]:
+            self._create_move_job()
+            return
         if len(parts) == 4 and parts[:2] == ["api", "animate"] and parts[3] == "cancel":
             job = ANIMATE_JOBS.get(parts[2])
             if job is None:
@@ -4271,6 +4275,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parts == ["api", "music", "defaults"]:
             self._send_json(200, music_api.defaults_payload())
             return
+        if parts == ["api", "moves", "defaults"]:
+            self._send_json(200, moves_api.defaults_payload())
+            return
         if parts == ["api", "sound", "kept"]:
             self._send_json(200, {"base": "/output/", "sounds": sound_api.kept_sounds(OUTPUT_ROOT)})
             return
@@ -4361,6 +4368,7 @@ class Handler(SimpleHTTPRequestHandler):
                                       "presets": animate_presets(),
                                       "your_moves": animate_your_moves(OUTPUT_ROOT / "moves"),
                                       "move_import": moves_library.options_payload(),
+                                      "move_maker": moves_api.defaults_payload(),
                                       "aliases": animate_aliases(),
                                       "installed": autorig_installed()})
             except Exception as exc:
@@ -4375,7 +4383,8 @@ class Handler(SimpleHTTPRequestHandler):
                 self._stream_events(job)
                 return
             if parts[3] == "status":
-                self._send_json(200, animate_status_payload(job))
+                self._send_json(200, moves_api.status_payload(job) if job.kind == moves_api.JOB_KIND
+                                else animate_status_payload(job))
                 return
         if parts == ["api", "props", "tools"]:
             self._send_json(200, props_tools_payload())
@@ -4705,6 +4714,49 @@ class Handler(SimpleHTTPRequestHandler):
             return
         self._send_json(200, made)
 
+    def _create_move_job(self) -> None:
+        """Start the move maker: {description, seconds?, tries?, seed?, repeats?, in_place?, steps?,
+        name?}. Each try lands in Your moves. It is an Animate job: status, events and cancel are
+        the Animate ones (`/api/animate/<id>/...`), and it waits for any other heavy job. Never
+        downloads: with the engine missing it answers 503 and points at Setup."""
+        try:
+            payload = self._small_json(16 * 1024)
+        except ValueError as exc:
+            self._send_json(400, {"error": f"could not read the request: {exc}"})
+            return
+        try:
+            engine = moves_api.pick_engine(str(payload.get("engine") or "") or None)
+            moves_api.clean_request(payload, engine)     # a bad request is refused before "busy" or "not set up"
+        except ValueError as exc:
+            self._send_json(422, {"error": str(exc)})
+            return
+        try:
+            moves_api.check_ready(engine)
+        except moves_api.MissingMoveMaker as exc:
+            self._send_json(503, {"error": str(exc), "needs_setup": True, "missing": exc.missing,
+                                  "setup_id": engine.setup_id, "download_size": engine.size})
+            return
+        waiting = busy_reason("animate")
+        if waiting:
+            self._send_json(409, {"error": waiting})
+            return
+        by_agent = usage_api.source_of(self.headers.get(usage_api.CLIENT_HEADER)) == usage_api.AGENT
+        try:
+            job = moves_api.start(payload, engine, manager=ANIMATE_JOBS, by_agent=by_agent)
+        except ValueError as exc:
+            self._send_json(422, {"error": str(exc)})
+            return
+        except RuntimeError as exc:
+            self._send_json(409, {"error": f"{exc}; wait for it to finish"})
+            return
+        self._send_json(202, {
+            "job_id": job.id, "kind": job.kind, "seed": job.request["seed"], "tries": job.request["tries"],
+            "seconds": job.request["seconds"], "repeats": job.request["repeats"],
+            "in_place": job.request["in_place"], "engine": engine.id,
+            "events_url": f"/api/animate/{job.id}/events",
+            "status_url": f"/api/animate/{job.id}/status",
+        })
+
     def _create_animate_play(self) -> None:
         """Play a move on a rigged model: JSON {model, preset, arm_spread, speed}. `preset` is a
         ready-made move's id or one of your moves'."""
@@ -4755,7 +4807,7 @@ class Handler(SimpleHTTPRequestHandler):
                 self._send_json(409, {"error": "a prop sheet is baking; wait for it to finish"})
                 return
             if _animate_running():
-                self._send_json(409, {"error": "an auto-rig or animation is running; wait for it to finish"})
+                self._send_json(409, {"error": f"{BUSY_WORDS['animate']}; wait for it to finish"})
                 return
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 768 * 1024 * 1024:

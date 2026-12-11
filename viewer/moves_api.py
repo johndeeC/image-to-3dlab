@@ -25,9 +25,14 @@ Limits refuse and never clip, as everywhere else. One seed per batch: try n uses
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
+import shutil
+import subprocess
 import sys
+import threading
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -455,3 +460,186 @@ def defaults_payload(engine: MoveEngine = KIMODO) -> dict[str, Any]:
         "license": {"name": profile.license_name, "url": profile.license_url,
                     "classification": profile.classification},
     }
+
+
+# ----------------------------------------------------------------------------- the job
+#
+# Making a move is an Animate job (`autorig_api.ANIMATE_JOBS`): the same one-at-a-time rule as a
+# rig or a retarget, and the same status, events and cancel (`/api/animate/<id>/...`). Only what
+# it runs differs. `autorig_api` is imported inside these functions, never at the top: the
+# runner imports this module from the engine's own environment, which has none of the studio's.
+
+JOB_KIND = "make-move"
+JOBS_FOLDER = ".jobs"              # output/moves/.jobs/<id>/: a job's log and pid file; never a move
+LOAD_SECONDS = 20.0                # measured: the text reader and the move model, from disk
+TRY_SECONDS = 5.0                  # ...and one 4 second move at 100 steps on Metal
+LOADED_PCT = 10                    # how far along the bar is once the models are in
+STUDIO_TOOL, AGENT_TOOL = "studio: Describe a move", "agent: make_move"
+
+
+def build_command(request: dict[str, Any], out: Path, engine: MoveEngine = KIMODO,
+                  tool: str = STUDIO_TOOL) -> list[str]:
+    """The runner's argument list, as a pure function so a test can read it without a model."""
+    command = [str(engine.python), str(RUNNER), "--engine", engine.id,
+               "--description", request["prompt"], "--seconds", str(request["seconds"]),
+               "--tries", str(request["tries"]), "--seed", str(request["seed"]),
+               "--steps", str(request["steps"]), "--name", request["label"],
+               "--out", str(out), "--tool", tool]
+    if request["repeats"]:
+        command.append("--repeats")
+    if request["in_place"]:
+        command.append("--in-place")
+    return command
+
+
+def read_event(line: str) -> dict[str, Any] | None:
+    """One line the runner printed, as an event; None for ordinary chatter."""
+    text = line.strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        event = json.loads(text)
+    except ValueError:
+        return None
+    return event if isinstance(event, dict) and isinstance(event.get("event"), str) else None
+
+
+def progress_of(event: dict[str, Any], tries: int) -> dict[str, Any] | None:
+    """What a runner event means for the progress card: how far along, and a line to show.
+    None for an event that changes neither."""
+    kind, number = event.get("event"), int(event.get("number") or 1)
+    which = f"try {number} of {tries}" if tries > 1 else "the move"
+    if kind == "loading":
+        return {"phase": "loading", "overall_pct": 2, "message": "Loading the move maker"}
+    if kind == "note":
+        return {"phase": "loading", "overall_pct": 2, "message": str(event.get("note") or "")}
+    if kind == "step":
+        share = (number - 1 + int(event.get("step") or 0) / max(1, int(event.get("total") or 1))) / max(1, tries)
+        return {"phase": "making", "overall_pct": round(LOADED_PCT + (99 - LOADED_PCT) * min(1.0, share), 1),
+                "message": f"Making {which}"}
+    if kind == "move":
+        return {"phase": "saved", "overall_pct": round(LOADED_PCT + (99 - LOADED_PCT) * min(1.0, number / tries), 1),
+                "message": f"Saved: {event.get('label')}"}
+    if kind == "problem":
+        return {"phase": "problem", "message": str(event.get("error") or "")}
+    return None
+
+
+def made_words(made: list[dict[str, Any]]) -> str:
+    """The line a finished job ends on."""
+    if len(made) == 1:
+        return f'Made "{made[0].get("label")}". It is in Your moves.'
+    return f"Made {len(made)} moves. They are in Your moves."
+
+
+def create_job(raw: dict[str, Any], engine: MoveEngine = KIMODO, *, manager: Any = None,
+               by_agent: bool = False) -> Any:
+    """Check the request and claim the Animate queue for it. ValueError: refused as asked;
+    RuntimeError: an Animate job is already running. Nothing is started yet."""
+    import autorig_api
+
+    manager = manager or autorig_api.ANIMATE_JOBS
+    request = clean_request(raw, engine)
+    with manager.lock:
+        if manager.busy():
+            raise RuntimeError("an Animate job is already running")
+        job_id = uuid.uuid4().hex
+        jobs = manager.moves_root / JOBS_FOLDER
+        # logs of jobs before this one: gone, so they never pile up. Nothing is running.
+        for old in (jobs.iterdir() if jobs.is_dir() else ()):
+            shutil.rmtree(old, ignore_errors=True)
+        directory = jobs / job_id
+        directory.mkdir(parents=True)
+        tool = AGENT_TOOL if by_agent else STUDIO_TOOL
+        job = autorig_api.AnimateJob(
+            job_id, JOB_KIND, directory, directory / "make-move.log",
+            [(build_command(request, manager.moves_root, engine, tool), REPO)],
+            LOAD_SECONDS + TRY_SECONDS * request["tries"], {"name": request["label"], "request": dict(request)})
+        job.request, job.engine, job.moves = request, engine, []
+        return manager._claim(job)
+
+
+def status_payload(job: Any) -> dict[str, Any]:
+    """A make-move job's status: the Animate one, plus what was asked and each move as it lands."""
+    request = job.request
+    return {"status": job.status, "kind": job.kind, "log_tail": "\n".join(job.log_lines)[-4000:],
+            "last_event": job.events[-1] if job.events else None,
+            "description": request["prompt"], "seconds": request["seconds"], "seed": request["seed"],
+            "tries": request["tries"], "repeats": request["repeats"], "in_place": request["in_place"],
+            "moves": [dict(move) for move in job.moves]}
+
+
+def run_job(job: Any, manager: Any = None, command: list[str] | None = None) -> None:
+    """Drive one make-move job to its end, passing on progress and each move as it lands."""
+    import autorig_api
+
+    from image_to_3dlab import processes
+
+    manager = manager or autorig_api.ANIMATE_JOBS
+    problem = None
+    try:
+        job.status = "running"
+        job.emit({"phase": "queued", "overall_pct": 0, "message": "Starting the move maker"})
+        if command is None:
+            check_ready(job.engine)
+            command = job.commands[0][0]
+        job.process = subprocess.Popen(
+            command, cwd=str(REPO), env=processes.child_env(), stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, bufsize=1, **processes.TEXT_PIPE, **processes.group_popen_kwargs())
+        job.directory.joinpath("pid").write_text(processes.pid_record(job.process.pid), encoding="utf-8")
+        assert job.process.stdout is not None
+        for raw in job.process.stdout:
+            line = raw.rstrip("\n")
+            if not line.strip():
+                continue
+            event = read_event(line)
+            if event is None:
+                job.append_log(line)
+                continue
+            if event["event"] == "move":
+                job.moves.append({key: event.get(key) for key in ("number", "seed", "id", "label", "seconds",
+                                                                    "frames", "licence", "checked", "took")})
+            elif event["event"] == "problem":
+                problem = str(event.get("error") or "")
+                job.append_log(problem)
+            shown = progress_of(event, job.request["tries"])
+            if shown:
+                job.emit(shown)
+        code = job.process.wait()
+        if job.cancel_requested:
+            job.status = "cancelled"
+            job.emit({"phase": "error", "message": "Cancelled", "moves": list(job.moves)})
+        elif code != 0 or not job.moves:
+            reason = problem or next((line for line in reversed(job.log_lines) if line.strip()), None) \
+                or f"the move maker stopped with code {code}"
+            job.status = "error"
+            job.emit({"phase": "error", "message": reason, "log_tail": "\n".join(job.log_lines)[-6000:]})
+        else:
+            # the done event goes out before the status flips: whoever polls the status reads the last event
+            job.emit({"phase": "done", "overall_pct": 100, "message": made_words(job.moves), "kind": job.kind,
+                      "moves": list(job.moves), **({"note": problem} if problem else {})})
+            job.status = "done"
+    except MissingMoveMaker as exc:
+        job.status = "error"
+        job.emit({"phase": "error", "message": str(exc), "needs_setup": True, "setup_id": job.engine.setup_id})
+    except Exception as exc:
+        job.status = "error"
+        job.emit({"phase": "error", "message": f"{type(exc).__name__}: {exc}"})
+    finally:
+        job.directory.joinpath("pid").unlink(missing_ok=True)
+        if job.process is not None and job.process.poll() is None:
+            try:
+                processes.terminate_group(job.process.pid)
+                job.process.wait(timeout=30)
+            except Exception as cleanup_exc:
+                job.append_log(f"cleanup warning: {cleanup_exc}")
+        manager.finish(job)
+
+
+def start(raw: dict[str, Any], engine: MoveEngine = KIMODO, *, manager: Any = None,
+          by_agent: bool = False) -> Any:
+    """Check the request, then make it in the background. ValueError: refused as asked;
+    RuntimeError: an Animate job is already running."""
+    job = create_job(raw, engine, manager=manager, by_agent=by_agent)
+    threading.Thread(target=run_job, args=(job, manager), daemon=True, name=f"make-move-{job.id[:8]}").start()
+    return job
