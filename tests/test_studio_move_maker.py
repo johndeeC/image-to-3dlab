@@ -180,6 +180,92 @@ def test_a_made_move_shows_in_your_moves_and_says_its_licence_on_hover(tmp_path,
     assert "[data-tip]:hover::after" in css and "content: attr(data-tip)" in css
 
 
+# The page's own wiring (steps.js `wireStep`), run under Node with stand-ins for the few page
+# parts it touches: the form's controls, and `fetch`. What the server answers is scripted.
+WIRING = """
+const el = (more = {}) => ({ value: '', checked: false, hidden: false, textContent: '', disabled: false, ...more });
+const parts = { words: el(), seconds: el({ value: '4' }), 'seconds-out': el(), repeats: el(), inplace: el(),
+  tries: el({ value: '1' }), say: el(), make: el(), cancel: el({ hidden: true }) };
+const form = { querySelector: (s) => parts[/data-mm="([^"]+)"/.exec(s)?.[1]] ?? null };
+const card = { querySelector: (s) => (s === '[data-mm="form"]' ? form : null), querySelectorAll: () => [], dataset: {} };
+const calls = [], seen = { busy: [], added: [], says: [] };
+let polls = 0;
+const answer = (status, body) => ({ ok: status < 400, status, statusText: 'refused', json: async () => body });
+globalThis.fetch = async (url, options = {}) => {
+  calls.push([options.method || 'GET', url, options.body ? JSON.parse(options.body) : null]);
+  if (url === '/api/moves') return answer(...START);
+  if (url.endsWith('/status')) { polls += 1; seen.says.push(parts.say.textContent); return answer(200, STATUSES[Math.min(polls, STATUSES.length) - 1]); }
+  return answer(202, {});
+};
+const ctx = { moveMaker: M, onBusy: (on) => seen.busy.push(on), onMoveAdded: async (made) => { seen.added.push(made); } };
+m.wireStep(card, 'animated', RIGGED, ctx);
+"""
+
+
+def wired(monkeypatch, start, statuses, steps: str):
+    return _run(f"const START = {json.dumps(start)}, STATUSES = {json.dumps(statuses)};\n{WIRING}\n{steps}\n"
+                "console.log(JSON.stringify({ calls, seen, say: parts.say.textContent, makeOff: parts.make.disabled, "
+                "cancelHidden: parts.cancel.hidden, out: parts['seconds-out'].textContent }))",
+                maker(monkeypatch), "steps.js")
+
+
+@needs_node
+def test_pressing_make_move_sends_it_follows_it_and_shows_the_new_move(monkeypatch):
+    made = [{"id": "waves__20261211-131430", "label": "Waves"}, {"id": "waves-2__20261211-131435", "label": "Waves 2"}]
+    running = {"status": "running", "last_event": moves_api.progress_of({"event": "loading"}, 2), "log_tail": ""}
+    done = {"status": "done", "moves": made, "log_tail": "",
+            "last_event": {"phase": "done", "overall_pct": 100, "message": moves_api.made_words(made)}}
+    out = wired(monkeypatch, [202, {"job_id": "j1", "status_url": "/api/animate/j1/status"}], [running, done], """
+      await parts.make.onclick();                       // nothing typed yet
+      const empty = parts.say.textContent, sentEmpty = calls.length;
+      parts.words.value = '  a person   waves '; parts.seconds.value = '3'; parts.tries.value = '2'; parts.repeats.checked = true;
+      parts.seconds.oninput();
+      await parts.make.onclick();
+      seen.empty = empty; seen.sentEmpty = sentEmpty;""")
+    seen = out["seen"]
+    assert seen["empty"] == "Describe the move first." and seen["sentEmpty"] == 0          # nothing was sent
+    assert out["calls"][0] == ["POST", "/api/moves", {"description": "a person waves", "seconds": 3, "tries": 2,
+                                                      "repeats": True, "in_place": False}]
+    assert [call[1] for call in out["calls"][1:]] == ["/api/animate/j1/status"] * 2
+    assert seen["says"] == ["Starting…", "Loading the move maker · 2%"]                    # what was on screen at each look
+    assert seen["busy"] == [True, False] and seen["added"] == [made[0]]                    # the page then shows it, picked
+    assert out["out"] == "3 s"
+
+
+@needs_node
+def test_a_refusal_or_a_failed_job_is_said_in_words_and_the_form_comes_back(monkeypatch):
+    missing = ("the move maker is not set up yet. Missing: the move model (1.13 GB). Open Setup to download it "
+               "(17.5 GB in all).")
+    out = wired(monkeypatch, [503, {"error": missing, "needs_setup": True}], [],
+                "parts.words.value = 'a person waves'; await parts.make.onclick();")
+    assert out["say"] == "T" + missing[1:] and out["makeOff"] is False and out["cancelHidden"] is True
+    assert out["seen"]["busy"] == [True, False] and out["seen"]["added"] == []
+    assert [call[1] for call in out["calls"]] == ["/api/moves"]                             # and nothing else: no download
+    failed = {"status": "error", "moves": [], "log_tail": "Traceback",
+              "last_event": {"phase": "error", "message": "RuntimeError: MPS backend out of memory"}}
+    out = wired(monkeypatch, [202, {"job_id": "j1", "status_url": "/api/animate/j1/status"}], [failed],
+                "parts.words.value = 'a person waves'; await parts.make.onclick();")
+    assert "ran out of memory" in out["say"] and out["makeOff"] is False and out["seen"]["added"] == []
+
+
+@needs_node
+def test_cancel_stops_the_animate_job_and_a_move_already_saved_is_still_shown(monkeypatch):
+    saved = [{"id": "waves__20261211-131430", "label": "Waves"}]
+    running = {"status": "running", "last_event": moves_api.progress_of({"event": "loading"}, 2), "log_tail": ""}
+    cancelled = {"status": "cancelled", "moves": saved, "log_tail": "", "last_event": {"phase": "error", "message": "Cancelled"}}
+    out = wired(monkeypatch, [202, {"job_id": "j1", "status_url": "/api/animate/j1/status"}], [running, cancelled], """
+      parts.words.value = 'a person waves';
+      const going = parts.make.onclick();
+      while (!parts.cancel.onclick) await new Promise((r) => setTimeout(r, 5));
+      const shown = parts.cancel.hidden;
+      parts.cancel.onclick();
+      await going;
+      seen.shown = shown;""")
+    assert out["seen"]["shown"] is False                                                    # Cancel appears once it runs
+    assert ["POST", "/api/animate/j1/cancel", None] in out["calls"]
+    assert out["seen"]["added"] == [saved[0]] and out["seen"]["busy"] == [True, False]
+
+
 def test_the_page_is_wired_to_the_form_the_job_and_the_lists():
     steps = (STUDIO / "steps.js").read_text(encoding="utf-8")
     app = (STUDIO / "app.js").read_text(encoding="utf-8")
