@@ -59,6 +59,40 @@ def write_provenance(path: Path, record: dict[str, Any], *, atomic: bool = False
     return path
 
 
+# What a helper machine's own record must agree with this Mac's on, for the licence to stand.
+HELPER_MUST_MATCH = (("model", "id"), ("model", "weights"), ("license", "name"), ("license", "url"),
+                     ("license", "classification"), ("prompt",), ("settings",))
+
+
+def with_helper(record: dict[str, Any], theirs: Any, *, helper: str, platform: str, system: str,
+                seconds: float | None = None) -> dict[str, Any]:
+    """Finish the record of something a helper machine made (docs/helper.md).
+
+    `record` is this Mac's own: its licence text comes from `LICENSES` here, never from the
+    other computer. `theirs` is the record the helper's runner wrote. Where the two disagree
+    on the model, its files, the licence or what was asked for, we cannot say what made the
+    file, so its class becomes "unverified" and the record says what differed. `ran_on`
+    names the helper either way."""
+    ran_on: dict[str, Any] = {"helper": helper, "platform": platform, "system": system}
+    if seconds is not None:
+        ran_on["engine_seconds"] = round(float(seconds), 1)
+    differs = []
+    for path in HELPER_MUST_MATCH:
+        mine, other = record, theirs
+        for key in path:
+            mine = mine.get(key) if isinstance(mine, dict) else None
+            other = other.get(key) if isinstance(other, dict) else None
+        if mine != other:
+            differs.append(".".join(path))
+    if differs:
+        ran_on["differs"] = differs
+        ran_on["note"] = ("The helper's own record did not match this Mac's, so the licence is not verified. "
+                          "Check what is installed on the helper.")
+        record["license"] = {**record.get("license", {}), "classification": "unverified", "verified": False}
+    record["ran_on"] = ran_on
+    return record
+
+
 def glb_generator() -> str:
     return f"{MADE_WITH_NAME} {__version__}"
 

@@ -970,3 +970,37 @@ def test_a_fixed_picture_gets_its_own_folder_named_after_the_one_it_fixed(tmp_pa
     job = api.start_fix(source, "dark red", seed=9, manager=manager, background=False)
     assert job.reference == source and job.mode == "edit (fix)" and job.instruction == "dark red"
     assert job.output_path.parent.name.startswith("red-cape__fix__") and job.settings["seed"] == 9
+
+
+# --------------------------------------------------------------------------- where it ran, said honestly
+def test_the_record_names_what_really_drew_the_picture(monkeypatch):
+    """It said Metal on every machine once, a Linux box and a helper PC included."""
+    assert api.runtime_label(HOST_APPLE) == "stable-diffusion.cpp (Metal)"
+    assert api.runtime_label(HOST_NVIDIA) == "stable-diffusion.cpp (CUDA)"
+    assert api.runtime_label(HOST_AMD) == "stable-diffusion.cpp (ROCm or Vulkan)"
+    assert api.runtime_label("other") == "stable-diffusion.cpp"
+    monkeypatch.setattr(api, "host_platform", lambda: HOST_NVIDIA)
+    record = api.provenance("a fox", api.clean_settings({}), 9.0, Path("/o/fox.png"))
+    assert record["model"]["runtime"] == "stable-diffusion.cpp (CUDA)"
+    monkeypatch.setattr(api, "host_platform", lambda: HOST_APPLE)
+    assert api.provenance("a fox", api.clean_settings({}), 9.0, Path("/o/fox.png"))["model"]["runtime"] == (
+        "stable-diffusion.cpp (Metal)")
+    said = api.provenance("a fox", api.clean_settings({}), 9.0, Path("/o/fox.png"), runtime="stable-diffusion.cpp (CUDA)")
+    assert said["model"]["runtime"] == "stable-diffusion.cpp (CUDA)"
+
+
+def test_a_picture_on_a_helper_machine_does_not_take_this_machines_slot(tmp_path):
+    """One picture at a time protects this machine's memory. A helper's job uses none of it,
+    so it neither waits for a picture being drawn here nor makes the next one wait."""
+    manager = api.ImageJobManager(output_root=tmp_path)
+    away = manager.create("a fox", api.clean_settings({}), engine=api.FLUX, ran_on="Den PC")
+    assert manager.active is None and manager.jobs[away.id] is away
+    assert away.describe()["ran_on"] == "Den PC" and away.describe()["lost_helper"] is None
+    here = manager.create("a wolf", api.clean_settings({}))
+    assert manager.active == here.id and here.describe()["ran_on"] is None
+    with pytest.raises(RuntimeError, match="already being generated"):
+        manager.create("an owl", api.clean_settings({}))
+    second = manager.create("a hare", api.clean_settings({}), engine=api.FLUX, ran_on="Den PC")
+    assert manager.active == here.id and second.output_path.parent.is_dir()
+    manager.finish(away)
+    assert manager.active == here.id, "finishing a helper's job leaves this machine's own alone"

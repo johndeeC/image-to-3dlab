@@ -178,6 +178,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents: `split_sound` and `make_layered_sound` do the same. See `docs/sound.md`.
 
 ### Fixed
+- A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
+  every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by
   more than 24 dB). Before, sounds were only ever turned down, so one try in four could be
   much quieter. Variation sets are still only turned down.

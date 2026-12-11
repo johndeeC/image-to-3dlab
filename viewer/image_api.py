@@ -477,8 +477,19 @@ def weight_manifest(engine: PictureEngine = QWEN) -> dict[str, dict[str, str]]:
     }
 
 
+RUNTIMES = {APPLE: "Metal", _host.NVIDIA: "CUDA", _host.AMD: "ROCm or Vulkan"}
+
+
+def runtime_label(platform: str | None = None) -> str:
+    """What drew the picture, for its record: "stable-diffusion.cpp (Metal)" on a Mac, "(CUDA)"
+    on an NVIDIA card. It said Metal everywhere once, a Linux box and a helper PC included.
+    `platform` is the machine that ran it; this one when left out."""
+    kind = RUNTIMES.get(host_platform() if platform is None else platform)
+    return f"stable-diffusion.cpp ({kind})" if kind else "stable-diffusion.cpp"
+
+
 def provenance(prompt: str, settings: dict[str, Any], seconds: float,
-               output_path: Path, engine: PictureEngine = QWEN) -> dict[str, Any]:
+               output_path: Path, engine: PictureEngine = QWEN, runtime: str | None = None) -> dict[str, Any]:
     """What this picture is, and what the licence lets you do with it."""
     return {
         "schema_version": 1,
@@ -486,7 +497,7 @@ def provenance(prompt: str, settings: dict[str, Any], seconds: float,
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "model": {
             "id": engine.licence_key,
-            "runtime": "stable-diffusion.cpp (Metal)",
+            "runtime": runtime or runtime_label(),
             "weights": weight_manifest(engine),
         },
         "license": {
@@ -523,6 +534,8 @@ class ImageJob:
     scratch: list = field(default_factory=list)  # working files deleted when the job ends, however it ends
     paste_mask: Path | None = None  # ...and the area pasted back onto `init` when it is done
     keep_old: bool = True          # a brushed back keeps the one it replaced; a brushed front does not
+    ran_on: str | None = None      # the helper machine drawing it (viewer/helper_api.py); None: this machine
+    lost_helper: str | None = None  # set when that helper was lost: the studio asks what to do next
 
     def __post_init__(self) -> None:
         self.status = "queued"
@@ -558,6 +571,8 @@ class ImageJob:
             "last_event": self.events[-1] if self.events else None,
             "log_tail": "\n".join(self.log_lines)[-4000:],
             "picture": self.picture_path() if self.status == "done" else None,
+            "ran_on": self.ran_on,
+            "lost_helper": self.lost_helper,
         }
 
     def picture_path(self) -> str:
@@ -580,9 +595,12 @@ class ImageJobManager:
 
     def create(self, prompt: str, settings: dict[str, Any], output_path: Path | None = None,
                reference: Path | None = None, mode: str = "edit (back view)",
-               engine: PictureEngine = QWEN) -> ImageJob:
+               engine: PictureEngine = QWEN, ran_on: str | None = None) -> ImageJob:
+        """`ran_on`: the helper machine drawing it. Such a job is listed and followed like any
+        other, but does not take this machine's one picture at a time: nothing of it runs
+        here, so the memory that rule protects is not in use."""
         with self.lock:
-            if self.active is not None:
+            if self.active is not None and ran_on is None:
                 running = self.jobs.get(self.active)
                 if running and running.status in {"queued", "running", "cancelling"}:
                     raise RuntimeError("an image is already being generated")
@@ -593,9 +611,10 @@ class ImageJobManager:
             directory = output_path.parent
             directory.mkdir(parents=True, exist_ok=True)
             job = ImageJob(uuid.uuid4().hex, directory, output_path, prompt, settings, reference, mode,
-                           engine)
+                           engine, ran_on=ran_on)
             self.jobs[job.id] = job
-            self.active = job.id
+            if ran_on is None:
+                self.active = job.id
             return job
 
     def finish(self, job: ImageJob) -> None:

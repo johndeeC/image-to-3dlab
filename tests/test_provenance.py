@@ -443,3 +443,79 @@ def test_a_picture_record_with_a_plain_output_path_can_be_derived_from(tmp_path)
     sidecar = p.write_derived_sidecar(source, output, operation="cutout", source_record=record)
     written = json.loads(sidecar.read_text())
     assert written["output"]["classification"] == "commercial-clear" and written["license"]["name"] == "Apache-2.0"
+
+
+# --------------------------------------------------------------------------- made on a helper machine
+def _picture_records():
+    """This Mac's record and the helper's own, as the picture maker writes them on each."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "viewer"))
+    import image_api
+
+    settings = image_api.clean_settings({}, image_api.FLUX)
+    mine = image_api.provenance("a red barrel", settings, 9.0, Path("/o/barrel.png"), image_api.FLUX,
+                                runtime=image_api.runtime_label("nvidia"))
+    theirs = image_api.provenance("a red barrel", dict(settings), 7.5, Path("C:/work/picture.png"), image_api.FLUX,
+                                  runtime=image_api.runtime_label("nvidia"))
+    return mine, theirs
+
+
+def test_a_helper_run_names_the_helper_and_keeps_this_macs_licence():
+    from image_to_3dlab import provenance as p
+
+    mine, theirs = _picture_records()
+    record = p.with_helper(mine, theirs, helper="Den PC", platform="nvidia", system="windows", seconds=7.52)
+    assert record["ran_on"] == {"helper": "Den PC", "platform": "nvidia", "system": "windows", "engine_seconds": 7.5}
+    profile = p.LICENSES["flux2-klein-4b"]
+    assert record["license"]["name"] == profile.license_name == "Apache-2.0"
+    assert record["license"]["url"] == profile.license_url
+    assert record["license"]["classification"] == "commercial-clear"
+    assert record["model"]["runtime"] == "stable-diffusion.cpp (CUDA)"
+    assert record["output"] == "barrel.png", "this Mac's own name for the file, not the helper's"
+
+
+@pytest.mark.parametrize("change, differs", [
+    (lambda r: r["license"].update(name="MIT"), "license.name"),
+    (lambda r: r["license"].update(url="https://example.com/licence"), "license.url"),
+    (lambda r: r["license"].update(classification="commercial-clear-really"), "license.classification"),
+    (lambda r: r["model"].update(id="qwen-image-2.1"), "model.id"),
+    (lambda r: r["model"]["weights"]["diffusion_model"].update(file="something-else.gguf"), "model.weights"),
+    (lambda r: r.update(prompt="a blue barrel"), "prompt"),
+    (lambda r: r["settings"].update(steps=50), "settings"),
+    (lambda r: r.pop("license"), "license.name"),
+])
+def test_a_helper_record_that_disagrees_makes_the_file_unverified(change, differs):
+    from image_to_3dlab import provenance as p
+
+    mine, theirs = _picture_records()
+    change(theirs)
+    record = p.with_helper(mine, theirs, helper="Den PC", platform="nvidia", system="windows")
+    assert record["license"]["classification"] == "unverified" and record["license"]["verified"] is False
+    assert differs in record["ran_on"]["differs"]
+    assert "not verified" in record["ran_on"]["note"]
+    # the licence text is still this Mac's own; nothing of the helper's was copied in
+    assert record["license"]["name"] == "Apache-2.0"
+    assert record["license"]["url"] == p.LICENSES["flux2-klein-4b"].license_url
+    assert record["model"]["id"] == "flux2-klein-4b" and record["prompt"] == "a red barrel"
+
+
+@pytest.mark.parametrize("theirs", [None, [], "a record", 7, {}])
+def test_a_helper_record_that_is_not_a_record_makes_the_file_unverified(theirs):
+    from image_to_3dlab import provenance as p
+
+    mine, _ = _picture_records()
+    record = p.with_helper(mine, theirs, helper="Den PC", platform="nvidia", system="windows")
+    assert record["license"]["classification"] == "unverified"
+    assert len(record["ran_on"]["differs"]) == len(p.HELPER_MUST_MATCH)
+
+
+def test_a_helper_record_is_written_through_the_usual_writer(tmp_path):
+    from image_to_3dlab import provenance as p
+
+    mine, theirs = _picture_records()
+    path = p.write_provenance(tmp_path / "barrel.provenance.json",
+                              p.with_helper(mine, theirs, helper="Den PC", platform="nvidia", system="windows"))
+    written = json.loads(path.read_text())
+    assert written["made_with"]["name"] == "AssetFurnace" and written["ran_on"]["helper"] == "Den PC"
