@@ -29,6 +29,7 @@ import { openVariationsPane } from './variations-pane.js';
 import { openLayersPane } from './layers-pane.js';
 import { canEditLayers } from './layers.js';
 import { mountFootsteps } from './footsteps-pane.js';
+import { clipName } from './moves.js';
 
 const $ = (id) => document.getElementById(id);
 const LOGO = './studio/mark.svg';
@@ -89,7 +90,7 @@ let assets = [];
 let filter = 'all', query = '', showHidden = false, limit = 30;
 let stageFilter = 'all', engineFilter = 'all', starredOnly = false, sortBy = 'newest';
 let current = null;
-let engines = [], presets = [], recipes = null, frontBack = null, pictureEngines = [], busy = false, playNext = null;
+let engines = [], presets = [], yourMoves = [], moveImport = null, recipes = null, frontBack = null, pictureEngines = [], busy = false, playNext = null;
 let libraryReady = false;
 let libraryLoadToken = 0;
 let blenderReady = true;  // Finish and Split need Blender; the Finish step says so before anyone clicks
@@ -268,7 +269,7 @@ function summaries(asset) {
     model: asset.model ? engineOf(asset.model) : asset.finished ? 'Made outside the app' : '',
     finished: asset.kind === 'prop set' ? `${asset.props.length} props cut out, each with detail levels` : faces ? `${faces.replace('k', ',000')} triangles` : /_full\.glb$/.test(fileName(asset.finished)) ? 'Full detail · every triangle, for renders' : /_hero\.glb$/.test(fileName(asset.finished)) ? 'Hero · sharper face, built on its own' : 'Done',
     rigged: 'Auto-rig',
-    animated: asset.clips.map((c) => c.name.replace(/_/g, ' ')).join(', '),
+    animated: asset.clips.map((c) => clipName(c.name)).join(', '),
   };
   if (asset.pixel_match && asset.kind !== 'prop set') out.finished += ` · Pixel Match: ${asset.pixel_match}`;
   return out;
@@ -328,7 +329,7 @@ const stepsCtx = {
   url: (relative) => url(relative),
   clip: () => {
     const shown = viewer.currentClip();
-    return (shown && current?.clips?.find((c) => c.name.replace(/_/g, ' ') === shown.name)) || null;
+    return (shown && current?.clips?.find((c) => clipName(c.name) === shown.name)) || null;
   },
   viewer: { onFrame: (listener) => viewer.onFrame(listener), replay: () => viewer.replay() },
   newSound: () => $('soundBtn').click(),
@@ -355,7 +356,7 @@ const skinCtx = {
       try {
         const rest = await dress(asset.rigged);
         const clips = [];
-        for (const clip of asset.clips) clips.push({ name: clip.name.replace(/_/g, ' '), file: await dress(clip.file) });
+        for (const clip of asset.clips) clips.push({ name: clipName(clip.name), file: await dress(clip.file) });
         if (current !== asset || viewingSkin !== skin.id) return;   // moved on while dressing
         viewer.setFacing(asset.facing);
         viewer.setClips(clips.map((c) => ({ ...c, url: url(c.file) })), { restUrl: url(rest) });
@@ -511,6 +512,8 @@ const libraryPictureLoader = createLibraryPictureLoader({
 const ctx = {
   get engines() { return engines; },
   get presets() { return presets; },
+  get yourMoves() { return yourMoves; },
+  get moveImport() { return moveImport; },
   get blenderReady() { return blenderReady; },
   get frontBack() { return frontBack; },
   get pictureEngines() { return pictureEngines; },
@@ -531,6 +534,13 @@ const ctx = {
   // up, and the server runs one big job at a time whoever starts it
   startChain: (plan) => startChain(plan),
   onBusy: (on) => { busy = on; document.body.classList.toggle('busy', on); },
+  // a move was added to "Your moves": read the lists again and show it, picked
+  onMoveAdded: async (made) => {
+    await loadMoves();
+    if (!current) return;
+    renderSteps(current);
+    $('steps').querySelector(`[data-preset="${CSS.escape(made.id)}"]`)?.click();
+  },
   // after a new move, open the asset on that move
   onDone: async (stepId, { preset } = {}) => {
     playNext = preset;
@@ -568,7 +578,7 @@ function show(asset) {
     const prefer = [playNext, 'idle', 'walk'].map((name) => asset.clips.findIndex((c) => c.name === name)).find((i) => i >= 0);
     const index = prefer ?? 0;
     playNext = null;
-    viewer.setClips(asset.clips.map((c) => ({ name: c.name.replace(/_/g, ' '), url: url(c.file), file: c.file })), { restUrl: url(asset.rigged), index });
+    viewer.setClips(asset.clips.map((c) => ({ name: clipName(c.name), url: url(c.file), file: c.file })), { restUrl: url(asset.rigged), index });
   } else if (asset.kind === 'prop set' && asset.props.length) {
     viewer.setClips(asset.props.map((p) => ({ name: p.name.replace(/[_-]/g, ' '), url: url(p.file), file: p.file })), { still: true });
   } else {
@@ -727,6 +737,17 @@ async function refreshAssets() {
   await loadKits();
 }
 
+// Both move lists and what "Add your own move" allows, from the one answer the server gives.
+function readMoves(animate) {
+  presets = animate?.installed ? animate.presets : [];
+  yourMoves = animate?.installed ? animate.your_moves || [] : [];
+  moveImport = animate?.installed ? animate.move_import || null : null;
+}
+
+async function loadMoves() {
+  readMoves(await fetch('/api/animate/models').then((r) => r.json()).catch(() => null));
+}
+
 async function loadTools() {
   const [catalog, animate, finishCaps] = await Promise.all([
     fetch('/api/catalog').then((r) => r.json()).catch(() => null),
@@ -737,7 +758,7 @@ async function loadTools() {
   engines = readyEngines(catalog);
   frontBack = catalog?.front_back || null;
   pictureEngines = catalog?.picture_engines || [];
-  presets = animate?.installed ? animate.presets : [];
+  readMoves(animate);
   recipes = await fetch('/api/recipes').then((r) => r.json()).catch(() => null);
 }
 

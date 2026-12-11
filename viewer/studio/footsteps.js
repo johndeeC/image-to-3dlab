@@ -2,6 +2,7 @@
 // tests import this exact file. footsteps-pane.js draws it; viewer/footsteps_api.py finds the steps.
 
 import { isSet, nextInOrder } from './sound.js';
+import { clipName } from './moves.js';
 
 /** The Step sound picker: sets first (they sound best), then single sounds. */
 export function soundChoices(sounds, chosen = null) {
@@ -24,7 +25,7 @@ export function soundHint(sounds, chosen) {
 
 /** "Found in the walk". */
 export function foundTitle(found) {
-  return `Found in the ${String(found?.label || found?.move || 'move').replace(/_/g, ' ').toLowerCase()}`;
+  return `Found in the ${clipName(found?.label || found?.move || 'move').toLowerCase()}`;
 }
 
 /** Five evenly spaced labels along the timeline: "0 s", "0.3", "0.6", "0.9", "1.2 s". */

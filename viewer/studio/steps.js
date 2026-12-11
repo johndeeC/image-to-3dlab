@@ -5,6 +5,7 @@ import { followJob, plainError, statusUrlFor, jobEnd, copyDetails, logScroll } f
 import { freshSeed } from './create.js';
 import { finishDetailSettings } from './library.js';
 import { mountBrush, brushForm, brushStage, closeBrushStage } from './brush.js';
+import { moveLists, firstMove, moveListsHtml, moveImportHtml, moveLicence, moveFileProblem, moveImportFields } from './moves.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fileName = (path) => path?.split('/').pop() ?? '';
@@ -28,7 +29,8 @@ export function textureSettings(settings) {
   return { texture_size: Number(settings.texture) || 2048, drop_surface_maps: settings.surface === 'drop' };
 }
 
-/** The body for the step the asset can take next. `ctx` has engines, presets, url(). */
+/** The body for the step the asset can take next. `ctx` has engines, presets, url(); for Animate
+ *  also yourMoves and moveImport (what "Add your own move" allows). */
 export function stepBody(stepId, asset, ctx) {
   if (stepId === 'picture') {
     const another = asset.prompt
@@ -299,19 +301,50 @@ function finishDetail(asset) {
     </div>`;
 }
 
+// Two lists, one set of controls: "Ready-made moves" ship with the studio, "Your moves" are the
+// clips you brought in (hidden while there are none). A move from either goes the same way.
 function movePicker(asset, ctx, cta) {
-  const presets = ctx.presets.filter((p) => !p.take);
-  if (!presets.length) return '<p class="hint">No preset moves are installed.</p>';
+  const lists = moveLists(ctx.presets, ctx.yourMoves);
+  const first = firstMove(lists);
+  if (!first) return '<p class="hint">No preset moves are installed.</p>';
   const have = new Set(asset.clips.map((c) => c.name));
-  const stays = !!presets[0].in_place;
-  const pace = (p) => Number(p.speed) || 1;   // strikes ship faster: Hook and Jab 1.3x, One-two 1.5x
-  return `<div class="moves" role="group" aria-label="Moves">${presets.map((p, i) => `<button class="chip" data-preset="${esc(p.id)}" data-in-place="${p.in_place ? 1 : 0}" data-speed="${pace(p)}" aria-pressed="${i === 0}" ${have.has(p.id) ? 'data-tip="Already made: making it again replaces it"' : ''}>${esc(p.label)}${have.has(p.id) ? ' ✓' : ''}</button>`).join('')}</div>
+  const stays = !!first.in_place;
+  const pace = Number(first.speed) || 1;   // strikes ship faster: Hook and Jab 1.3x, One-two 1.5x
+  return `${moveListsHtml(lists, have)}
     <details class="adv"><summary>Advanced</summary>
-      <label class="field">Speed <output data-o="speed">${pace(presets[0]).toFixed(2)}×</output><input type="range" data-k="speed" min="0.5" max="2" step="0.05" value="${pace(presets[0])}"></label>
+      <label class="field">Speed <output data-o="speed">${pace.toFixed(2)}×</output><input type="range" data-k="speed" min="0.5" max="2" step="0.05" value="${pace}"></label>
       <label class="field" data-tip="Bulky characters (armour, big shoulders) can hide their hands in their hips. This moves hanging arms outward a little; raised arms are left alone.">Arms away from body <output data-o="spread">0°</output><input type="range" data-k="spread" min="0" max="25" step="1" value="0"></label>
       <label class="check" data-tip="Loops (walk, run, sneak, strafe, idle) play on the spot, as a game's locomotion does; one-offs (jump, roll, kicks) keep their travel. Flip it if a loop slides away or a one-off should stay put."><input type="checkbox" data-k="inplace" ${stays ? 'checked' : ''}><span>In place <span class="hint">stays on the spot instead of moving forward. Each move picks its own default.</span></span></label>
     </details>
+    ${moveImportHtml(ctx.moveImport)}
     <button class="primary" data-run="animated">${cta}</button>`;
+}
+
+/** "Add your own move": send the clip with what the person said about it, then let the page
+ *  show it under "Your moves". Nothing is sent until a file is picked. */
+function wireMoveImport(card, ctx) {
+  const form = card.querySelector('[data-mv="form"]');
+  if (!form) return;
+  const at = (key) => form.querySelector(`[data-mv="${key}"]`);
+  const say = (text) => { at('say').textContent = text; };
+  at('licence').onchange = () => { at('licence-hint').textContent = moveLicence(ctx.moveImport, at('licence').value).hint; };
+  at('add').onclick = async () => {
+    const file = at('file').files?.[0];
+    const problem = moveFileProblem(file, ctx.moveImport);
+    if (problem) { say(problem); return; }
+    const body = new FormData();
+    moveImportFields({ file, name: at('name').value, licence: at('licence').value, link: at('link').value,
+      loop: at('loop').checked, inPlace: at('inplace').checked }).forEach(([key, value]) => body.append(key, value));
+    at('add').disabled = true;
+    say('Adding…');
+    try {
+      const made = await postStart('/api/animate/moves/import', body);
+      await ctx.onMoveAdded?.(made);   // the page redraws this card with the new move picked
+    } catch (error) {
+      say(error.message.replace(/^./, (c) => c.toUpperCase()));
+      at('add').disabled = false;
+    }
+  };
 }
 
 /** Wire a step card's controls. `ctx.onDone(asset)` reloads the Library afterwards. */
@@ -327,6 +360,7 @@ export function wireStep(card, stepId, asset, ctx) {
       card.querySelector('[data-o="speed"]').textContent = `${Number(s.value).toFixed(2)}×`;
     }
   });
+  wireMoveImport(card, ctx);
   const speed = k('speed'), spread = k('spread'), engine = k('engine');
   if (speed) speed.oninput = () => { card.querySelector('[data-o="speed"]').textContent = `${Number(speed.value).toFixed(2)}×`; };
   if (spread) spread.oninput = () => { card.querySelector('[data-o="spread"]').textContent = `${spread.value}°`; };

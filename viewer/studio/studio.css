@@ -221,6 +221,13 @@ input[type="range"] { accent-color: var(--ember); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .row.end { justify-content: flex-end; }
 .moves { display: flex; flex-wrap: wrap; gap: 6px; }
+.move-list { display: grid; gap: 6px; }
+.move-title { margin: 0; font-size: 12px; font-weight: 500; color: var(--ash); }
+.move-form { display: grid; gap: 10px; }
+.move-form input[type="text"], .move-form input[type="url"] { width: 100%; background: #110d0b; border: 1px solid var(--line); border-radius: 9px; padding: 8px 10px; color: var(--bone); }
+.move-form input[type="file"] { width: 100%; font-size: 12px; color: var(--ash); }
+.move-form small.hint { font-size: 12px; }
+.move-form .ghost { justify-self: start; }
 .step .body .primary { width: 100%; }
 .job { display: grid; gap: 8px; }
 .job .job-msg { margin: 0; color: var(--bone); font-size: 13px; }
