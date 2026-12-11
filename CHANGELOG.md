@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Your moves** in the Animate step: bring your own move clip and play it on a rigged
+  character, the same way as a ready-made one. The step now shows two lists, **Ready-made
+  moves** and **Your moves** (hidden until you have one). **Add your own move** takes a Kimodo
+  clip (`.npz`), a name, the licence you say it has and where it's from. Say nothing and the
+  move is recorded as not checked, and so is any character it is played on. Yours are kept in
+  `output/moves/`, each with its own licence record. No model runs and nothing is downloaded.
+  The ready-made moves record the same licence as before. Agents: `import_move`, and
+  `list_moves` shows both lists; terminal: `scripts/import_move.py`. See `docs/moves.md`.
 - **Sound** (beside + Create and Canvas): describe a sound effect, such as a footstep, a hit or
   a door, and get four tries. Play each, see its wave, and **Keep** the one you like; kept
   sounds show under **Library → Sounds** and play there. Pick a length up to 30 seconds and

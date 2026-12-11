@@ -79,7 +79,7 @@ The studio does not need to be open: the first tool call starts it in the backgr
 |---|---|
 | `status` | What's installed, and what's running now |
 | `list_engines` | Every engine, whether it's ready, its licence and download size |
-| `list_moves` | The animation moves, in two lists: the ready-made ones (idle, walk, run, wave, ...) and your own. Each says which list it is in; yours also say their licence |
+| `list_moves` | The animation moves, in two lists: the ready-made ones (idle, walk, run, wave, ...) and your own. Each says which list it is in; yours also say their licence ([moves.md](moves.md)) |
 | `import_move` | Brings one of your own move clips (a Kimodo `.npz` on this computer) into "Your moves". The agent passes the licence **you** told it; if you said nothing, the move is recorded as not checked. No model runs, nothing is downloaded |
 | `create` | Make something new: a picture, one prop, nine props, or an animated character, from an idea, a picture or a GLB |
 | `continue_asset` | Take an existing asset further (picture to 3D, rig it, another move, ready-made or one of yours), or make a step again as a new version, such as a full-detail Finish |
