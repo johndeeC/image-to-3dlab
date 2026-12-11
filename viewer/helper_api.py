@@ -354,9 +354,9 @@ class HelperListener:
 
     def _status(self) -> dict[str, Any]:
         listening = self.server is not None
-        address = self.server.server_address[0] if listening else None
-        return {"listening": listening, "address": f"http://{address}:{self.port}" if listening else None,
-                "port": self.port, "error": self.error}
+        address, port = self.server.server_address[:2] if listening else (None, self.port)
+        return {"listening": listening, "address": f"http://{address}:{port}" if listening else None,
+                "port": port, "error": self.error}
 
     def status(self) -> dict[str, Any]:
         with self.lock:
@@ -388,23 +388,30 @@ def payload(the: HelperListener | None = None) -> dict[str, Any]:
     return {**the.status(), "helpers": the.board.listing(), "switched_on": the.board.listen}
 
 
-def choose(board: Board, run_on: Any, engine_id: str) -> str | None:
-    """Where a picture is drawn: a helper's id, or None for this Mac.
+def choose(board: Board, run_on: Any, wanted: list[str]) -> tuple[str, str] | None:
+    """Where a picture is drawn: (helper id, engine id), or None for this Mac.
 
-    "Whichever is free" picks a helper that is connected, idle and has the engine; with none,
-    this Mac. A helper asked for by name is used or the reason is said; it never quietly
-    falls back to this Mac."""
+    `wanted` is the picture engines to try, best first (one, when the person picked it).
+    "Whichever is free" picks a helper that is connected, idle and has one of them; with
+    none, this Mac. A helper asked for by name is used or the reason is said; it never
+    quietly falls back to this Mac."""
     if run_on in (None, "", THIS_MAC):
         return None
     listing = board.listing()
     if run_on == WHICHEVER:
-        free = [h for h in listing if h["state"] == "connected" and not h["busy"] and engine_id in h["engines"]]
-        return free[0]["id"] if free else None
-    if not any(h["id"] == run_on and h["paired"] for h in listing):
+        for helper in listing:
+            has = [engine for engine in wanted if engine in helper["engines"]]
+            if helper["state"] == "connected" and not helper["busy"] and has:
+                return helper["id"], has[0]
+        return None
+    helper = next((h for h in listing if h["id"] == run_on and h["paired"]), None)
+    if helper is None:
         raise Unavailable("That helper is not paired with this Mac.")
-    if engine_id not in helper_engines.ENGINES:
+    known = [engine for engine in wanted if engine in helper_engines.ENGINES]
+    if not known:
         raise Unavailable("That picture engine runs on this Mac only for now.")
-    return str(run_on)
+    has = [engine for engine in known if engine in helper["engines"]]
+    return helper["id"], (has or known)[0]     # not installed there: the offer says so, by name
 
 
 def start_picture(board: Board, helper_id: str, prompt: str, settings: dict[str, Any], engine,

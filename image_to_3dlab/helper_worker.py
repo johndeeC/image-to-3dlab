@@ -406,7 +406,7 @@ class Worker:
         engine = helper_engines.ENGINES[job["engine"]]
         runner = self.runners.get(engine.id)
         if runner is None or engine.id not in self.installed():
-            return self._refuse(job, f"{engine.label} is not installed on {self.name}. "
+            return self._refuse(job, f"{self.name} does not have {engine.label} installed. "
                                      "Install it there, on that computer's own Setup page.")
         base = f"/helper/v1/jobs/{job['id']}"
         self.work_root.mkdir(parents=True, exist_ok=True)

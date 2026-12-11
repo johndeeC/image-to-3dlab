@@ -341,7 +341,7 @@ def test_an_engine_that_is_not_installed_is_refused_and_nothing_is_fetched(tmp_p
     assert mac.said("/hello") == []
     assert worker.once() == "refused"
     assert mac.said("/hello")[0]["engines"] == ["test"], "it tells the Mac what it really has"
-    assert mac.said("/done")[0] == {"ok": False, "error": "FLUX.2 [klein] 4B is not installed on Den PC. "
+    assert mac.said("/done")[0] == {"ok": False, "error": "Den PC does not have FLUX.2 [klein] 4B installed. "
                                     "Install it there, on that computer's own Setup page."}
 
 
@@ -935,25 +935,32 @@ def test_a_record_that_disagrees_is_saved_as_unverified(tmp_path):
 def test_choosing_where_a_picture_is_drawn(tmp_path):
     at = [NOW]
     board = Board(tmp_path / ".helpers.json", now=lambda: at[0])
-    assert helper_api.choose(board, None, "flux") is None and helper_api.choose(board, "mac", "flux") is None
-    assert helper_api.choose(board, "any", "flux") is None      # no helper: this Mac
+    both = ["flux", "flux-light", "qwen"]                       # nothing picked: the picture maker's own order
+    assert helper_api.choose(board, None, both) is None and helper_api.choose(board, "mac", both) is None
+    assert helper_api.choose(board, "any", both) is None        # no helper: this Mac
     with pytest.raises(helper_api.Unavailable, match="not paired"):
-        helper_api.choose(board, "0" * 16, "flux")
+        helper_api.choose(board, "0" * 16, both)
     public, _key = board.add()
     helper = public["id"]
     with pytest.raises(helper_api.Unavailable, match="not paired"):
-        helper_api.choose(board, helper, "flux")                # added, key not typed in yet
-    board.pair(helper, pair=True, name="Den PC", platform="nvidia", system="windows", engines=["flux"])
-    assert helper_api.choose(board, helper, "flux") == helper
-    assert helper_api.choose(board, "any", "flux") == helper    # connected and idle: the helper
-    assert helper_api.choose(board, "any", "flux-light") is None    # it does not have that one: this Mac
-    with pytest.raises(helper_api.Unavailable, match="this Mac only"):
-        helper_api.choose(board, helper, "qwen")
-    board.offer(helper, "flux", OPTIONS)
-    assert helper_api.choose(board, "any", "flux") is None      # busy: this Mac
-    assert helper_api.choose(board, helper, "flux") == helper   # asked for by name: it is asked, and says it is busy
-    with pytest.raises(helper_api.Unavailable, match="Den PC is busy with another job."):
+        helper_api.choose(board, helper, both)                  # added, key not typed in yet
+    board.pair(helper, pair=True, name="Den PC", platform="nvidia", system="windows", engines=["flux-light"])
+    assert helper_api.choose(board, helper, both) == (helper, "flux-light"), "the one it has, not the first asked"
+    assert helper_api.choose(board, "any", both) == (helper, "flux-light")     # connected and idle: the helper
+    assert helper_api.choose(board, "any", ["flux"]) is None    # picked one it does not have: this Mac
+    assert helper_api.choose(board, helper, ["flux"]) == (helper, "flux"), "asked by name: the offer says what is missing"
+    with pytest.raises(helper_api.Unavailable, match="Den PC does not have FLUX.2 \\[klein\\] 4B installed"):
         helper_api.start_picture(board, helper, "x", image_api.clean_settings({}, image_api.FLUX), image_api.FLUX,
                                  image_api, manager=image_api.ImageJobManager(output_root=tmp_path / "images"))
+    with pytest.raises(helper_api.Unavailable, match="this Mac only"):
+        helper_api.choose(board, helper, ["qwen"])
+    board.offer(helper, "flux-light", OPTIONS)
+    assert helper_api.choose(board, "any", both) is None        # busy: this Mac
+    assert helper_api.choose(board, helper, both) == (helper, "flux-light")    # by name: it is asked, and says it is busy
+    with pytest.raises(helper_api.Unavailable, match="Den PC is busy with another job."):
+        helper_api.start_picture(board, helper, "x", image_api.clean_settings({}, image_api.FLUX_LIGHT),
+                                 image_api.FLUX_LIGHT, image_api,
+                                 manager=image_api.ImageJobManager(output_root=tmp_path / "images"))
+    assert not list((tmp_path / "images").rglob("*")), "a refused job leaves no folder behind"
     at[0] += 61
-    assert helper_api.choose(board, "any", "flux") is None      # gone quiet: this Mac
+    assert helper_api.choose(board, "any", both) is None        # gone quiet: this Mac

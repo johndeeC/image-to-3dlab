@@ -75,9 +75,17 @@ def readable_log(text: str, count: int = 4) -> str:
     return "\n".join([line for line in lines if line and not NOISE.search(line)][-count:])
 
 
+# What a helper machine's job says when it fails (image_to_3dlab/helper_jobs.py, viewer/helper_api.py):
+# already written for a person, and about the other computer, so never reworded as "This Mac ...".
+HELPER_WORDS = re.compile(r"Lost touch with |could not do it: |Nothing was saved|[Oo]n that computer"
+                          r"|is busy with another job|That helper |this Mac only|could not be saved")
+
+
 def plain_error(message: str) -> str:
     """A failure in words a person can act on (the studio's jobs.js says the same)."""
     text = str(message or "")
+    if HELPER_WORDS.search(text):
+        return text
     # Already written for a person (how to install Blender): passed on as it is. 2026-10-19's first
     # site report got "Blender stopped with an error, see the log" for a Mac with no Blender at all.
     if re.search(r"Install Blender|blender\.org", text):
@@ -128,6 +136,8 @@ class Chain:
     step_made: dict[str, str] = field(default_factory=dict)          # step -> the file that step made
     picture_settings: dict[str, Any] = field(default_factory=dict)  # size, steps, seed (the image job checks them)
     picture_engine: str | None = None                                # "flux" / "flux-light" / "qwen"; None = the default
+    run_on: str | None = None                                        # the picture: a helper's id, "any", or None for this machine
+    lost_helper: str | None = None                                   # the helper a step lost touch with: the studio asks what to do
     back_settings: dict[str, Any] = field(default_factory=dict)      # a back redraw: seed, what to change
     model_seed: int | None = None                                    # a fresh 3D try each time; None = engine default
     keep_everything: bool = False                                    # the 3D step keeps its textures, meshes, caches
@@ -164,7 +174,7 @@ class Chain:
             "current": self.current, "done": self.done, "percent": self.percent, "message": self.message,
             "log": self.log, "full_log": self.full_log[-4000:], "error": self.error,
             "made": {k: v for k, v in self.made.items() if v}, "first_move": self.first_move, "note": self.note,
-            "step_seconds": dict(self.step_seconds),
+            "step_seconds": dict(self.step_seconds), "lost_helper": self.lost_helper,
             "elapsed": round(now - self.started, 1), "step_elapsed": round(now - self.step_started, 1),
             "stalled": self.status == "running" and now - self.last_change > STALL_SECONDS,
         }
@@ -330,6 +340,7 @@ class ChainRunner:
                    else plain_error(payload.get("error") or event.get("message") or payload.get("log_tail") or ""))
             if status == "cancelled":
                 chain.cancel_requested = True
+            chain.lost_helper = payload.get("lost_helper") or None   # never run again by itself: the page asks
             return self._fail(chain, step, why, payload.get("log_tail") or "", started, status)
         self._record(chain, step, payload)
         chain.step_seconds[step] = round(self.now() - started, 1)
@@ -443,6 +454,7 @@ class ChainRunner:
             # picture_only: no 3D build after it (a back is only drawn for one), so more steps are worth it
             body = json.dumps({"prompt": chain.prompt or chain.title, "settings": chain.picture_settings,
                                "engine": chain.picture_engine,
+                               **({"run_on": chain.run_on} if chain.run_on else {}),
                                "picture_only": not {"back", "model"} & set(chain.steps)}).encode()
             return kind, self._post("/api/image", body, "application/json")
         if step == "right" and chain.made.get("left"):
@@ -671,7 +683,7 @@ def chain_from_form(form: dict[str, dict[str, Any]]) -> Chain:
     return Chain(
         title=text("title") or "Untitled", steps=[str(s) for s in steps], want=text("want") or "character",
         prompt=text("prompt"), engine=engine, first_move=text("first_move"),
-        picture_engine=text("picture_engine"),
+        picture_engine=text("picture_engine"), run_on=text("run_on"),
         back_settings={k: back_settings[k] for k in ("seed", "instruction", "engine") if k in back_settings}
         if isinstance(back_settings, dict) else {},
         picture_settings={k: picture[k] for k in ("width", "height", "steps", "seed") if k in picture}

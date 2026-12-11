@@ -677,3 +677,64 @@ def test_the_plan_form_carries_only_known_rig_settings():
             "made": {"value": '{"finished": "finish/k/k_8k.glb"}'},
             "rig_settings": {"value": '{"bone_names": "unity", "colour": "red"}'}}
     assert aa.chain_from_form(form).rig_settings == {"bone_names": "unity"}
+
+
+# --------------------------------------------------------------------------- a picture drawn on a helper machine
+HELPER_SAYS = [
+    "Lost touch with Den PC. Nothing was saved.",
+    "Den PC could not do it: sd-cli exited with code 1: out of memory",
+    "Den PC is not connected. On that computer, run: lab helper",
+    "Den PC does not have FLUX.2 [klein] 4B installed. Install it there, on that computer's own Setup page.",
+    "Den PC is busy with another job.",
+    "The files from Den PC did not arrive whole. Nothing was saved.",
+    "That helper is not paired with this Mac.",
+    "That picture engine runs on this Mac only for now.",
+]
+
+
+@pytest.mark.parametrize("message", HELPER_SAYS)
+def test_what_a_helper_job_says_is_shown_as_it_is(message):
+    """It is about the other computer: "This Mac ran out of memory" would send the person the wrong way."""
+    assert aa.plain_error(message) == message
+
+
+def test_run_on_travels_with_the_picture_step_only_when_asked(tmp_path):
+    runner, jobs = _runner(tmp_path)
+    chain = aa.Chain(title="barrel", prompt="a barrel", steps=["picture"], run_on="a1b2c3d4e5f60718")
+    runner.submit(chain, background=False)
+    assert json.loads(jobs.calls[0][2])["run_on"] == "a1b2c3d4e5f60718"
+    runner, jobs = _runner(tmp_path)
+    runner.submit(aa.Chain(title="barrel", prompt="a barrel", steps=["picture"]), background=False)
+    assert "run_on" not in json.loads(jobs.calls[0][2])
+
+
+def test_a_plan_reads_run_on_from_the_form():
+    from viewer.generate_api import parse_multipart
+
+    body, ctype = aa.multipart({"title": "barrel", "steps": '["picture"]', "run_on": "any", "made": "{}"}, {})
+    assert aa.chain_from_form(parse_multipart(ctype, body)).run_on == "any"
+    body, ctype = aa.multipart({"title": "barrel", "steps": '["picture"]', "made": "{}"}, {})
+    assert aa.chain_from_form(parse_multipart(ctype, body)).run_on is None
+
+
+def test_a_lost_helper_ends_the_run_and_is_named_so_the_page_can_ask(tmp_path):
+    """Never run again by itself: the run stops, and says which helper it lost."""
+    class Lost(FakeJobs):
+        def __call__(self, method, path, body, content_type):
+            if method == "GET":
+                self.calls.append((method, path, body))
+                return 200, {"status": "error", "error": "Lost touch with Den PC. Nothing was saved.",
+                             "lost_helper": "Den PC", "last_event": {"message": "Lost touch with Den PC. Nothing was saved."}}
+            return super().__call__(method, path, body, content_type)
+
+    jobs = Lost(tmp_path)
+    runner = aa.ChainRunner(tmp_path, jobs, poll=0, sleep=lambda s: None)
+    chain = aa.Chain(title="barrel", prompt="a barrel", steps=["picture", "model"], run_on="a1b2c3d4e5f60718")
+    runner.submit(chain, background=False)
+    assert chain.status == "error" and chain.done == []
+    assert chain.error == "Lost touch with Den PC. Nothing was saved."
+    assert chain.to_dict()["lost_helper"] == "Den PC"
+    assert [p for m, p, _ in jobs.calls if m == "POST"] == ["/api/image"], "it was started once, and not again"
+    ok = aa.Chain(title="barrel", prompt="a barrel", steps=["picture"])
+    aa.ChainRunner(tmp_path, FakeJobs(tmp_path), poll=0, sleep=lambda s: None).submit(ok, background=False)
+    assert ok.to_dict()["lost_helper"] is None

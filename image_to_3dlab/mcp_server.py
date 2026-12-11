@@ -76,6 +76,10 @@ STUDIO_ONLY = {
     "api/gltfpack/install": "installs a tool; the Setup page asks first",
     "api/hf/sign-in": "takes the user's Hugging Face token; only they should paste it",
     "api/models-folder": "where models go on the person's disk is their call; agents see it in status",
+    "api/helpers/listen": "opens a door on the home network for another computer; only the person switches it",
+    "api/helpers/add": "shows the one-time key that pairs another computer; an agent must never see or pass on a key",
+    "api/helpers/*/test": "the Setup page's own check, pressed by the person who paired the helper",
+    "api/helpers/*/forget": "unpairing a computer is the person's call; agents see helpers in status",
     "api/notices/read": "marking news read is the person's own click in the studio; agents see it in status",
     "api/setup/run": "first-run setup is a guided page for a person",
     "api/setup/*/rebuild": "rebuilds a backend from source; Setup page only",
@@ -258,6 +262,10 @@ def run_summary(run: dict[str, Any], studio: Studio) -> dict[str, Any]:
         out["next"] = "preview this asset_id and show the user; open_in_studio if they want a closer look."
     elif run.get("status") == "done":
         out["next"] = "Find the new asset with list_assets, then preview it."
+    if run.get("lost_helper"):
+        out["lost_helper"] = run["lost_helper"]
+        out["next"] = (f"Nothing was saved. Ask the user what to do: try again on {run['lost_helper']} (create with the "
+                       "same run_on), or draw it on this machine (create without run_on). Never rerun it by yourself.")
     out["studio"] = studio.studio_link(asset_id)
     return {k: v for k, v in out.items() if v not in (None, [], {})}
 
@@ -486,6 +494,9 @@ def options() -> dict[str, Any]:
                               "in smaller files, about 5 GB of memory instead of about 9; suggested on machines "
                               "with 16 GB or less) | qwen (Qwen-Image, Qwen Research License, follows long prompts "
                               "more closely). Default: the suggested one for this machine that is installed.",
+            "run_on": "create only: where the picture is drawn. Leave out for this machine; a helper machine's name "
+                      "(status lists them) to draw it there; \"any\" for whichever is free. On plain Wi-Fi the prompt "
+                      "and the picture are signed but not hidden from others on the network. " + HELPERS_ARE_THE_USERS,
             "add_wording": "Append the studio's proven prompt wording (pose, background). Default: on.",
             "finish_detail": "light (10k triangles) | game (20k, default) | more (40k) | high (50k with the surface calmed where the picture paints: cleaner faces from the side, best for realistic humans) | hero (32k body plus a sharper head built again from a close crop of the picture: characters whose face matters; takes much longer than other details; needs a Pixal3D model made from a picture) | a count 1000-200000 | "
                              "full (every triangle, for stills; not for rigging).",
@@ -833,8 +844,45 @@ def status(studio: Studio) -> dict[str, Any]:
         "usage_counts": usage_question(studio),
         "news": news_for_agent(studio),
         "models_folder": models_folder(studio),
+        "helpers": helpers_summary(studio),
         "tip": remover_tip(catalog),
     }
+
+
+HELPERS_ARE_THE_USERS = ("Only the user can add, pair or forget a helper machine: Setup & Status, Helper machine "
+                         "(open_in_studio). Agents can't.")
+
+
+def paired_helpers(studio: Studio) -> list[dict[str, Any]]:
+    try:
+        told = studio.get("api/helpers")
+    except Exception:
+        return []       # an older studio, or none set up
+    return [h for h in told.get("helpers", []) if h.get("paired")]
+
+
+def helpers_summary(studio: Studio) -> list[dict[str, Any]] | None:
+    """Helper machines paired with this studio (docs/helper.md): a second computer on the same Wi-Fi
+    that draws pictures for it. None when there are none. Names and state only, never a key."""
+    helpers = [{"name": h.get("name"), "connected": h.get("state") == "connected", "busy": bool(h.get("busy")),
+                "draws_with": [e for e in h.get("engines", []) if e != "test"]} for h in paired_helpers(studio)]
+    return helpers or None
+
+
+def helper_choice(studio: Studio, run_on: str | None) -> str | None:
+    """What `run_on` means to the studio: None for this machine, "any" for whichever is free, else the
+    id of the helper named. An unknown name is refused, with the names there are."""
+    asked = " ".join(str(run_on or "").split()).lower()
+    if asked in ("", "mac", "this mac", "here", "this machine", "this computer"):
+        return None
+    if asked in ("any", "whichever is free"):
+        return "any"
+    helpers = paired_helpers(studio)
+    for helper in helpers:
+        if asked in (str(helper.get("id")), str(helper.get("name") or "").lower()):
+            return helper["id"]
+    names = ", ".join(str(h.get("name")) for h in helpers) or "none"
+    raise StudioError(f"No helper machine called {run_on!r}. Paired: {names}. {HELPERS_ARE_THE_USERS}")
 
 
 def remover_tip(catalog: dict[str, Any]) -> str | None:
@@ -1033,7 +1081,8 @@ def create(studio: Studio, *, want: str, description: str = "", image_path: str 
            front_and_back: bool | None = None, move: str | None = None, add_wording: bool = True,
            finish_upload: bool = False, finish_detail: str | int | None = None,
            pixel_match: bool = True, advanced: dict[str, Any] | None = None,
-           picture_engine: str | None = None, back_image_path: str | None = None) -> dict[str, Any]:
+           picture_engine: str | None = None, back_image_path: str | None = None,
+           run_on: str | None = None) -> dict[str, Any]:
     adv = read_advanced(advanced)
     have = "model" if model_path else "picture" if image_path else "idea"
     if model_path and image_path:
@@ -1083,9 +1132,13 @@ def create(studio: Studio, *, want: str, description: str = "", image_path: str 
     }
     if have == "idea":
         form["prompt"] = compose_prompt(description, want, recipes, add_wording)
+    helper = helper_choice(studio, run_on) if "picture" in steps else None
+    if helper:
+        form["run_on"] = helper
     if picture_engine and "picture" in steps:
         drawers = [e["id"] for e in catalog.get("picture_engines", []) if e.get("installed")]
-        if picture_engine not in drawers:
+        # on a helper it is that computer's install that counts, and the studio says if it is missing
+        if picture_engine not in drawers and not helper:
             raise StudioError(f"Picture engine {picture_engine!r} isn't installed. Installed: "
                               f"{', '.join(drawers) or 'none'}.")
         form["picture_engine"] = picture_engine
@@ -1117,7 +1170,7 @@ def create(studio: Studio, *, want: str, description: str = "", image_path: str 
     run = studio.post("api/chains", data=form, files=files or None)
     return {"run_id": run["id"], "steps": steps, "engine": form.get("engine"), "move": form.get("first_move"),
             "prompt_sent": form.get("prompt"), "watch": "run_status with this run_id (wait_seconds up to 50)",
-            "studio": studio.studio_link()}
+            "studio": studio.studio_link(), **({"run_on": run_on} if helper else {})}
 
 
 def continue_asset(studio: Studio, *, asset_id: str, up_to: str | None = None, want: str | None = None,
@@ -1936,7 +1989,8 @@ def build_server(studio: Studio | None = None):
                   stop_after: str | None = None, engine: str | None = None, front_and_back: bool | None = None,
                   move: str | None = None, add_wording: bool = True, finish_upload: bool = False,
                   finish_detail: str | None = None, pixel_match: bool = True, advanced: dict | None = None,
-                  picture_engine: str | None = None, back_image_path: str | None = None):
+                  picture_engine: str | None = None, back_image_path: str | None = None,
+                  run_on: str | None = None):
         """Make something new, as the studio's Create does. Returns a run_id at once; the run takes minutes.
 
         want: "picture" | "prop" (one game-ready object) | "set" (a 3x3 sheet cut into nine props) |
@@ -1960,13 +2014,20 @@ def build_server(studio: Studio | None = None):
             engine that drew the front.
         back_image_path: your own back view to go with image_path (same pose, size and framing, seen from
             directly behind). Pixal3D then builds from both and nothing is drawn. Needs Front + back installed.
+        run_on: where the picture is drawn. Leave out for this machine. A helper machine's name (status lists
+            the paired ones) draws it on that computer; "any" uses a helper when one is connected and idle, else
+            this machine. On plain Wi-Fi the prompt and the picture are signed but not hidden from others on the
+            network, so say so before sending a private prompt there. If the helper is lost mid-run the run fails
+            with "Lost touch with <name>": ask the user whether to try again there or here; never rerun by yourself.
+            Only the user can add, pair or forget a helper, on the studio's Setup page.
         """
         return safe(lambda: create(studio, want=want, description=description, image_path=image_path,
                                    model_path=model_path, stop_after_step=stop_after, engine=engine,
                                    front_and_back=front_and_back, move=move, add_wording=add_wording,
                                    finish_upload=finish_upload, finish_detail=finish_detail,
                                    pixel_match=pixel_match, advanced=advanced,
-                                   picture_engine=picture_engine, back_image_path=back_image_path))
+                                   picture_engine=picture_engine, back_image_path=back_image_path,
+                                   run_on=run_on))
 
     @server.tool(name="continue_asset", structured_output=False)
     def tool_continue_asset(asset_id: str, up_to: str | None = None, want: str | None = None,

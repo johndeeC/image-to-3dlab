@@ -38,6 +38,7 @@ import bug_report_api
 import fixspot_api
 import footsteps_api
 import graph_api
+import helper_api
 import hf_api
 import image_api
 import kits_api
@@ -193,7 +194,7 @@ from rig_api import (
 from update_api import check as update_check
 from welcome_api import payload as welcome_payload
 
-from image_to_3dlab import models_home, processes
+from image_to_3dlab import helper_auth, models_home, processes
 from image_to_3dlab import moves as moves_library
 from image_to_3dlab.blender import find_blender
 from image_to_3dlab.blender import missing_help as blender_missing_help
@@ -720,6 +721,7 @@ def catalog_payload() -> dict:
     payload["running_setup"] = running_payload()
     payload["front_back"] = front_back_status()
     payload["picture_engines"] = picture_engines_payload()
+    payload["helpers"] = helper_api.payload()       # Create's "Run on"; never a key
     return payload
 
 
@@ -3066,6 +3068,15 @@ class Handler(SimpleHTTPRequestHandler):
                        "discard": fixspot_api.discard_response}[parts[2]]
             self._send_json(*fixspot_api.answer(handler, OUTPUT_ROOT, payload))
             return
+        if parts == ["api", "helpers", "listen"]:
+            self._helpers_post("listen", None)
+            return
+        if parts == ["api", "helpers", "add"]:
+            self._helpers_post("add", None)
+            return
+        if len(parts) == 4 and parts[:2] == ["api", "helpers"] and parts[3] in {"test", "forget"}:
+            self._helpers_post(parts[3], parts[2])
+            return
         if parts == ["api", "blender", "install"]:
             self._start_blender_install()
             return
@@ -3288,6 +3299,35 @@ class Handler(SimpleHTTPRequestHandler):
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
+    def _helpers_post(self, action: str, helper_id: str | None) -> None:
+        """The Setup page's Helper machine card (docs/helper.md). Behind the studio's own
+        guard like every other write here; the helper door itself is another port, another
+        handler (helper_api.py). Agents get none of these: pairing is a person's call."""
+        the = helper_api.listener()
+        try:
+            body = self._small_json()
+            if action == "listen":
+                the.switch(body.get("on") is True)
+            elif action == "add":
+                if not the.status()["listening"]:
+                    raise ValueError("Switch on Listen for helpers first.")
+                public, key = the.board.add(str(body.get("name") or ""))
+                # the one time the key is ever given out
+                self._send_json(200, {**helper_api.payload(the), "added": {
+                    "id": public["id"], "address": the.status()["address"], "key": helper_auth.show_key(key)}})
+                return
+            elif action == "forget":
+                if not the.board.forget(str(helper_id)):
+                    self._send_json(404, {"error": "That helper is not paired with this Mac."})
+                    return
+            else:
+                self._send_json(200, {**helper_api.payload(the), "test": helper_api.test_helper(the.board, str(helper_id))})
+                return
+        except (ValueError, json.JSONDecodeError) as exc:
+            self._send_json(409, {**helper_api.payload(the), "error": str(exc)})
+            return
+        self._send_json(200, helper_api.payload(the))
+
     def _notices(self) -> dict:
         """The bell's notices: ours from the site, plus a newer release (notices_api)."""
         import image_to_3dlab
@@ -3491,6 +3531,25 @@ class Handler(SimpleHTTPRequestHandler):
             engine = image_api.pick_engine(payload.get("engine") or None)
         except ValueError as exc:
             self._send_json(422, {"error": str(exc)})
+            return
+        # "Run on": a helper machine draws it (docs/helper.md). This Mac then needs neither
+        # sd-cli nor the weights, and its own one-heavy-job-at-a-time rule is not in play:
+        # nothing of this job runs here.
+        try:
+            wanted = [engine.id] if payload.get("engine") else [e.id for e in image_api.suggested_order()]
+            away = helper_api.choose(helper_api.listener().board, payload.get("run_on"), wanted)
+            if away is not None:
+                engine = image_api.ENGINES[away[1]]
+                settings = image_api.clean_settings(payload.get("settings") or {}, engine,
+                                                    bool(payload.get("picture_only")))
+                job, _ = helper_api.start_picture(helper_api.listener().board, away[0], prompt, settings, engine,
+                                                  image_api)
+                self._send_json(202, {"job_id": job.id, "settings": job.settings, "ran_on": job.ran_on,
+                                      "events_url": f"/api/image/{job.id}/events",
+                                      "status_url": f"/api/image/{job.id}/status"})
+                return
+        except helper_api.Unavailable as exc:
+            self._send_json(409, {"error": str(exc)})
             return
         if not image_api.BINARY.exists():
             self._send_json(503, {
@@ -4108,6 +4167,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parts == ["api", "hf", "status"]:
             self._send_json(200, hf_api.status())
+            return
+        if parts == ["api", "helpers"]:
+            self._send_json(200, helper_api.payload())
             return
         if parts == ["api", "catalog"]:
             self._send_json(200, catalog_payload())

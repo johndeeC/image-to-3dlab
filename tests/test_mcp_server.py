@@ -1891,3 +1891,93 @@ def test_move_status_points_at_setup_when_the_engine_is_missing_and_refuses_othe
     with pytest.raises(ms.StudioError, match="not a make_move job"):
         ms.move_status(sound_studio(http), job_id=MOVE_JOB, cancel=True)
     assert not any(c[0] == "POST" for c in http.calls)           # someone's rig is never cancelled by mistake
+
+
+# --------------------------------------------------------------------------- helper machines
+DEN = {"id": "a1b2c3d4e5f60718", "name": "Den PC", "paired": True, "state": "connected", "busy": False,
+       "platform": "nvidia", "system": "windows", "engines": ["flux", "test"]}
+WAITING = {"id": "0000000000000000", "name": "New helper", "paired": False, "state": "waiting", "busy": False,
+           "platform": "other", "system": "other", "engines": []}
+
+
+class HelperHttp(FakeHttp):
+    """A studio with helper machines (what GET /api/helpers answers)."""
+
+    def __init__(self, helpers):
+        super().__init__()
+        self.helpers = helpers
+
+    def get(self, url, params=None, timeout=None):
+        if url.endswith("8777/api/helpers"):
+            return Response(200, {"listening": True, "address": "http://192.168.1.84:8778", "helpers": self.helpers})
+        return super().get(url, params=params, timeout=timeout)
+
+
+def helper_studio(*helpers):
+    return ms.Studio("http://127.0.0.1:8777", http=HelperHttp(list(helpers)), start=lambda: None)
+
+
+def test_status_lists_paired_helpers_by_name_and_nothing_secret(studio):
+    assert ms.status(studio).get("helpers") is None             # a studio with none (or an older one)
+    told = ms.status(helper_studio(DEN, WAITING))["helpers"]
+    assert told == [{"name": "Den PC", "connected": True, "busy": False, "draws_with": ["flux"]}]
+    assert "id" not in told[0] and "key" not in json.dumps(told)
+
+
+def test_create_can_send_the_picture_to_a_helper_by_name():
+    studio = helper_studio(DEN)
+    out = ms.create(studio, want="picture", description="a red barrel", run_on="den pc")
+    assert sent(studio)["run_on"] == DEN["id"] and out["run_on"] == "den pc"
+    ms.create(studio, want="picture", description="a red barrel", run_on="any")
+    assert sent(studio)["run_on"] == "any"
+    ms.create(studio, want="picture", description="a red barrel", run_on=DEN["id"])
+    assert sent(studio)["run_on"] == DEN["id"]
+    for here in (None, "", "mac", "This Mac", "here"):
+        out = ms.create(studio, want="picture", description="a red barrel", run_on=here)
+        assert "run_on" not in sent(studio) and "run_on" not in out
+
+
+def test_a_helper_that_is_not_paired_is_refused_with_the_names_there_are():
+    studio = helper_studio(DEN, WAITING)
+    with pytest.raises(ms.StudioError, match="No helper machine called 'Loft PC'. Paired: Den PC. Only the user can add"):
+        ms.create(studio, want="picture", description="a red barrel", run_on="Loft PC")
+    with pytest.raises(ms.StudioError, match="No helper machine called 'New helper'"):
+        ms.create(studio, want="picture", description="a red barrel", run_on="New helper")   # added, never paired
+    assert studio.http.posts == []
+
+
+def test_run_on_only_travels_with_a_picture_step(tmp_path):
+    picture = tmp_path / "barrel.png"
+    picture.write_bytes(b"png")
+    studio = helper_studio(DEN)
+    ms.create(studio, want="prop", image_path=str(picture), run_on="Den PC")     # nothing to draw
+    assert "run_on" not in sent(studio)
+
+
+def test_a_picture_engine_only_the_helper_has_is_not_refused_here():
+    studio = helper_studio(DEN)
+    ms.create(studio, want="picture", description="a red barrel", picture_engine="flux-light", run_on="Den PC")
+    assert sent(studio)["picture_engine"] == "flux-light"
+    with pytest.raises(ms.StudioError, match="isn't installed"):
+        ms.create(studio, want="picture", description="a red barrel", picture_engine="flux-light")
+
+
+def test_a_lost_helper_tells_the_agent_to_ask_and_never_rerun(studio):
+    run = {"id": "r9", "status": "error", "steps": ["picture"], "done": [], "current": "picture",
+           "error": "Lost touch with Den PC. Nothing was saved.", "lost_helper": "Den PC"}
+    out = ms.run_summary(run, studio)
+    assert out["lost_helper"] == "Den PC" and out["error"] == "Lost touch with Den PC. Nothing was saved."
+    assert "Ask the user" in out["next"] and "Never rerun it by yourself" in out["next"]
+    assert "lost_helper" not in ms.run_summary({"id": "r1", "status": "error", "error": "x"}, studio)
+
+
+def test_agents_can_never_pair_add_or_forget_a_helper():
+    routes = {"api/helpers/listen", "api/helpers/add", "api/helpers/*/test", "api/helpers/*/forget"}
+    assert routes <= post_routes(), "the studio has them"
+    assert routes <= set(ms.STUDIO_ONLY) and not routes & ms.USED
+    source = inspect.getsource(ms)
+    tools = source[source.index("def build_server"):]
+    assert "api/helpers/" not in tools.replace("api/helpers\"", ""), "no tool posts to a helper route"
+    assert source.count('"api/helpers"') == 1, "the one read: status and run_on look helpers up by name"
+    assert "run_on" in ms.options()["main"]
+    assert "signed but not hidden" in ms.options()["main"]["run_on"]

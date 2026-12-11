@@ -107,6 +107,8 @@ def test_the_browser_opens_before_the_server_joins_its_job(monkeypatch, tmp_path
     monkeypatch.setattr(serve.signal, "signal", lambda *args: None)
     monkeypatch.setattr(serve, "ThreadingHTTPServer", Server)
     monkeypatch.setattr(serve.usage_api, "sharing", lambda: False)
+    # never this machine's real helper door, whatever its Setup page was left on
+    monkeypatch.setattr(serve, "start_helpers", lambda port: type("Off", (), {"stop": staticmethod(lambda: None)}))
     monkeypatch.setattr(serve.webbrowser, "open", lambda url: calls.append("browser"))
     monkeypatch.setattr(serve.processes, "kill_children_with_this_process", lambda: calls.append("job"))
     assert serve.main() == 0

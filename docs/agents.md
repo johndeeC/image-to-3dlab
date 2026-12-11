@@ -83,7 +83,7 @@ The studio does not need to be open: the first tool call starts it in the backgr
 | `import_move` | Brings one of your own move clips (a Kimodo `.npz` on this computer) into "Your moves". The agent passes the licence **you** told it; if you said nothing, the move is recorded as not checked. No model runs, nothing is downloaded |
 | `make_move` | Makes a new move from a description ("a person waves hello with the right hand"), on this computer, with the Move maker (NVIDIA Kimodo). 1 to 10 seconds, up to 4 tries; `repeats=true` for a move that loops like a walk, `in_place=true` to stay on the spot. Each try lands in "Your moves". If the Move maker is not installed it says so and downloads nothing: `install_backend("move-maker")` names the 17.5 GB it fetches (its text reader, Meta Llama 3, is gated) and asks you first |
 | `move_status` | Follows a `make_move` job and lists each move it made, with its id and licence. A move made here is recorded as commercial-conditional (its text reader is Meta Llama 3), and the agent is told to say so. `cancel=true` stops the job |
-| `create` | Make something new: a picture, one prop, nine props, or an animated character, from an idea, a picture or a GLB |
+| `create` | Make something new: a picture, one prop, nine props, or an animated character, from an idea, a picture or a GLB. `run_on` sends the picture to a helper machine by name, or `"any"` for whichever is free ([helper.md](helper.md)) |
 | `continue_asset` | Take an existing asset further (picture to 3D, rig it, another move, ready-made or one of yours), or make a step again as a new version, such as a full-detail Finish |
 | `run_status` | How a run is going (it waits, so the agent isn't spamming) |
 | `cancel_run` | Stop a run |
@@ -116,6 +116,12 @@ becomes `continue_asset(asset_id, up_to="finished", again=True, advanced={"nudge
 
 Your agent can't delete, hide or rename assets, or paste your Hugging Face token. Those stay
 with you, in the studio.
+
+**Helper machines.** `status` lists the helpers paired with your studio, by name, and `create`
+can send a picture to one with `run_on`. That is all an agent gets. It can never switch on
+Listen for helpers, add or pair a helper, see a key, or forget one: those are on the Setup
+page, for you. If a helper is lost mid-run the agent is told to ask you what to do, not to
+run it again. See [helper.md](helper.md).
 
 ## Try it
 

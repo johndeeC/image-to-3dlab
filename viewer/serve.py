@@ -33,6 +33,7 @@ from typing import NamedTuple
 # and when loaded by the test suite via importlib (script dir not on sys.path).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import helper_api
 import studio_auth
 import usage_api
 from generate_api import (
@@ -94,6 +95,21 @@ def launch_plan(env: Mapping[str, str], port: int = 8777, token: str | None = No
     return LaunchPlan("127.0.0.1", True, f"Opening {local}")
 
 
+def start_helpers(port: int = helper_api.PORT, the: helper_api.HelperListener | None = None,
+                  say=print) -> helper_api.HelperListener:
+    """Open the helper machines' door, but only if "Listen for helpers" was left switched on
+    (Setup & Status). It is a second listener with its own handler, on this machine's
+    home-network address; the studio itself stays where `--host` put it. Off: no socket."""
+    the = the or helper_api.listener()
+    the.port = port
+    if the.board.listen:
+        try:
+            say(f"listening for helpers on {the.start()['address']}", flush=True)
+        except ValueError as exc:
+            say(f"not listening for helpers: {exc}", flush=True)
+    return the
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--host", default="127.0.0.1", help="interface address to bind")
@@ -101,6 +117,8 @@ def main() -> int:
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--auto", action="store_true",
                         help="pick how to listen for this machine (what ./lab uses)")
+    parser.add_argument("--helper-port", type=int, default=helper_api.PORT,
+                        help="the port helper machines call, when Listen for helpers is on (docs/helper.md)")
     args = parser.parse_args()
     plan = launch_plan(os.environ, args.port) if args.auto else None
     if plan is not None:
@@ -133,12 +151,15 @@ def main() -> int:
             print(f"reconciled {len(orphaned)} orphaned job(s) from a previous session: "
                   f"{', '.join(orphaned)}", flush=True)
 
+    helpers = start_helpers(args.helper_port)
+
     # A deliberate stop (Ctrl-C, `kill`) must not orphan an in-flight job the way an
     # uncaught crash does -- SIGTERM has no default Python handler (it would just kill this
     # process outright, mid-job, with no chance to clean up), so both signals get one here.
     def _handle_shutdown_signal(signum, frame):
         _terminate_active_job()
         studio_auth.forget_token()
+        helpers.stop()
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, _handle_shutdown_signal)
@@ -164,6 +185,8 @@ def main() -> int:
             httpd.serve_forever()
         except (KeyboardInterrupt, SystemExit):
             print("\nstopped")
+        finally:
+            helpers.stop()
     return 0
 
 
