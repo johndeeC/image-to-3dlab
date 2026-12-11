@@ -52,14 +52,16 @@ _NUMBER = re.compile(r"[0-9]{1,16}")
 
 
 class Refused(Exception):
-    """A message that failed a check. `why` is for our own log and tests, never for the sender.
+    """A message that failed a check. `why` is for our own log and tests, never for a stranger.
     `counts` says whether it goes toward locking the sender out (a wrong code does; an old
-    session after a restart does not)."""
+    session after a restart does not). `signed` is set when the code itself was right, so
+    the refusal can be answered with a signed reason (a wrong clock, a session that is gone)."""
 
-    def __init__(self, why: str, *, counts: bool = True):
+    def __init__(self, why: str, *, counts: bool = True, signed: Signed | None = None):
         super().__init__(why)
         self.why = why
         self.counts = counts
+        self.signed = signed
 
 
 # --------------------------------------------------------------------------- the key
@@ -165,9 +167,10 @@ def read_request(headers: Mapping[str, str], method: str, path: str, *,
         method=method, path=path, body_sha=body_sha))
     if not same(code, expected) or key is None:
         raise Refused("wrong signature")
+    request = Signed(helper, session, int(counter), nonce, int(when), body_sha)
     if abs(now - int(when)) > window:
-        raise Refused("stale", counts=False)
-    return Signed(helper, session, int(counter), nonce, int(when), body_sha)
+        raise Refused("stale", counts=False, signed=request)
+    return request
 
 
 def check_body(signed_sha: str, body: bytes) -> None:
@@ -218,7 +221,8 @@ class Sessions:
         self._session: dict[str, tuple[str, int]] = {}       # helper -> (session, last counter)
         self._hellos: OrderedDict[tuple[str, str], int] = OrderedDict()
 
-    def open(self, request: Signed, now: float) -> str:
+    def hello(self, request: Signed, now: float) -> None:
+        """Take a hello once. It names no session and no counter, so its nonce is what marks it."""
         for seen in [k for k, when in self._hellos.items() if now - when > 2 * self.window]:
             del self._hellos[seen]
         if request.session != NO_SESSION or request.counter != 0:
@@ -226,14 +230,17 @@ class Sessions:
         if (request.helper, request.nonce) in self._hellos:
             raise Refused("this hello was used before")
         self._hellos[(request.helper, request.nonce)] = request.when
+
+    def open(self, helper: str) -> str:
+        """A new session for `helper`; the one it had, if any, is over."""
         session = secrets.token_hex(16)
-        self._session[request.helper] = (session, 0)
+        self._session[helper] = (session, 0)
         return session
 
     def use(self, request: Signed) -> None:
         session, last = self._session.get(request.helper, ("", 0))
         if not session or not same(session, request.session):
-            raise Refused("no such session", counts=False)
+            raise Refused("no such session", counts=False, signed=request)
         if request.counter <= last:
             raise Refused("this request was used before")
         self._session[request.helper] = (session, request.counter)

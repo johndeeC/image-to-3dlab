@@ -128,8 +128,12 @@ def test_a_stale_time_stamp_is_refused_both_ways():
     headers = signed()
     read(headers, now=NOW + 120)
     for drift in (121, -121, 86_400):
-        with pytest.raises(auth.Refused, match="stale"):
+        with pytest.raises(auth.Refused, match="stale") as refusal:
             read(headers, now=NOW + drift)
+        assert refusal.value.signed.helper == auth.helper_id(KEY)   # the key was right: the reason can be signed
+    with pytest.raises(auth.Refused, match="wrong signature") as refusal:
+        read(signed(OTHER), now=NOW + 500)
+    assert refusal.value.signed is None                 # a stranger learns nothing, late or not
 
 
 def test_garbled_headers_are_refused_without_a_crash():
@@ -218,14 +222,20 @@ def hello(nonce: str = "1" * 32, now: float = NOW) -> auth.Signed:
                 path="/helper/v1/hello", now=now)
 
 
+def opened(sessions: auth.Sessions, nonce: str = "1" * 32, now: float = NOW) -> str:
+    request = hello(nonce, now)
+    sessions.hello(request, now)
+    return sessions.open(request.helper)
+
+
 def test_a_replayed_counter_is_refused():
     sessions = auth.Sessions()
-    session = sessions.open(hello(), NOW)
+    session = opened(sessions)
     first = read(signed(session=session, counter=1))
     sessions.use(first)
     with pytest.raises(auth.Refused, match="used before") as refusal:
         sessions.use(first)                             # the same request again
-    assert refusal.value.counts is True
+    assert refusal.value.counts is True and refusal.value.signed is None
     sessions.use(read(signed(session=session, counter=5)))
     with pytest.raises(auth.Refused, match="used before"):
         sessions.use(read(signed(session=session, counter=4)))      # an older one, held back and sent late
@@ -233,21 +243,21 @@ def test_a_replayed_counter_is_refused():
 
 def test_a_replayed_hello_is_refused_and_does_not_end_the_live_session():
     sessions = auth.Sessions()
-    first = hello()
-    session = sessions.open(first, NOW)
+    session = opened(sessions)
     with pytest.raises(auth.Refused, match="used before"):
-        sessions.open(first, NOW + 5)
+        sessions.hello(hello(), NOW + 5)
     sessions.use(read(signed(session=session, counter=1)))          # still the live one
 
 
 def test_a_request_for_a_session_that_is_gone_asks_for_a_new_hello():
     sessions = auth.Sessions()
-    old = sessions.open(hello("1" * 32), NOW)
-    new = sessions.open(hello("2" * 32), NOW)
+    old = opened(sessions, "1" * 32)
+    new = opened(sessions, "2" * 32)
     assert old != new and len(new) == 32
     with pytest.raises(auth.Refused, match="no such session") as refusal:
         sessions.use(read(signed(session=old, counter=1)))
     assert refusal.value.counts is False                # a restart, not an attack
+    assert refusal.value.signed.counter == 1            # the code was right: it gets a signed "say hello again"
     fresh = auth.Sessions()                             # the Mac restarted: nothing is known
     with pytest.raises(auth.Refused, match="no such session"):
         fresh.use(read(signed(session=new, counter=9)))
@@ -256,16 +266,16 @@ def test_a_request_for_a_session_that_is_gone_asks_for_a_new_hello():
 def test_hello_cannot_name_a_session_or_a_counter():
     sessions = auth.Sessions()
     with pytest.raises(auth.Refused, match="opens a session"):
-        sessions.open(read(signed(counter=0, path="/helper/v1/hello"), path="/helper/v1/hello"), NOW)
+        sessions.hello(read(signed(counter=0, path="/helper/v1/hello"), path="/helper/v1/hello"), NOW)
     with pytest.raises(auth.Refused, match="opens a session"):
-        sessions.open(read(signed(session=auth.NO_SESSION, counter=3, path="/helper/v1/hello"),
-                           path="/helper/v1/hello"), NOW)
+        sessions.hello(read(signed(session=auth.NO_SESSION, counter=3, path="/helper/v1/hello"),
+                            path="/helper/v1/hello"), NOW)
 
 
 def test_old_hellos_are_forgotten_once_their_time_has_passed():
     sessions = auth.Sessions()
-    sessions.open(hello("1" * 32), NOW)
-    sessions.open(hello("2" * 32, now=NOW + 300), NOW + 300)
+    sessions.hello(hello("1" * 32), NOW)
+    sessions.hello(hello("2" * 32, now=NOW + 300), NOW + 300)
     assert list(sessions._hellos) == [(auth.helper_id(KEY), "2" * 32)]
 
 
