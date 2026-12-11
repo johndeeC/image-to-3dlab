@@ -165,6 +165,43 @@ MUSIC_WORDS_ONLY_RULE = (
 )
 
 
+
+# The move maker: NVIDIA Kimodo makes the move, and Meta Llama 3 reads the description for it.
+# Each LICENSE file was read in its Hugging Face snapshot on 2026-12-11.
+#   nvidia/Kimodo-SOMA-RP-v1.2: NVIDIA Open Model License (dated 24 Oct 2025). Commercially
+#     usable, no revenue limit and no product credit (its "Built on NVIDIA Cosmos" line is for
+#     Cosmos models only). Alone it would be commercial-clear, as DINOv3 is.
+#   meta-llama/Meta-Llama-3-8B-Instruct: Meta Llama 3 Community License. A product credit, a
+#     limit of 700 million monthly users and an acceptable-use policy: a credit and a threshold,
+#     which is what makes SF3D and Qwen-Image conditional.
+#   The two LLM2Vec add-ons (McGill NLP): MIT on their cards. They change Llama 3 and do nothing
+#     without it. The Kimodo code is Apache-2.0 and the LLM2Vec code inside it MIT.
+# No move is made without the reader, so the strictest part sets the class.
+KIMODO_OUTPUT_RIGHTS = (
+    "The moves you make are yours: NVIDIA says the move model is ready for commercial use and "
+    "claims no ownership of what it makes (NVIDIA Open Model License)."
+)
+KIMODO_USE_TERMS = (
+    "Use of the move model must follow NVIDIA's Trustworthy AI terms "
+    "(https://www.nvidia.com/en-us/agreements/trustworthy-ai/terms/) and export and sanctions rules."
+)
+KIMODO_TRAINING_STATEMENT = (
+    "NVIDIA says the move model was trained on Bones Rigplay, a motion-capture set it does not "
+    "publish; we have not checked that."
+)
+LLAMA3_LICENSE_URL = "https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct/blob/main/LICENSE"
+LLAMA3_CREDIT = (
+    "Your description is read by Meta Llama 3. Its licence asks a product or service that uses "
+    "Llama 3 to show \"Built with Meta Llama 3\" and to follow Meta's Acceptable Use Policy "
+    f"({LLAMA3_LICENSE_URL}). Whether a game that only ships the move counts is for you to check."
+)
+LLAMA3_THRESHOLD = (
+    "A company with more than 700 million monthly users needs its own licence from Meta."
+)
+LLAMA3_NO_OTHER_MODEL = (
+    "Llama 3 and what it produces must not be used to improve another large language model."
+)
+
 # Whichever remover this machine runs (image_to_3dlab/matte.py picks it); both are MIT.
 MATTE_LICENSES = {
     "birefnet-lite-lean": "MIT (BiRefNet)",
@@ -291,6 +328,18 @@ LICENSES = {
         license_url="https://huggingface.co/ACE-Step/Ace-Step1.5",
         conditions=(ACE_STEP_OUTPUT_RIGHTS, ACE_STEP_TRAINING_STATEMENT, MUSIC_WORDS_ONLY_RULE),
         models=("ACE-Step/Ace-Step1.5",),
+    ),
+    # Words to a move: NVIDIA Kimodo, with Meta Llama 3 reading the words (see the notes above).
+    "kimodo-soma-rp": LicenseProfile(
+        classification="commercial-conditional",
+        folder="conditional",
+        license_name="NVIDIA Open Model License (move model) + Meta Llama 3 Community License (text reader)",
+        license_url="https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+        conditions=(KIMODO_OUTPUT_RIGHTS, KIMODO_USE_TERMS, LLAMA3_CREDIT, LLAMA3_THRESHOLD,
+                    LLAMA3_NO_OTHER_MODEL, KIMODO_TRAINING_STATEMENT),
+        models=("nvidia/Kimodo-SOMA-RP-v1.2", "meta-llama/Meta-Llama-3-8B-Instruct",
+                "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
+                "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised"),
     ),
 }
 

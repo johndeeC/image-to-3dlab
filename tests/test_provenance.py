@@ -56,6 +56,25 @@ def test_models_with_real_commercial_conditions_stay_conditional(backend):
     assert LICENSES[backend].classification == "commercial-conditional"
 
 
+def test_the_move_maker_takes_its_class_from_its_strictest_part():
+    """NVIDIA's licence alone has no credit and no revenue limit. The text reader is Meta
+    Llama 3, which has both, and a move cannot be made without it."""
+    profile = LICENSES["kimodo-soma-rp"]
+    assert profile.classification == "commercial-conditional" and profile.folder == "conditional"
+    assert "NVIDIA Open Model License" in profile.license_name and "Llama 3" in profile.license_name
+    assert profile.license_url.startswith("https://www.nvidia.com/")
+    assert profile.models == ("nvidia/Kimodo-SOMA-RP-v1.2", "meta-llama/Meta-Llama-3-8B-Instruct",
+                              "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
+                              "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised")
+    said = " ".join(profile.conditions)
+    assert "claims no ownership" in said and "Trustworthy AI" in said          # NVIDIA's own words
+    assert "Built with Meta Llama 3" in said and "700 million" in said         # Meta's credit and its limit
+    assert "Acceptable Use Policy" in said and "another large language model" in said
+    assert "we have not checked that" in said                                  # the training data, as a claim
+    with pytest.raises(ValueError, match="disallows conditional"):
+        validate_run_policy("kimodo-soma-rp", "game", "worldwide", allow_conditional=False)
+
+
 def test_a_conditional_model_is_blocked_when_manifest_disallows_conditionals():
     with pytest.raises(ValueError, match="disallows conditional"):
         validate_run_policy("sf3d", "game", "worldwide", False)
