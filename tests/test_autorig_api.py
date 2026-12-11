@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import functools
+import http.client
 import io
 import json
 import sys
+import threading
+import uuid
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 import numpy as np
@@ -872,3 +877,104 @@ def test_the_upload_form_is_handed_to_the_importer_and_says_who_asked(tmp_path):
     assert agent["licence"] == "Not checked" and agent["checked"] is False          # nothing stated
     with pytest.raises(ValueError, match="ends in .npz"):
         aa.import_upload(tmp_path / "moves", {})
+
+
+# ------------------------------------------------------------------ your moves, over real HTTP
+
+@pytest.fixture
+def studio(tmp_path, monkeypatch):
+    """The real handler on a free port, with its output in a temp folder. No model, no job."""
+    import generate_api
+    monkeypatch.setattr(generate_api, "OUTPUT_ROOT", tmp_path / "output")
+    monkeypatch.setattr(generate_api.usage_api, "note_request", lambda *a, **k: None)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(generate_api.Handler, directory=str(tmp_path)))
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    yield httpd
+    httpd.shutdown()
+    httpd.server_close()
+    thread.join()
+
+
+def call(httpd, method, path, raw=None, headers=None):
+    sent = {"Origin": f"http://127.0.0.1:{httpd.server_port}", "X-AssetFurnace-Request": "studio", **(headers or {})}
+    conn = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=10)
+    try:
+        conn.request(method, path, body=raw, headers=sent)
+        response = conn.getresponse()
+        got = response.read()
+        return response.status, json.loads(got) if got and "json" in (response.getheader("Content-Type") or "") else got
+    finally:
+        conn.close()
+
+
+def send_move(httpd, data: bytes, filename="spin.npz", headers=None, **fields):
+    edge = uuid.uuid4().hex
+    parts = [f'--{edge}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
+             for key, value in fields.items()]
+    parts.append(f'--{edge}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
+                 f"Content-Type: application/octet-stream\r\n\r\n".encode() + data + b"\r\n")
+    return call(httpd, "POST", "/api/animate/moves/import", raw=b"".join(parts) + f"--{edge}--\r\n".encode(),
+                headers={"Content-Type": f"multipart/form-data; boundary={edge}", **(headers or {})})
+
+
+def test_a_move_is_imported_over_http_and_then_listed_beside_the_ready_made_ones(studio, tmp_path):
+    status, told = call(studio, "GET", "/api/animate/models")
+    assert status == 200 and told["your_moves"] == [] and told["move_import"] == moves.options_payload()
+    assert len(told["presets"]) >= 29                                       # the ready-made list is untouched
+    status, made = send_move(studio, soma_clip(), name="Victory spin", licence="mine", loop="true")
+    assert status == 200, made
+    assert (made["label"], made["list"], made["licence"], made["checked"], made["loop"]) == (
+        "Victory spin", "yours", "Your own work", True, True)
+    folder = tmp_path / "output" / "moves" / made["id"]
+    assert sorted(p.name for p in folder.iterdir()) == ["move.npz", "move.provenance.json"]
+    assert json.loads((folder / "move.provenance.json").read_text())["tool"] == "studio: Add your own move"
+    _, after = call(studio, "GET", "/api/animate/models")
+    assert after["your_moves"] == [made] and after["presets"] == told["presets"]
+    assert made["id"] not in {p["id"] for p in after["presets"]} | set(after["aliases"])
+
+
+def test_an_agent_s_import_is_recorded_as_an_agent_s_and_states_nothing_by_itself(studio, tmp_path):
+    status, made = send_move(studio, soma_clip(), headers={"X-AssetFurnace-Client": "agent"})
+    assert status == 200 and made["licence"] == "Not checked" and made["checked"] is False
+    record = json.loads((tmp_path / "output" / "moves" / made["id"] / "move.provenance.json").read_text())
+    assert record["tool"] == "agent: import_move" and record["licences"][0]["classification"] == "unverified"
+
+
+def test_a_bad_import_is_refused_in_plain_words_and_writes_nothing(studio, tmp_path):
+    held = io.BytesIO()
+    np.savez(held, global_rot_mats=np.zeros((10, 22, 3, 3), np.float32), posed_joints=np.zeros((10, 22, 3), np.float32))
+    for sent, words in ((send_move(studio, held.getvalue()), "22 joints"),
+                        (send_move(studio, b"not a clip"), "not a move file"),
+                        (send_move(studio, soma_clip(), filename="walk.bvh"), "ends in .npz"),
+                        (send_move(studio, soma_clip(), licence="probably fine"), "the licence is one of"),
+                        (send_move(studio, soma_clip(), licence="cc0", link="ftp://x"), "web address"),
+                        (send_move(studio, soma_clip(), name="../../etc"), None)):
+        status, body = sent
+        if words is None:                                   # a name is only a name: it cannot leave the folder
+            assert status == 200 and body["id"].startswith("etc__")
+            assert (tmp_path / "output" / "moves" / body["id"] / "move.npz").is_file()
+            continue
+        assert status == 422 and words in body["error"], body
+    assert [p.name for p in (tmp_path / "output" / "moves").iterdir()] == [body["id"]]
+
+
+def test_an_import_past_the_size_limit_is_refused_before_it_is_read(studio):
+    conn = http.client.HTTPConnection("127.0.0.1", studio.server_port, timeout=10)
+    try:
+        conn.putrequest("POST", "/api/animate/moves/import")
+        for key, value in {"Origin": f"http://127.0.0.1:{studio.server_port}", "X-AssetFurnace-Request": "studio",
+                           "Content-Type": "multipart/form-data; boundary=x",
+                           "Content-Length": str(moves.UPLOAD_LIMIT + 64 * 1024 + 1)}.items():
+            conn.putheader(key, value)
+        conn.endheaders()
+        response = conn.getresponse()
+        assert response.status == 413 and "64 MB" in json.loads(response.read())["error"]
+    finally:
+        conn.close()
+
+
+def test_a_page_on_another_site_cannot_add_a_move(studio, tmp_path):
+    assert send_move(studio, soma_clip(), headers={"Origin": "https://evil.example"})[0] == 403
+    assert send_move(studio, soma_clip(), headers={"X-AssetFurnace-Request": ""})[0] == 403
+    assert not (tmp_path / "output" / "moves").exists()

@@ -91,6 +91,13 @@ class FakeHttp:
                                   "checks": [{"level": "pass", "text": "19,981 triangles"}]})
         if path == "api/chains":
             return Response(202, {"id": "new-run"})
+        if path == "api/animate/moves/import":
+            said = {k: v[1] for k, v in files.items() if v[0] is None}
+            stated = said.get("licence") == "mine"
+            return Response(200, {"id": "spin__20261211-101500", "label": said.get("name") or "spin", "seconds": 2.0,
+                                  "loop": said.get("loop") == "true", "in_place": said.get("in_place") == "true",
+                                  "list": "yours", "licence": "Your own work" if stated else "Not checked",
+                                  "checked": stated})
         if path == "api/kits":
             kit = {"id": "kit-0000000a", "name": json.get("name") or "knight kit", "character": json["character"], "gear": []}
             self.kits.append(kit)
@@ -159,7 +166,7 @@ def test_the_server_registers_every_tool():
 
     server = ms.build_server(ms.Studio("http://127.0.0.1:8777", http=FakeHttp(), start=lambda: None))
     names = {t.name for t in asyncio.run(server.list_tools())}
-    assert names == {"status", "list_engines", "list_moves", "create", "continue_asset", "run_status", "cancel_run",
+    assert names == {"status", "list_engines", "list_moves", "import_move", "create", "continue_asset", "run_status", "cancel_run",
                      "list_assets", "list_versions", "options", "preview", "open_in_studio", "install_backend", "blender_helpers",
                      "model_info", "show_in_folder", "export_roblox", "report_bug", "make_skin", "skin_status", "skin_picture",
                      "approve_skin_picture", "redo_skin_picture", "build_skin", "cancel_skin", "export_skins",
@@ -252,6 +259,92 @@ def test_remaking_a_move_it_already_has_says_so(studio):
     assert "replaces" not in ms.continue_asset(studio, asset_id=DANCER["id"], up_to="animated", move="wave")
     out = ms.continue_asset(studio, asset_id=DANCER["id"], up_to="animated", move="idle")
     assert "already had 'idle'" in out["replaces"]
+
+
+# --------------------------------------------------------------------------- your moves
+def real_move(folder, **said) -> dict:
+    """One of your moves exactly as the studio lists it: a real clip through the real importer."""
+    import io
+
+    import numpy as np
+
+    from image_to_3dlab import moves
+    rng = np.random.default_rng(0)
+    quats = rng.normal(size=(30, 77, 4))
+    quats /= np.linalg.norm(quats, axis=-1, keepdims=True)
+    held = io.BytesIO()
+    np.savez(held, quats=quats.astype(np.float16), joints0=np.zeros((77, 3), np.float32),
+             hips=np.zeros((30, 3), np.float32), fps=np.float32(30))
+    return moves.import_move(folder, "spin.npz", held.getvalue(), **said)
+
+
+def test_list_moves_shows_both_lists_and_says_which_each_move_is_in(studio, monkeypatch, tmp_path):
+    assert {m["list"] for m in ms.list_moves(studio)["moves"]} == {"ready-made"}      # none of your own yet
+    mine = real_move(tmp_path, name="Victory spin", licence="mine", loop=True)
+    monkeypatch.setitem(PRESETS, "your_moves", [mine])
+    out = ms.list_moves(studio)
+    assert out["installed"] is True and out["default"] == "idle"
+    assert [(m["id"], m["list"]) for m in out["moves"]] == [
+        ("idle", "ready-made"), ("idle_b", "ready-made"), ("wave", "ready-made"), (mine["id"], "yours")]
+    assert out["moves"][-1] == {"id": mine["id"], "label": "Victory spin", "seconds": 1.0, "in_place": False,
+                                "list": "yours", "repeats": True, "licence": "Your own work", "licence_checked": True}
+    assert set(out["moves"][0]) == {"id", "label", "seconds", "in_place", "list"}
+
+
+def test_a_character_can_be_given_one_of_your_moves(studio, monkeypatch, tmp_path):
+    mine = real_move(tmp_path, name="Victory spin")
+    with pytest.raises(ms.StudioError, match="No move"):                      # not in the library: refused
+        ms.continue_asset(studio, asset_id=DANCER["id"], up_to="animated", move=mine["id"])
+    monkeypatch.setitem(PRESETS, "your_moves", [mine])
+    ms.continue_asset(studio, asset_id=DANCER["id"], up_to="animated", move=mine["id"])
+    assert sent(studio)["first_move"] == mine["id"]
+    ms.create(studio, want="character", description="a knight", move=mine["id"])
+    assert sent(studio)["first_move"] == mine["id"]
+    ms.continue_asset(studio, asset_id=DANCER["id"], up_to="animated")           # nothing asked: still the default
+    assert sent(studio)["first_move"] == "idle"
+
+
+def test_your_moves_are_not_offered_while_animation_is_not_set_up(studio, monkeypatch, tmp_path):
+    mine = real_move(tmp_path, name="Victory spin")
+    monkeypatch.setitem(PRESETS, "your_moves", [mine])
+    monkeypatch.setitem(PRESETS, "installed", False)
+    assert ms.list_moves(studio) == {"installed": False,
+                                     "note": "Animation is not set up. The studio's Setup page installs it."}
+    with pytest.raises(ms.StudioError, match="No move"):
+        ms.continue_asset(studio, asset_id=DANCER["id"], up_to="animated", move=mine["id"])
+
+
+def test_import_move_sends_the_clip_and_only_what_the_user_said(studio, tmp_path):
+    clip = tmp_path / "spin.npz"
+    clip.write_bytes(b"clip-bytes")
+    out = ms.import_move(studio, clip_path=str(clip), name="Spin", licence="mine", repeats=True)
+    path, files = studio.http.posts[-1]
+    assert path == "api/animate/moves/import" and files["file"][:2] == ("spin.npz", b"clip-bytes")
+    assert {k: v[1] for k, v in files.items() if k != "file"} == {
+        "name": "Spin", "licence": "mine", "loop": "true", "in_place": "false"}
+    assert out == {"id": "spin__20261211-101500", "label": "Spin", "seconds": 2.0, "list": "yours", "repeats": True,
+                   "in_place": False, "licence": "Your own work", "licence_checked": True, "next": out["next"]}
+    assert 'continue_asset(asset_id, up_to="animated", move=<this id>)' in out["next"]
+
+
+def test_import_move_never_states_a_licence_the_user_did_not(studio, tmp_path):
+    clip = tmp_path / "found.npz"
+    clip.write_bytes(b"clip-bytes")
+    out = ms.import_move(studio, clip_path=str(clip), where_from="https://example.org/clips/7", in_place=True)
+    _, files = studio.http.posts[-1]
+    assert "licence" not in files and files["link"] == (None, "https://example.org/clips/7")
+    assert files["in_place"] == (None, "true")
+    assert out["licence"] == "Not checked" and out["licence_checked"] is False
+    assert "Ask the user" in out["tell_user"] and "never answer for them" in out["tell_user"]
+    assert "licence the user states; never state a licence for them" in " ".join(ms.INSTRUCTIONS.split())
+
+
+@pytest.mark.parametrize("name, words", [("missing.npz", "No file"), ("walk.bvh", r"is not one of \.npz"), ("", "Give clip_path")])
+def test_import_move_refuses_a_file_it_cannot_send_and_sends_nothing(studio, tmp_path, name, words):
+    (tmp_path / "walk.bvh").write_bytes(b"x")
+    with pytest.raises(ms.StudioError, match=words):
+        ms.import_move(studio, clip_path=str(tmp_path / name) if name else "")
+    assert studio.http.posts == []
 
 
 def test_a_picture_goes_on_to_3d_with_a_back_view_when_installed(studio):

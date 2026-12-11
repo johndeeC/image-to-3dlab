@@ -72,6 +72,9 @@ from autorig_api import (
     cancel_job as cancel_animate_job,
 )
 from autorig_api import (
+    import_upload as import_move_upload,
+)
+from autorig_api import (
     installed as autorig_installed,
 )
 from autorig_api import (
@@ -91,6 +94,9 @@ from autorig_api import (
 )
 from autorig_api import (
     status_payload as animate_status_payload,
+)
+from autorig_api import (
+    your_moves as animate_your_moves,
 )
 from backend_catalog import (
     AMD,
@@ -187,6 +193,7 @@ from update_api import check as update_check
 from welcome_api import payload as welcome_payload
 
 from image_to_3dlab import models_home, processes
+from image_to_3dlab import moves as moves_library
 from image_to_3dlab.blender import find_blender
 from image_to_3dlab.blender import missing_help as blender_missing_help
 from image_to_3dlab.gpu_memory import gpu_busy_note
@@ -3121,6 +3128,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parts == ["api", "animate", "play"]:
             self._create_animate_play()
             return
+        if parts == ["api", "animate", "moves", "import"]:
+            self._import_move()
+            return
         if len(parts) == 4 and parts[:2] == ["api", "animate"] and parts[3] == "cancel":
             job = ANIMATE_JOBS.get(parts[2])
             if job is None:
@@ -4349,6 +4359,8 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 self._send_json(200, {"models": animate_models(OUTPUT_ROOT),
                                       "presets": animate_presets(),
+                                      "your_moves": animate_your_moves(OUTPUT_ROOT / "moves"),
+                                      "move_import": moves_library.options_payload(),
                                       "aliases": animate_aliases(),
                                       "installed": autorig_installed()})
             except Exception as exc:
@@ -4668,8 +4680,34 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             self._send_json(500, {"error": str(exc)})
 
+    def _import_move(self) -> None:
+        """"Add your own move": a Kimodo SOMA clip (.npz) in field `file`, with `name`, `licence`
+        (what you say it is), `link` (where it's from), `description`, `loop` and `in_place`.
+        No model runs and nothing is downloaded, so it waits for no other job. Up to 64 MB;
+        refused before it is read if larger."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        limit = moves_library.UPLOAD_LIMIT
+        if not upload_length_ok(length, limit + 64 * 1024):
+            self._refuse(413, f"That file is empty or larger than {limit // (1024 * 1024)} MB.")
+            return
+        try:
+            form = parse_multipart(self.headers.get("Content-Type", ""), self.rfile.read(length))
+            by_agent = usage_api.source_of(self.headers.get(usage_api.CLIENT_HEADER)) == usage_api.AGENT
+            made = import_move_upload(OUTPUT_ROOT / "moves", form, by_agent=by_agent)
+        except ValueError as exc:
+            self._send_json(422, {"error": str(exc)})
+            return
+        except Exception as exc:
+            self._send_json(500, {"error": str(exc)})
+            return
+        self._send_json(200, made)
+
     def _create_animate_play(self) -> None:
-        """Play a preset on a rigged model: JSON {model, preset, arm_spread, speed}."""
+        """Play a move on a rigged model: JSON {model, preset, arm_spread, speed}. `preset` is a
+        ready-made move's id or one of your moves'."""
         try:
             blocked = self._animate_blocked()
             if blocked:

@@ -102,6 +102,7 @@ USED = {"api/chains", "api/chains/*/cancel", "api/setup/*/download", "api/reveal
         "api/graphs", "api/graphs/check", "api/graphs/*/run", "api/graph-runs/*/cancel",
         "api/sound", "api/sound/*/keep", "api/sound/*/cancel", "api/sounds/*/set", "api/footsteps",
         "api/sound/layers/split", "api/sound/layers/add", "api/sound/layers/save",
+        "api/animate/moves/import",
         "api/voice", "api/voice/join", "api/music"}
 
 
@@ -917,13 +918,58 @@ def list_engines(studio: Studio) -> list[dict[str, Any]]:
     return out
 
 
+READY_MADE, YOURS = "ready-made", "yours"   # the two lists the Animate step shows
+
+
 def list_moves(studio: Studio) -> dict[str, Any]:
+    """Both lists, ready-made first. Each move says which list it is in; one of the user's own
+    also says its licence and whether anyone could check it."""
     payload = studio.get("api/animate/models")
     if not payload.get("installed"):
         return {"installed": False, "note": "Animation is not set up. The studio's Setup page installs it."}
-    return {"installed": True, "default": first_move(payload["presets"]),
-            "moves": [{"id": p["id"], "label": p["label"], "seconds": p.get("seconds"),
-                       "in_place": p.get("in_place", False)} for p in payload["presets"]]}
+    ready = [{"id": p["id"], "label": p["label"], "seconds": p.get("seconds"),
+              "in_place": p.get("in_place", False), "list": READY_MADE} for p in payload["presets"]]
+    yours = [{"id": m["id"], "label": m.get("label"), "seconds": m.get("seconds"),
+              "in_place": bool(m.get("in_place")), "list": YOURS, "repeats": bool(m.get("loop")),
+              "licence": m.get("licence"), "licence_checked": bool(m.get("checked"))}
+             for m in payload.get("your_moves") or []]
+    return {"installed": True, "default": first_move(payload["presets"]), "moves": ready + yours}
+
+
+def pick_move(studio: Studio, move: str | None) -> str | None:
+    """The move a plan plays: the one asked for, from either list, else the default. An old name
+    for a ready-made move still means the move that replaced it."""
+    moves = studio.get("api/animate/models")
+    installed = bool(moves.get("installed"))
+    presets = moves.get("presets", []) if installed else []
+    yours = (moves.get("your_moves") or []) if installed else []
+    move = (moves.get("aliases") or {}).get(move, move)   # a renamed move keeps its old name working
+    if move and move not in {m["id"] for m in [*presets, *yours]}:
+        raise StudioError(f"No move {move!r}. list_moves shows them.")
+    return move or first_move(presets)
+
+
+def import_move(studio: Studio, *, clip_path: str, name: str | None = None, licence: str | None = None,
+                where_from: str | None = None, description: str | None = None, repeats: bool = False,
+                in_place: bool = False) -> dict[str, Any]:
+    """Bring a Kimodo clip on this machine into the user's own moves. The licence is the user's
+    to state: what is passed here must be what they said, and nothing passed is "Not checked"."""
+    upload = _upload(clip_path, (".npz",))
+    if upload is None:
+        raise StudioError("Give clip_path: the Kimodo clip (.npz) to bring in.")
+    fields = {"name": name, "licence": licence, "link": where_from, "description": description,
+              "loop": "true" if repeats else "false", "in_place": "true" if in_place else "false"}
+    made = studio.post("api/animate/moves/import", data={k: v for k, v in fields.items() if v},
+                       files={"file": upload})
+    out = {"id": made.get("id"), "label": made.get("label"), "seconds": made.get("seconds"), "list": YOURS,
+           "repeats": bool(made.get("loop")), "in_place": bool(made.get("in_place")),
+           "licence": made.get("licence"), "licence_checked": bool(made.get("checked")),
+           "next": 'Play it on a rigged character: continue_asset(asset_id, up_to="animated", move=<this id>).'}
+    if not out["licence_checked"]:
+        out["tell_user"] = ("This move's licence is not checked, so every character it is played on is marked "
+                            "not checked too. Ask the user what the clip's licence is and where it is from; "
+                            "never answer for them.")
+    return out
 
 
 def create(studio: Studio, *, want: str, description: str = "", image_path: str | None = None,
@@ -971,12 +1017,7 @@ def create(studio: Studio, *, want: str, description: str = "", image_path: str 
     if "model" in steps and not engine:
         raise StudioError("No 3D engine is installed yet. list_engines shows them; install_backend sets one up.")
     if "animated" in steps:
-        moves = studio.get("api/animate/models")
-        presets = moves.get("presets", []) if moves.get("installed") else []
-        move = (moves.get("aliases") or {}).get(move, move)   # a renamed move keeps its old name working
-        if move and move not in {p["id"] for p in presets}:
-            raise StudioError(f"No move {move!r}. list_moves shows them.")
-        move = move or first_move(presets)
+        move = pick_move(studio, move)
         if not move:
             steps = stop_after(steps, "rigged")
     recipes = studio.get("api/recipes") if have == "idea" else None
@@ -1087,12 +1128,7 @@ def continue_asset(studio: Studio, *, asset_id: str, up_to: str | None = None, w
         if adv["keep_everything"]:
             form["keep_everything"] = "1"
     if "animated" in steps:
-        moves = studio.get("api/animate/models")
-        presets = moves.get("presets", []) if moves.get("installed") else []
-        move = (moves.get("aliases") or {}).get(move, move)   # a renamed move keeps its old name working
-        if move and move not in {p["id"] for p in presets}:
-            raise StudioError(f"No move {move!r}. list_moves shows them.")
-        form["first_move"] = move or first_move(presets) or ""
+        form["first_move"] = pick_move(studio, move) or ""
         if not form["first_move"]:
             raise StudioError("Animation is not set up. The studio's Setup page installs it.")
     run = studio.post("api/chains", data=form)
@@ -1743,6 +1779,8 @@ continue_asset(again=True, advanced={...}), changing one knob at a time. list_ve
 version of a character. Skins: make_skin(asset_id, change="make the skirt gold") recolours a
 finished Pixal3D model's own pictures; show each to the user (skin_picture) and approve or redo, front
 then back; build_skin then repaints the same model (same mesh, so the rig and moves still fit).
+Moves: list_moves shows the ready-made ones and the user's own. import_move brings in a Kimodo clip
+the user has, with the licence the user states; never state a licence for them.
 Never download model weights without the user's explicit yes (install_backend asks first).
 If status shows usage_counts.ask_user, put that question to the user; if they say yes, record it with
 usage_counts(user_said_yes=true). Never answer it for them. Only the user can turn sharing on or off, on the
@@ -1781,8 +1819,27 @@ def build_server(studio: Studio | None = None):
 
     @server.tool(name="list_moves", structured_output=False)
     def tool_list_moves():
-        """The animation moves a rigged character can be given (idle, walk, run, ...)."""
+        """The animation moves a rigged character can be given, in two lists: "ready-made" (idle,
+        walk, run, ...) and "yours" (clips the user brought in with import_move). Each has an id for
+        move=...; one of the user's own also says its licence and whether it could be checked."""
         return safe(lambda: list_moves(studio))
+
+    @server.tool(name="import_move", structured_output=False)
+    def tool_import_move(clip_path: str, name: str | None = None, licence: str | None = None,
+                         where_from: str | None = None, description: str | None = None,
+                         repeats: bool = False, in_place: bool = False):
+        """Bring one of the user's own animation clips into "Your moves": a Kimodo clip (.npz, 77-joint
+        SOMA skeleton, 30 frames a second, up to 60 seconds) at clip_path on this machine. No model
+        runs and nothing is downloaded. licence: what the USER says the clip's licence is, one of
+        not-checked | mine | cc0 | cc-by. Ask them; never pick one for them. Left out, the move is
+        recorded as not checked, and so is every character it is played on. where_from: the web page
+        it came from (cc0 and cc-by need it, or they are not checked either). name: what to call it
+        (default: the file's name; two moves can't share one). repeats: a cycle such as a walk, trimmed
+        to one clean loop. in_place: it stays on the spot. Answers the move's id: play it with
+        continue_asset(asset_id, up_to="animated", move=<id>)."""
+        return safe(lambda: import_move(studio, clip_path=clip_path, name=name, licence=licence,
+                                        where_from=where_from, description=description, repeats=repeats,
+                                        in_place=in_place))
 
     @server.tool(name="options", structured_output=False)
     def tool_options():
@@ -1835,7 +1892,8 @@ def build_server(studio: Studio | None = None):
                           advanced: dict | None = None, back_change: str | None = None,
                           picture_engine: str | None = None):
         """Take an existing asset further: e.g. a picture to 3D, a model to rigged, or give an animated
-        character another move (up_to="animated", move=...). up_to: the last step to run (default: all).
+        character another move (up_to="animated", move=...; a ready-made move's id or one of the user's
+        own, both from list_moves). up_to: the last step to run (default: all).
         again=True makes the up_to step again as a new version (another 3D model, another Finish at a
         different detail, a re-rig); the current one is kept. A new version has its own asset_id
         (run_status gives it when the run is done): continue from that id to work on it, since the
