@@ -1071,8 +1071,9 @@ CATALOG: tuple[Backend, ...] = (
         kind="tool",
         best_for=("Makes a move from a description: a wave, a jump, a sword swing. It lands in "
                   "Your moves in the Animate step, ready to play on a rigged character."),
-        tradeoff=("Humanoid moves only, 1 to 10 seconds. About 4 seconds a move once loaded, and "
-                  "about 16 GB of memory while it works. The moves are yours, with conditions: its "
+        tradeoff=("Humanoid moves only, 1 to 10 seconds. About 4 seconds a move once loaded, and it "
+                  "used about 23 GB of memory at its peak on ours (64 GB); smaller Macs are "
+                  "untested. The moves are yours, with conditions: its "
                   "text reader is Meta Llama 3, whose licence asks for a \"Built with Meta Llama 3\" "
                   "credit, so each move is recorded as commercial-conditional. NVIDIA's own "
                   "foot-slide fixer does not build on Apple chips and is left off."),
@@ -1081,7 +1082,7 @@ CATALOG: tuple[Backend, ...] = (
         install="scripts/bootstrap_moves.py",
         runs_on=(APPLE,),
         setup_minutes=30,
-        caveat=("The text reader (Meta Llama 3, 16.06 GB) is gated: ask Meta for access on its "
+        caveat=("The text reader (Meta Llama 3) is gated: ask Meta for access on its "
                 "Hugging Face page and sign in under Hugging Face sign-in at the top of this page "
                 "before setting it up."),
         gated_repo="meta-llama/Meta-Llama-3-8B-Instruct",

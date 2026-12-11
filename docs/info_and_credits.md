@@ -19,7 +19,13 @@ This lab builds on other people's models and ports. Thank you.
 - [VAST-AI SkinTokens](https://github.com/VAST-AI-Research/SkinTokens) (MIT): the
   studio's auto-rig, which gives a humanoid its skeleton and skin weights.
 - [NVIDIA Kimodo](https://github.com/nv-tlabs/kimodo): the studio's preset moves were
-  made with it. Code Apache-2.0; model under the NVIDIA Open Model License.
+  made with it, and the Move maker runs it on your machine. Code Apache-2.0; model
+  ([Kimodo-SOMA-RP v1.2](https://huggingface.co/nvidia/Kimodo-SOMA-RP-v1.2)) under the NVIDIA
+  Open Model License.
+- [Meta Llama 3](https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct) (Meta Llama 3
+  Community License) reads the description for the Move maker, with
+  [LLM2Vec](https://github.com/McGill-NLP/llm2vec) from McGill NLP (MIT). Built with Meta
+  Llama 3.
 - [Apple MLX](https://github.com/ml-explore/mlx), [rembg](https://github.com/danielgatis/rembg),
   [TinyCLIP](https://huggingface.co/wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M) and
   [three.js](https://threejs.org), all MIT.
@@ -31,6 +37,8 @@ This lab builds on other people's models and ports. Thank you.
 - The Hunyuan3D weights are **not licensed in the EU, the UK or South Korea**. dgrauet's
   shape port is Tencent-licensed code too, which is why it is cloned separately rather than
   shipped here.
+- A move made with the Move maker is recorded as commercial-conditional, because of Meta
+  Llama 3's licence. See [moves](moves.md).
 - Every run writes a `.provenance.json` saying which licences apply to that asset.
 
 ## Known issues

@@ -10,8 +10,9 @@ at commit `e1c219c9`, run 2026-12-11):
   clip "Add your own move" takes, so it lands in **Your moves** (`image_to_3dlab/moves.py`).
 - Four downloads (`PARTS`): the move model, the text reader (Meta Llama 3, **gated**: Meta has
   to grant the Hugging Face account access) and two small add-ons that turn Llama 3 into a
-  reader. 17.5 GB in all. The reader loads in about 13 s, a move then takes about 4 s, and the
-  peak is about 16 GB of memory.
+  reader. 17.5 GB in all. Loading takes about 20 s and a move then about 4 s. Memory peaked at
+  about 23 GB while loading on a 64 GB Mac (the reader is read in, then handed to Metal);
+  smaller Macs are untested.
 - Kimodo's own package does not install on Apple chips (its foot-slide fixer is x86-only C++),
   so nothing is installed: the clone is put on the path and the fixer is left off. Our own
   retarget plants the feet when the move is played.

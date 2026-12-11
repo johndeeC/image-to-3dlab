@@ -16,9 +16,14 @@ This project builds on other people's work, each under its own licence:
 - image_to_3dlab/motions/ holds animation clips made with NVIDIA Kimodo. Kimodo is
   licensed by NVIDIA Corporation under the NVIDIA Open Model License; NVIDIA claims
   no ownership of its outputs.
+- The Move maker runs NVIDIA Kimodo (code Apache-2.0, cloned at setup, not shipped
+  here) with Meta Llama 3 as its text reader. Meta Llama 3 is licensed under the
+  Meta Llama 3 Community License, Copyright (c) Meta Platforms, Inc. All Rights
+  Reserved. Built with Meta Llama 3. Its LLM2Vec add-ons are McGill NLP's, MIT.
 - The auto-rig uses VAST-AI SkinTokens (MIT), cloned at setup, not shipped here.
 - Model weights are never shipped here. Each backend's weights keep their own
   licence (Tencent Hunyuan Community, Stability AI Community, DINOv3, Qwen
-  Research and others), and those terms apply no matter what this licence says.
+  Research, NVIDIA Open Model, Meta Llama 3 Community and others), and those terms
+  apply no matter what this licence says.
 
 Full credits: docs/info_and_credits.md

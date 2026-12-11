@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   record of its own and is never "Not checked": it is recorded as commercial-conditional,
   because the part that reads your words is Meta Llama 3 (see `docs/moves.md`). Needs the Move
   maker, from Setup; until it is installed the step says so, with the sizes, and links there.
+  About 25 seconds for one move on a fast Mac, and about 23 GB of memory at its peak on ours
+  (64 GB); smaller Macs are untested.
 - **Move maker** on the Setup page: NVIDIA Kimodo, which makes a move from a description. Setup
   names every download before you say yes: the move model (1.13 GB, NVIDIA Open Model License),
   the text reader (Meta Llama 3, 16.06 GB, Meta's own licence) and two small reader add-ons
