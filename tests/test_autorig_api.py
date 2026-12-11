@@ -2,15 +2,25 @@
 
 from __future__ import annotations
 
+import io
 import json
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 from glb_fixtures import valid_glb
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "viewer"))
+REPO = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(REPO), str(REPO / "viewer")]
 import autorig_api as aa
+
+from image_to_3dlab import moves
+
+# The ready-made moves' real licence record, as shipped: the fixtures below carry it, so these
+# tests read the record the product reads.
+SHIPPED = json.loads((REPO / "image_to_3dlab" / "motions" / "presets.json").read_text(encoding="utf-8"))
+MAKER = "Kimodo-SOMA-RP-v1.1"
 
 
 @pytest.fixture(autouse=True)
@@ -50,13 +60,14 @@ def motions(tmp_path):
     (root / "walk.npz").write_bytes(b"x")
     (root / "kick.npz").write_bytes(b"x")
     (root / "idle.npz").write_bytes(b"x")
-    (root / "presets.json").write_text(json.dumps({"aliases": {"walk_old": "walk"}, "presets": [
-        {"id": "walk", "label": "Walk", "seconds": 4},
-        {"id": "kick", "label": "Kick", "seconds": 2, "speed": 1.25},
-        {"id": "idle", "label": "Idle (restless)", "seconds": 7, "loop": False},
-        {"id": "missing", "label": "No file"},
-        {"id": "../evil", "label": "Bad id"},
-    ]}))
+    (root / "presets.json").write_text(json.dumps({
+        "aliases": {"walk_old": "walk"}, "licences": SHIPPED["licences"], "presets": [
+            {"id": "walk", "label": "Walk", "seconds": 4, "made_with": MAKER},
+            {"id": "kick", "label": "Kick", "seconds": 2, "speed": 1.25, "made_with": MAKER},
+            {"id": "idle", "label": "Idle (restless)", "seconds": 7, "loop": False, "made_with": MAKER},
+            {"id": "missing", "label": "No file"},
+            {"id": "../evil", "label": "Bad id"},
+        ]}))
     return root
 
 
@@ -708,3 +719,156 @@ def test_the_rig_form_s_bone_names_field_is_read_and_checked():
     assert aa.bone_names_choice({"bone_names": {"value": "numbered"}}) is None
     with pytest.raises(ValueError, match="unity"):
         aa.bone_names_choice({"bone_names": {"value": "maya"}})
+
+
+# ------------------------------------------------------------------ moves: ready-made and yours
+
+def soma_clip(frames=30, seed=0) -> bytes:
+    """A real packed SOMA clip, as bytes: what "Add your own move" is given."""
+    rng = np.random.default_rng(seed)
+    quats = rng.normal(size=(frames, 77, 4))
+    quats /= np.linalg.norm(quats, axis=-1, keepdims=True)
+    held = io.BytesIO()
+    np.savez(held, quats=quats.astype(np.float16), joints0=rng.normal(size=(77, 3)).astype(np.float32),
+             hips=rng.normal(size=(frames, 3)).astype(np.float32), fps=np.float32(30))
+    return held.getvalue()
+
+
+@pytest.fixture
+def knight(tmp_path):
+    """A rigged knight with a licence record. A manager over tmp_path/animate keeps its moves in tmp_path/moves."""
+    run = tmp_path / "animate" / "knight__rig__20261005-120000"
+    rigged = _glb(run / "knight_rigged.glb")
+    rigged.with_suffix(".provenance.json").write_text(json.dumps({
+        "license": {"name": "MIT", "conditions": ["keep the notice"]}, "classification": "commercial-clear",
+        "rig": {"tool": "SkinTokens"}}))
+    return rigged
+
+
+def test_a_ready_made_move_records_exactly_what_it_always_did(tmp_path, motions, knight):
+    job = aa.AnimateJobManager(tmp_path / "animate", motions).create_animation(knight, "walk", 12)
+    assert job.record["motion"] == {
+        "preset": "walk", "label": "Walk", "made_with": "Kimodo", "arm_spread_degrees": 12.0,
+        "license": {"name": "NVIDIA Open Model License",
+                    "url": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+                    "model": "nvidia/Kimodo-SOMA-RP-v1.1",
+                    "note": "Clip pre-generated with Kimodo. NVIDIA claims no ownership of outputs."},
+        "speed": 1.0, "loop": True, "keep_whole": False, "in_place": True, "grounded": True}
+    # the model's own licence and class are left exactly as the rig recorded them
+    assert job.record["license"] == {"name": "MIT", "conditions": ["keep the notice"]}
+    assert job.record["classification"] == "commercial-clear"
+    (command, _), = job.commands
+    assert command[command.index("--motion") + 1] == str(motions / "walk.npz")
+
+
+def test_every_shipped_move_plays_with_its_own_shipped_record(tmp_path, knight):
+    manager = aa.AnimateJobManager(tmp_path / "animate")              # the real motions folder
+    for move_id in ("idle", "run_b", "strafe_right", "one_two"):
+        job = manager.create_animation(knight, move_id, 0)
+        assert job.record["motion"]["license"] == SHIPPED["licences"][MAKER], move_id
+        assert job.record["motion"]["made_with"] == "Kimodo" and "list" not in job.record["motion"]
+        assert job.record["classification"] == "commercial-clear"
+        manager.finish(job)
+
+
+def test_one_of_your_moves_plays_through_the_same_retarget_with_its_own_record(tmp_path, motions, knight):
+    made = moves.import_move(tmp_path / "moves", "spin.npz", soma_clip(), name="Victory spin", licence="mine")
+    manager = aa.AnimateJobManager(tmp_path / "animate", motions)
+    assert manager.moves_root == tmp_path / "moves"
+    job = manager.create_animation(knight, made["id"], 5)
+    assert job.result == knight.parent / f"knight_{made['id']}.glb"
+    (command, cwd), = job.commands
+    ready, = aa.AnimateJobManager(tmp_path / "other", motions).create_animation(knight, "kick", 5).commands
+    # the very same command a ready-made one-off gets, but for the clip, the result and its speed
+    swap = {str(motions / "kick.npz"): "<clip>", str(tmp_path / "moves" / made["id"] / "move.npz"): "<clip>",
+            str(knight.parent / "knight_kick.glb"): "<out>", str(job.result): "<out>", "1.25": "<speed>", "1": "<speed>"}
+    assert [swap.get(part, part) for part in command] == [swap.get(part, part) for part in ready[0]]
+    assert cwd == ready[1] and "--loop" not in command and "--in-place" not in command
+    motion = job.record["motion"]
+    assert motion["preset"] == made["id"] and motion["label"] == "Victory spin" and motion["list"] == "yours"
+    assert motion["license"]["name"] == "Your own work" and motion["license"]["stated_by"] == "you"
+    assert motion["made_with"] is None and motion["source"] == "imported"
+    assert motion["clip_sha256"] == moves.read_move(tmp_path / "moves", made["id"])["clip_sha256"]
+    assert [item["stated"] for item in motion["licences"]] == ["mine"]
+    assert (motion["loop"], motion["keep_whole"], motion["in_place"], motion["speed"]) == (False, False, False, 1.0)
+    assert job.record["classification"] == "commercial-clear"            # same class as the model: it stays
+    assert job.record["license"] == {"name": "MIT", "conditions": ["keep the notice"]}
+
+
+def test_a_move_with_no_licence_stated_makes_the_character_unverified(tmp_path, motions, knight):
+    made = moves.import_move(tmp_path / "moves", "found.npz", soma_clip())
+    job = aa.AnimateJobManager(tmp_path / "animate", motions).create_animation(knight, made["id"], 0)
+    assert job.record["motion"]["license"]["name"] == "Not checked"
+    assert job.record["classification"] == "unverified"
+    assert job.record["license"] == {"name": "MIT", "conditions": ["keep the notice"], "verified": False}
+    assert job.record["rig"] == {"tool": "SkinTokens"}
+    # the rig's own record on disk is not rewritten by animating
+    assert json.loads(knight.with_suffix(".provenance.json").read_text())["classification"] == "commercial-clear"
+
+
+def test_your_move_says_itself_whether_it_repeats_and_stays_in_place(tmp_path, motions, knight):
+    made = moves.import_move(tmp_path / "moves", "kick.npz", soma_clip(), name="walk cycle", licence="mine",
+                             loop=True, in_place=True)
+    manager = aa.AnimateJobManager(tmp_path / "animate", motions)
+    job = manager.create_animation(knight, made["id"], 0)
+    (command, _), = job.commands
+    assert "--loop" in command and "--in-place" in command and "--keep-whole" not in command
+    manager.finish(job)
+    job = manager.create_animation(knight, made["id"], 0, in_place=False)
+    assert "--in-place" not in job.commands[0][0]
+    manager.finish(job)
+    # a one-off of yours whose name starts like a ready-made loop is still a one-off
+    once = moves.import_move(tmp_path / "moves", "a.npz", soma_clip(seed=2), name="walk into wall", licence="mine")
+    (plain, _), = manager.create_animation(knight, once["id"], 0).commands
+    assert "--loop" not in plain and "--in-place" not in plain
+
+
+def test_a_ready_made_move_always_wins_its_own_name(tmp_path, motions, knight):
+    library = tmp_path / "moves"
+    made = moves.import_move(library, "walk.npz", soma_clip(), name="walk", licence="mine")
+    assert made["id"] != "walk" and made["id"].startswith("walk__")
+    for sneaky in ("walk", "walk_old"):                       # a folder someone made by hand
+        (library / sneaky).mkdir()
+        (library / sneaky / "move.npz").write_bytes(soma_clip())
+        (library / sneaky / "move.provenance.json").write_text(json.dumps({"kind": "move", "id": sneaky, "licences": []}))
+    for asked in ("walk", "walk_old"):
+        move = aa.find_move(asked, motions, library)
+        assert move["list"] == "ready-made" and move["clip"] == motions / "walk.npz"
+        assert "NVIDIA" in move["license"]["name"]
+    assert [m["id"] for m in aa.your_moves(library)] == [made["id"]]
+    assert aa.find_move(made["id"], motions, library)["list"] == "yours"
+
+
+@pytest.mark.parametrize("asked", ["../walk", "../../etc/passwd__20261211-101010", "moves/x__20261211-101010",
+                                   "gone__20261211-101010", "/abs__20261211-101010", "", "WALK"])
+def test_an_id_from_a_request_never_reaches_outside_the_two_lists(tmp_path, motions, knight, asked):
+    library = tmp_path / "moves"
+    made = moves.import_move(library, "spin.npz", soma_clip(), name="spin")
+    with pytest.raises(ValueError, match="no such preset|no move with that id") as refused:
+        aa.AnimateJobManager(tmp_path / "animate", motions).create_animation(knight, asked, 0)
+    if "no such preset" in str(refused.value):
+        assert "walk, kick, idle" in str(refused.value) and made["id"] in str(refused.value)   # both lists
+
+
+def test_a_move_whose_clip_was_swapped_is_refused(tmp_path, motions, knight):
+    made = moves.import_move(tmp_path / "moves", "spin.npz", soma_clip(), name="spin", licence="mine")
+    (tmp_path / "moves" / made["id"] / "move.npz").write_bytes(soma_clip(seed=5))
+    manager = aa.AnimateJobManager(tmp_path / "animate", motions)
+    with pytest.raises(ValueError, match="changed since it was saved"):
+        manager.create_animation(knight, made["id"], 0)
+    assert not manager.busy()
+
+
+def test_the_upload_form_is_handed_to_the_importer_and_says_who_asked(tmp_path):
+    form = {"file": {"filename": "spin.npz", "data": soma_clip()}, "name": {"value": "Spin"},
+            "licence": {"value": "cc0"}, "link": {"value": "https://example.org/spin"},
+            "loop": {"value": "true"}, "in_place": {"value": "false"}, "description": {"value": "a spin"}}
+    made = aa.import_upload(tmp_path / "moves", form)
+    record = moves.read_move(tmp_path / "moves", made["id"])
+    assert (made["label"], made["licence"], made["checked"], made["loop"], made["in_place"]) == ("Spin", "CC0", True, True, False)
+    assert record["tool"] == "studio: Add your own move" and record["description"] == "a spin"
+    agent = aa.import_upload(tmp_path / "moves", {"file": {"filename": "wave.npz", "data": soma_clip(seed=3)}}, by_agent=True)
+    assert moves.read_move(tmp_path / "moves", agent["id"])["tool"] == "agent: import_move"
+    assert agent["licence"] == "Not checked" and agent["checked"] is False          # nothing stated
+    with pytest.raises(ValueError, match="ends in .npz"):
+        aa.import_upload(tmp_path / "moves", {})

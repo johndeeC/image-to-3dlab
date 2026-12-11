@@ -4,21 +4,29 @@ Two jobs, both short and both subprocesses so a crash never takes the viewer dow
 
 * **rig**: SkinTokens (`vendor/SkinTokens/demo.py`) fits a skeleton and skin weights to a
   T-posed humanoid. About a minute and ~8 GB on an Apple Silicon Mac.
-* **animate**: `scripts/kimodo_retarget.py` plays a preset clip on that skeleton and
-  writes an animated GLB. About ten seconds, CPU only. It runs in SkinTokens' venv,
-  which already carries Blender's `bpy`.
+* **animate**: `scripts/kimodo_retarget.py` plays a move on that skeleton and writes an
+  animated GLB. About ten seconds, CPU only. It runs in SkinTokens' venv, which already
+  carries Blender's `bpy`. The move is a ready-made one or one of yours; both go through
+  the same retarget.
 
 Each rigged model gets one folder, so its animations sit beside it:
 
     output/animate/<name>__rig__<stamp>/
         input/source.glb          what was rigged (copied, so the run never depends on it)
         <name>_rigged.glb          the skeleton + weights, no motion
-        <name>_<preset>.glb        one per preset played on it
+        <name>_<move>.glb          one per move played on it
         *.provenance.json          licences: the source model's, plus SkinTokens (MIT),
-                                   plus Kimodo's for clips (NVIDIA Open Model License)
+                                   plus the licence record of the move that was played
 
-The preset clips are pre-made with Kimodo and shipped in `image_to_3dlab/motions/`. Users
-never run Kimodo: no Llama download, no 24 GB text encoder.
+Two lists of moves (image_to_3dlab/moves.py has the rules):
+
+* **Ready-made moves** are pre-made with Kimodo and shipped in `image_to_3dlab/motions/`.
+  Users never run Kimodo: no Llama download, no 24 GB text encoder. `presets.json` holds
+  their licence record (NVIDIA Open Model License).
+* **Your moves** are clips you bring, in `output/moves/<name>__<stamp>/`, each with the
+  licence you stated in its own `move.provenance.json`.
+
+Every move carries its own record, and an animated character's record names the one used.
 """
 
 from __future__ import annotations
@@ -42,7 +50,7 @@ if str(REPO) not in sys.path:
 
 import usage_api
 
-from image_to_3dlab import bone_names, cuda_arch, host, processes
+from image_to_3dlab import bone_names, cuda_arch, host, moves, processes
 from image_to_3dlab.provenance import set_glb_generator, write_provenance
 
 OUTPUT_ROOT = REPO / "output" / "animate"
@@ -53,6 +61,8 @@ SKINTOKENS = REPO / "vendor" / "SkinTokens"
 RETARGET = REPO / "scripts" / "kimodo_retarget.py"
 CLEAN_WEIGHTS = REPO / "scripts" / "clean_skin_weights.py"
 MOTIONS = REPO / "image_to_3dlab" / "motions"
+MOVES_ROOT = REPO / "output" / "moves"   # your moves: image_to_3dlab/moves.py
+READY_MADE = "ready-made"                # the list a shipped move is in; yours are moves.LIST_NAME
 JOB_ID = re.compile(r"^[0-9a-f]{32}$")
 RUN_DIRECTORY = re.compile(r"^[A-Za-z0-9_-]{1,80}__rig__\d{8}-\d{6}(?:-\d+)?$")
 PRESET_ID = re.compile(r"^[a-z0-9_]{1,40}$")
@@ -78,13 +88,8 @@ SKINTOKENS_LICENSE = {
     "url": "https://github.com/VAST-AI-Research/SkinTokens/blob/main/LICENSE",
     "model": "VAST-AI/SkinTokens",
 }
-KIMODO_LICENSE = {
-    "name": "NVIDIA Open Model License",
-    "url": "https://www.nvidia.com/en-us/agreements/enterprise-software/"
-           "nvidia-open-model-license/",
-    "model": "nvidia/Kimodo-SOMA-RP-v1.1",
-    "note": "Clip pre-generated with Kimodo. NVIDIA claims no ownership of outputs.",
-}
+# A move's licence is its own record, not a constant here: a ready-made move's is in
+# presets.json (`moves.shipped_licence`), one of yours is in its move.provenance.json.
 
 
 def venv_python(root: Path = SKINTOKENS) -> Path:
@@ -114,6 +119,61 @@ def presets(root: Path = MOTIONS) -> list[dict[str, Any]]:
     index = _read_json(root / "presets.json") or {}
     return [dict(p) for p in index.get("presets", [])
             if PRESET_ID.fullmatch(str(p.get("id", ""))) and (root / f"{p['id']}.npz").is_file()]
+
+
+def your_moves(root: Path = MOVES_ROOT) -> list[dict[str, Any]]:
+    """Your moves (output/moves), newest first, as the picker and agents see them."""
+    return moves.list_moves(root)
+
+
+def find_move(move_id: str, motions: Path = MOTIONS, library: Path = MOVES_ROOT) -> dict[str, Any]:
+    """The move a request names, from either list, with what playing it needs: its clip, its
+    licence record and how it plays. Refused (ValueError) when it is in neither.
+
+    Ready-made moves are looked up first, and one of your moves' ids can never be a ready-made
+    id or an old name for one (`moves.is_move_id`), so a library move cannot take a shipped
+    move's place.
+    """
+    move_id = resolve_move(move_id, motions)
+    preset = next((p for p in presets(motions) if p["id"] == move_id), None)
+    if preset is not None:
+        index = _read_json(motions / "presets.json") or {}
+        return {"id": move_id, "label": preset.get("label"), "list": READY_MADE,
+                "clip": motions / f"{move_id}.npz", "made_with": "Kimodo",
+                "license": moves.shipped_licence(preset, index),
+                "loop": loops(preset), "keep_whole": keeps_whole(preset),
+                "in_place": default_in_place(preset), "speed": preset.get("speed", 1.0)}
+    if moves.is_move_id(move_id):
+        try:
+            mine = moves.move_to_play(library, move_id)
+        except LookupError as exc:
+            raise ValueError(str(exc)) from exc
+        record = mine["record"]
+        return {"id": move_id, "label": record.get("label"), "list": moves.LIST_NAME,
+                "clip": mine["clip"], "made_with": (record.get("engine") or {}).get("label"),
+                "license": mine["license"],
+                # your move says outright whether it repeats; the name rule is for shipped ids
+                "loop": bool(record.get("loop")), "keep_whole": False,
+                "in_place": bool(record.get("in_place")), "speed": 1.0,
+                "yours": {"source": record.get("source"), "clip_sha256": record.get("clip_sha256"),
+                          "licences": record.get("licences") or []}}
+    offered = ", ".join([p["id"] for p in presets(motions)] + [m["id"] for m in your_moves(library)])
+    raise ValueError(f"no such preset: {move_id!r}. The moves are: {offered}")
+
+
+def import_upload(root: Path, form: dict[str, dict[str, Any]], *, by_agent: bool = False) -> dict[str, Any]:
+    """"Add your own move": the upload form's fields handed to `moves.import_move`. The clip is
+    in `file`; `name`, `licence` (what the person says it is), `link` (where it's from),
+    `description`, `loop` and `in_place` are optional. The record says who asked."""
+    def text(name: str) -> str | None:
+        value = (form.get(name) or {}).get("value")
+        return str(value) if value not in (None, "") else None
+    upload = form.get("file") or {}
+    return moves.import_move(
+        root, upload.get("filename") or "", upload.get("data") or b"", name=text("name"),
+        licence=text("licence"), link=text("link"), description=text("description") or "",
+        loop=text("loop"), in_place=text("in_place"),
+        tool="agent: import_move" if by_agent else "studio: Add your own move")
 
 
 # ----------------------------------------------------------------------------- models
@@ -227,15 +287,25 @@ def rig_record(name: str, data: bytes, source: dict[str, Any] | None,
     }
 
 
-def animation_record(rig: dict[str, Any] | None, preset: dict[str, Any],
+def animation_record(rig: dict[str, Any] | None, move: dict[str, Any],
                      arm_spread: float) -> dict[str, Any]:
-    record = dict(rig or {})
+    """Provenance for an animated character: the rig's record, plus the record of the move
+    that was played (`move` is what `find_move` answers).
+
+    A ready-made move is listed beside the model's licence and changes nothing else, exactly
+    as before. One of your moves names a licence class, so it is mixed in by the repo's rule
+    (`moves.character_record`): a not-checked move makes the character unverified.
+    """
+    record = moves.character_record(rig, move["license"])
+    motion = {"preset": move["id"], "label": move.get("label"),
+              "made_with": move.get("made_with"), "license": move["license"],
+              "arm_spread_degrees": arm_spread}
+    if move.get("list") == moves.LIST_NAME:
+        motion.update({"list": moves.LIST_NAME, **move.get("yours", {})})
     record.update({
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "tool": "viewer Animate tab: scripts/kimodo_retarget.py",
-        "motion": {"preset": preset["id"], "label": preset.get("label"),
-                   "made_with": "Kimodo", "license": KIMODO_LICENSE,
-                   "arm_spread_degrees": arm_spread},
+        "motion": motion,
     })
     return record
 
@@ -465,9 +535,11 @@ def estimated_pct(elapsed: float, expected: float) -> int:
 
 class AnimateJobManager:
     def __init__(self, output_root: Path = OUTPUT_ROOT, motions: Path = MOTIONS,
-                 activity_root: Path | None = None):
+                 activity_root: Path | None = None, moves_root: Path | None = None):
         self.output_root = output_root
         self.motions = motions
+        # Your moves sit beside the animate folder: output/animate and output/moves.
+        self.moves_root = moves_root or output_root.parent / "moves"
         # A test builds a manager over a temp folder and keeps its history there too.
         self.activity_root = activity_root or output_root
         self.jobs: dict[str, AnimateJob] = {}
@@ -517,33 +589,28 @@ class AnimateJobManager:
             run = rig_run_of(rigged)
             if run is None:
                 raise ValueError("pick a rigged model first")
-            preset_id = resolve_move(preset_id, self.motions)
-            preset = next((p for p in presets(self.motions) if p["id"] == preset_id), None)
-            if preset is None:
-                offered = ", ".join(p["id"] for p in presets(self.motions))
-                raise ValueError(f"no such preset: {preset_id!r}. The moves are: {offered}")
+            move = find_move(preset_id, self.motions, self.moves_root)   # ready-made, or one of yours
             spread = clamp_spread(arm_spread)
-            pace = clamp_speed(speed, preset)
+            pace = clamp_speed(speed, move)
             if in_place is None:
-                keep = default_in_place(preset)
+                keep = move["in_place"]
             elif isinstance(in_place, bool):
                 keep = in_place
             else:
                 raise ValueError("in place is true or false")
             stem = rigged.name.removesuffix("_rigged.glb")
-            result = run / f"{stem}_{preset_id}.glb"
+            result = run / f"{stem}_{move['id']}.glb"
             record = animation_record(_read_json(rigged.with_suffix(".provenance.json")),
-                                      preset, spread)
+                                      move, spread)
             record["motion"]["speed"] = pace
-            whole = keeps_whole(preset)
-            record["motion"]["loop"] = loops(preset)
-            record["motion"]["keep_whole"] = whole
+            record["motion"]["loop"] = move["loop"]
+            record["motion"]["keep_whole"] = move["keep_whole"]
             record["motion"]["in_place"] = keep
             record["motion"]["grounded"] = True
+            # the same retarget for both lists: only the clip's path differs
             job = AnimateJob(uuid.uuid4().hex, "animate", run, result,
-                             [(animate_command(rigged, self.motions / f"{preset_id}.npz",
-                                               result, spread, pace, loops(preset),
-                                               keep, whole), REPO)],
+                             [(animate_command(rigged, move["clip"], result, spread, pace,
+                                               move["loop"], keep, move["keep_whole"]), REPO)],
                              ANIMATE_SECONDS, record)
             return self._claim(job)
 
