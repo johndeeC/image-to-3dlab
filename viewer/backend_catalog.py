@@ -1066,6 +1066,48 @@ CATALOG: tuple[Backend, ...] = (
         ),
     ),
     Backend(
+        id="move-maker",
+        label="Move maker (NVIDIA Kimodo)",
+        kind="tool",
+        best_for=("Makes a move from a description: a wave, a jump, a sword swing. It lands in "
+                  "Your moves in the Animate step, ready to play on a rigged character."),
+        tradeoff=("Humanoid moves only, 1 to 10 seconds. About 4 seconds a move once loaded, and "
+                  "about 16 GB of memory while it works. The moves are yours, with conditions: its "
+                  "text reader is Meta Llama 3, whose licence asks for a \"Built with Meta Llama 3\" "
+                  "credit, so each move is recorded as commercial-conditional. NVIDIA's own "
+                  "foot-slide fixer does not build on Apple chips and is left off."),
+        license_name="NVIDIA Open Model License + Meta Llama 3 Community License",
+        license_url="https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+        install="scripts/bootstrap_moves.py",
+        runs_on=(APPLE,),
+        setup_minutes=30,
+        caveat=("The text reader (Meta Llama 3, 16.06 GB) is gated: ask Meta for access on its "
+                "Hugging Face page and sign in under Hugging Face sign-in at the top of this page "
+                "before setting it up."),
+        gated_repo="meta-llama/Meta-Llama-3-8B-Instruct",
+        # its own environment and a clone of NVIDIA's code: PyTorch stays out of the main one
+        build_probes=(venv_python(REPO / "vendor" / "moves"),
+                      REPO / "vendor" / "moves" / "kimodo" / "kimodo" / "model" / "load_model.py"),
+        amd_blocked_reason="It has only been run on an Apple Silicon Mac so far.",
+        upstream=("NVIDIA Kimodo", "https://github.com/nv-tlabs/kimodo"),
+        weights=(
+            WeightSet("Kimodo-SOMA-RP v1.2 (move model)", "nvidia/Kimodo-SOMA-RP-v1.2", 1_133_195_364,
+                      HF_HUB_DIR / "models--nvidia--Kimodo-SOMA-RP-v1.2",
+                      note="Makes the move. NVIDIA Open Model License."),
+            WeightSet("Meta Llama 3 8B Instruct (text reader)", "meta-llama/Meta-Llama-3-8B-Instruct",
+                      16_060_593_664, HF_HUB_DIR / "models--meta-llama--Meta-Llama-3-8B-Instruct",
+                      note="Reads your description. Gated: Meta has to give your account access. "
+                           "Meta Llama 3 Community License."),
+            WeightSet("LLM2Vec reader add-on 1", "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
+                      176_968_175, HF_HUB_DIR / "models--McGill-NLP--LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
+                      note="Lets Llama 3 take in a whole sentence at once. MIT."),
+            WeightSet("LLM2Vec reader add-on 2",
+                      "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised", 167_830_346,
+                      HF_HUB_DIR / "models--McGill-NLP--LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised",
+                      note="Teaches it to tell one description from another. MIT."),
+        ),
+    ),
+    Backend(
         id="front-back",
         label="Front + back",
         kind="tool",

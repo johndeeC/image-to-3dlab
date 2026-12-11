@@ -74,6 +74,7 @@ COMMANDS: dict[str, list[str]] = {
     "matte": [sys.executable, str(REPO / "scripts" / "bootstrap_matte.py"), "--yes"],
     "upscaler": [sys.executable, str(REPO / "scripts" / "bootstrap_upscaler.py"), "--yes"],
     "autorig": [sys.executable, str(REPO / "scripts" / "bootstrap_autorig.py"), "--yes"],
+    "move-maker": [sys.executable, str(REPO / "scripts" / "bootstrap_moves.py"), "--yes"],
     "front-back": [sys.executable, str(REPO / "scripts" / "bootstrap_front_back.py"), "--yes"],
     # NVIDIA-only: Tencent's own Hunyuan3D-2.1, built for CUDA. The catalogue marks it
     # unsupported everywhere else, so start() refuses before this runs on a Mac.
@@ -237,6 +238,18 @@ def also_fetches(backend_id: str) -> list[dict[str, str]]:
             extra.append({"what": "ace-step, the code that runs the music model, with PyTorch, MLX and the "
                                   "other Python packages it needs (in their own environment)",
                           "from": music.PACKAGE_REPO, "size": music.PACKAGES_SIZE, "licence": "MIT"})
+    elif backend_id == "move-maker":
+        import bootstrap_moves as mover
+
+        if mover.moves_api.code_missing(mover.ENGINE):
+            extra.append({"what": "NVIDIA's kimodo code, which runs the move model (cloned at one commit, "
+                                  "not installed)",
+                          "from": mover.ENGINE.code_repo, "size": mover.CODE_SIZE, "licence": "Apache-2.0"})
+        if not mover.ENGINE.python.exists():
+            extra.append({"what": "PyTorch and the other Python packages the code needs (in their own "
+                                  "environment, no GPL package)",
+                          "from": "https://pypi.org/project/torch/", "size": mover.PACKAGES_SIZE,
+                          "licence": "BSD-3-Clause, Apache-2.0, MIT and alike"})
     return extra
 
 

@@ -17,6 +17,7 @@ from typing import Any
 GATED = (
     ("facebook/dinov3-vitl16-pretrain-lvd1689m", "TRELLIS.2 (its image encoder)"),
     ("stabilityai/stable-fast-3d", "Stable Fast 3D"),
+    ("meta-llama/Meta-Llama-3-8B-Instruct", "Move maker (its text reader, Meta Llama 3)"),
 )
 
 

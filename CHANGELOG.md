@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Move maker** on the Setup page: NVIDIA Kimodo, which makes a move from a description. Setup
+  names every download before you say yes: the move model (1.13 GB, NVIDIA Open Model License),
+  the text reader (Meta Llama 3, 16.06 GB, Meta's own licence) and two small reader add-ons
+  (MIT), 17.5 GB in all, plus NVIDIA's code and its Python packages. The text reader is gated:
+  Meta has to give your Hugging Face account access first, and setup checks that before it
+  fetches anything. What is already on your disk is not fetched again. Terminal:
+  `scripts/bootstrap_moves.py` (`--check`, `--verify`).
 - **Your moves** in the Animate step: bring your own move clip and play it on a rigged
   character, the same way as a ready-made one. The step now shows two lists, **Ready-made
   moves** and **Your moves** (hidden until you have one). **Add your own move** takes a Kimodo
