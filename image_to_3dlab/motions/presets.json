@@ -1,6 +1,14 @@
 {
   "schema_version": 1,
   "license": "Clips made with NVIDIA Kimodo (NVIDIA Open Model License). NVIDIA claims no ownership of outputs.",
+  "licences": {
+    "Kimodo-SOMA-RP-v1.1": {
+      "name": "NVIDIA Open Model License",
+      "url": "https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/",
+      "model": "nvidia/Kimodo-SOMA-RP-v1.1",
+      "note": "Clip pre-generated with Kimodo. NVIDIA claims no ownership of outputs."
+    }
+  },
   "aliases": {
     "run": "run_b",
     "wave": "wave_b",
