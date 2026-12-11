@@ -220,6 +220,7 @@ tuning checklist. Manual fitting and visual weight/deformation review remain req
 | `mirror_kimodo_clip.py` | Mirror a packed Kimodo clip left to right: a strafe left becomes a strafe right. |
 | `import_move.py` | Bring a Kimodo SOMA clip into your moves, with the licence you state, so Animate can play it. |
 | `bootstrap_moves.py` | Install the move maker: NVIDIA Kimodo, which makes a move from a description. |
+| `moves_generate.py` | Make a move from a description with NVIDIA Kimodo, saved into Your moves with its licence record. |
 | `clean_skin_weights.py` | Drop skin weights that come from bones far away in the skeleton, then rebalance. |
 | `kimodo_retarget.py` | Play a Kimodo text-to-motion clip on a SkinTokens-rigged humanoid and export an animated GLB, with feet grounded, repeating clips loopable and looping moves in place. |
 | `rig_check.py` | Say whether a rigged GLB fits the preset moves (a humanoid), read without Blender. |

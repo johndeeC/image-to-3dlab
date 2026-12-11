@@ -410,11 +410,12 @@ def record_extra(engine: MoveEngine, request: dict[str, Any], number: int, devic
     """What a made move's record holds beyond the clip's own facts."""
     extra: dict[str, Any] = {
         "made_from": "words only",
-        "made_with": {"engine": engine.id, "device": device, "steps": request["steps"],
-                      "seconds_asked": request["seconds"], "batch_seed": request["seed"],
-                      "try": number, "of": request["tries"],
-                      # Kimodo's own foot-slide fixer does not build on Apple chips, so it is off
-                      "foot_slide_fixer": False},
+        # `made_with` is the app's own stamp on every record (provenance.stamp_provenance)
+        "making": {"engine": engine.id, "device": device, "steps": request["steps"],
+                   "seconds_asked": request["seconds"], "batch_seed": request["seed"],
+                   "try": number, "of": request["tries"],
+                   # Kimodo's own foot-slide fixer does not build on Apple chips, so it is off
+                   "foot_slide_fixer": False},
         "parts": parts_used(engine),
     }
     if elapsed is not None:

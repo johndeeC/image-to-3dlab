@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Meta has to give your Hugging Face account access first, and setup checks that before it
   fetches anything. What is already on your disk is not fetched again. Terminal:
   `scripts/bootstrap_moves.py` (`--check`, `--verify`).
+- `scripts/moves_generate.py`: make a move from a description in a terminal. Pick the length
+  (1 to 10 seconds), how many tries, a seed, and whether it repeats or stays in place. Each try
+  is saved into Your moves with its own record. It runs on Metal in about 4 seconds a move
+  once loaded, falls back to the processor with a plain note, and never downloads anything.
 - **Your moves** in the Animate step: bring your own move clip and play it on a rigged
   character, the same way as a ready-made one. The step now shows two lists, **Ready-made
   moves** and **Your moves** (hidden until you have one). **Add your own move** takes a Kimodo

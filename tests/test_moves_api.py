@@ -244,8 +244,9 @@ def test_the_engine_block_names_what_really_ran_it():
     request = api.clean_request({"description": WAVE, "seed": 9, "tries": 2})
     extra = api.record_extra(ENGINE, request, 2, "mps", elapsed=4.26)
     assert extra["made_from"] == "words only" and extra["elapsed_seconds"] == 4.3
-    assert extra["made_with"] == {"engine": "kimodo", "device": "mps", "steps": 100, "seconds_asked": 4.0,
-                                  "batch_seed": 9, "try": 2, "of": 2, "foot_slide_fixer": False}
+    assert extra["making"] == {"engine": "kimodo", "device": "mps", "steps": 100, "seconds_asked": 4.0,
+                               "batch_seed": 9, "try": 2, "of": 2, "foot_slide_fixer": False}
+    assert "made_with" not in extra                          # that name is the app's own stamp on every record
     assert extra["parts"] == api.parts_used()
 
 
