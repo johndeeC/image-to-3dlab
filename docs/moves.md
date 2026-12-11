@@ -76,8 +76,8 @@ Setup installs it, and names every part before you say yes. 17.5 GB in all:
 
 **The text reader is gated.** Meta has to give your Hugging Face account access to Llama 3
 first: ask on [its page](https://huggingface.co/meta-llama/Meta-Llama-3-8B-Instruct), wait for
-the email, then sign in under **Hugging Face sign-in** on the Setup page. Setup checks this
-before it fetches anything, and tells you what to do if the answer is no.
+the email, then sign in under **Hugging Face sign-in** on the Setup page. Setup asks for the
+reader before anything else, and tells you what to do if the answer is no.
 
 Good to know:
 

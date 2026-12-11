@@ -26,6 +26,7 @@ REAL_FETCH = boot.fetch_weights
 REAL_ENVIRONMENT = boot.install_environment
 REAL_CODE = boot.install_code
 REAL_ACCESS = boot.check_access
+REAL_ASK = boot.ask_hugging_face
 LLAMA = "meta-llama/Meta-Llama-3-8B-Instruct"
 
 
@@ -81,7 +82,7 @@ def test_the_announcement_names_engine_route_every_download_its_size_and_its_lic
 def test_the_announcement_says_the_reader_is_gated_and_what_the_licence_asks():
     text = boot.announcement()
     assert "The text reader is gated" in text and f"https://huggingface.co/{LLAMA}" in text
-    assert "stops before anything is fetched" in text
+    assert "asks for the reader first" in text and "before anything\n  else is fetched" in text
     assert "Built with Meta Llama 3" in text and "700 million" in text and "commercial-conditional" in text
     assert "claims no ownership" in text and "We have\n  not checked that" in text
     assert "not installed" in text and "foot-slide fixer" in text and "No GPL package" in text
@@ -325,24 +326,47 @@ def test_a_clone_already_at_the_pinned_commit_is_left_alone(tmp_path, capsys):
 
 # ----------------------------------------------------------------- the weights
 
-def test_hugging_face_is_asked_only_about_a_gated_part_that_is_not_here(tmp_path):
+def test_hugging_face_is_asked_only_for_the_gated_parts_first_small_file(tmp_path):
     asked = []
-    REAL_ACCESS(asked.append)
-    assert asked == [LLAMA]
-    fill_part(boot.ENGINE.parts[1], tmp_path / "hub")
+
+    def ask(repo_id, filename, revision=None):
+        asked.append((repo_id, filename, revision))
+        return str(tmp_path / filename)
+
+    REAL_ACCESS(ask)
+    reader = boot.ENGINE.parts[1]
+    assert asked == [(LLAMA, "config.json", reader.revision)]          # 654 bytes, at the pinned revision
+    assert {name: size for name, size, _ in boot.FILES["text-reader"]}["config.json"] < 1000
+    # with that file here already, the next missing one is asked for
+    folder = moves_api.part_folder(reader, tmp_path / "hub")
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text("{}")
     asked.clear()
-    REAL_ACCESS(asked.append)                          # on this disk already: no question, no network
+    REAL_ACCESS(ask)
+    assert asked == [(LLAMA, "model-00001-of-00004.safetensors", reader.revision)]
+    fill_part(reader, tmp_path / "hub")
+    asked.clear()
+    REAL_ACCESS(ask)                                   # on this disk already: no question, no network
     assert asked == []
 
 
+def test_the_question_needs_nothing_newer_than_a_plain_download():
+    """An older huggingface_hub has no `auth_check` (0.23 on the machine this was written on),
+    and the setup stopped there. The question is put with `hf_hub_download`, which every version has."""
+    import inspect
+
+    source = inspect.getsource(REAL_ASK)
+    assert "hf_hub_download" in source and "auth_check" not in source
+
+
 def test_a_refusal_is_told_apart_from_a_dropped_connection():
-    def gated(repo):
+    def gated(repo_id, filename, revision=None):
         raise GatedRepoError("403 Client Error")
 
     with pytest.raises(boot.Refused, match=LLAMA):
         REAL_ACCESS(gated)
 
-    def offline(repo):
+    def offline(repo_id, filename, revision=None):
         raise ConnectionError("no route to host")
 
     with pytest.raises(ConnectionError):

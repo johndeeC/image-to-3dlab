@@ -21,7 +21,8 @@ It needs three things, and skips whichever is already here:
 
 **The text reader is gated.** Meta has to give your Hugging Face account access to Llama 3
 before it can be fetched: ask on the model's page, wait for the email, sign in here. This
-checks that first, before anything else is fetched, and says what to do if the answer is no.
+asks for the reader's smallest file first, before anything else is fetched, and says what to
+do if the answer is no.
 
 `AGENTS.md`: a download path must name the backend, name the route, state the size, and
 require an affirmative answer. This prints all of that and stops, unless `--yes` is given
@@ -295,14 +296,18 @@ def check_file(name: str, path: Path, expected: str) -> None:
                          f"expected {expected}). Delete it and run setup again.")
 
 
-def check_access(check: Callable[[str], object], hub: Path | None = None) -> None:
-    """Ask Hugging Face, before anything is fetched, whether this account may have each gated
-    part. A part already on this disk is not asked about. Raises Refused, naming the model."""
+def check_access(download: Callable[..., str], hub: Path | None = None) -> None:
+    """Find out, before anything else is fetched, whether this account may have each gated part:
+    ask for its first file, a few hundred bytes. That is the real question (may I download it?)
+    and it works with every version of huggingface_hub. A part already on this disk is not asked
+    about. Raises Refused, naming the model."""
     for part in ENGINE.parts:
-        if not part.gated or here(part, hub):
+        folder = moves_api.part_folder(part, hub)
+        absent = [name for name, _, _ in part_files(part) if not (folder / name).exists()]
+        if not part.gated or not absent:
             continue
         try:
-            check(part.repo)
+            download(repo_id=part.repo, filename=absent[0], revision=part.revision)
         except Exception as exc:
             if is_refusal(exc):
                 raise Refused(part.repo) from exc
@@ -344,16 +349,16 @@ def install_weights() -> None:
 
 def ask_hugging_face() -> None:
     try:
-        from huggingface_hub import auth_check
+        from huggingface_hub import hf_hub_download
     except ImportError as exc:
         raise SystemExit("huggingface_hub is not installed. uv sync") from exc
     try:
-        check_access(auth_check)
+        check_access(hf_hub_download)
     except Refused:
         raise
     except Exception as exc:
-        raise SystemExit(f"Could not ask Hugging Face about the text reader ({type(exc).__name__}: {exc}). "
-                         "Check the connection and run this again. Nothing was downloaded.") from exc
+        raise SystemExit(f"Could not ask Hugging Face for the text reader ({type(exc).__name__}: {exc}). "
+                         "Check the connection and run this again. Nothing else was downloaded.") from exc
 
 
 def verify(hub: Path | None = None, root: Path | None = None) -> list[str]:
@@ -417,7 +422,8 @@ def announcement(hub: Path | None = None) -> str:
     lines += ["",
               "  The text reader is gated: Meta has to give your Hugging Face account access first.",
               f"  Ask at https://huggingface.co/{gated.repo} and sign in here before you say yes.",
-              "  If access is missing this stops before anything is fetched, and says what to do.",
+              "  This asks for the reader first. If access is missing it stops there, before anything",
+              "  else is fetched, and says what to do.",
               "",
               f"  licence: {ENGINE.licence.license_name}", USE,
               f"  {ENGINE.licence.license_url}",

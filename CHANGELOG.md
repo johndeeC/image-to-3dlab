@@ -22,8 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names every download before you say yes: the move model (1.13 GB, NVIDIA Open Model License),
   the text reader (Meta Llama 3, 16.06 GB, Meta's own licence) and two small reader add-ons
   (MIT), 17.5 GB in all, plus NVIDIA's code and its Python packages. The text reader is gated:
-  Meta has to give your Hugging Face account access first, and setup checks that before it
-  fetches anything. What is already on your disk is not fetched again. Terminal:
+  Meta has to give your Hugging Face account access first. Setup asks for the reader before
+  anything else, and stops with what to do if the answer is no. What is already on your disk
+  is not fetched again. Terminal:
   `scripts/bootstrap_moves.py` (`--check`, `--verify`).
 - `scripts/moves_generate.py`: make a move from a description in a terminal. Pick the length
   (1 to 10 seconds), how many tries, a seed, and whether it repeats or stays in place. Each try
