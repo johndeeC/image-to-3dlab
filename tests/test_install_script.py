@@ -642,6 +642,7 @@ def test_windows_lab_starts_the_same_studio_as_the_shell_one():
     text = cmd.decode()
     assert "viewer/serve.py --auto" in shell and "viewer\\serve.py --auto %*" in text
     assert "image_to_3dlab.mcp_server" in shell and "image_to_3dlab.mcp_server" in text
+    assert "image_to_3dlab.helper_worker" in shell and "image_to_3dlab.helper_worker" in text   # lab helper
     assert '.venv\\Scripts\\python.exe' in text and 'cd /d "%~dp0"' in text
     assert ".\\lab" in (REPO / "install.ps1").read_text()
 

@@ -2,10 +2,16 @@
 # Start the lab: ./lab
 # It picks how to listen for this machine (your browser opens locally; on a RunPod pod it
 # prints the pod's link; over SSH it prints the tunnel command). See viewer/serve.py --auto.
-#   ./lab mcp    runs the MCP server an agent (Claude Code, Codex, ...) connects to
+#   ./lab mcp      runs the MCP server an agent (Claude Code, Codex, ...) connects to
+#   ./lab helper   makes this computer a helper for a studio on the same Wi-Fi (docs/helper.md);
+#                  ./lab helper pair first, with the key the studio shows
 cd "$(dirname "$0")" || exit 1
 if [ "$1" = "mcp" ]; then
   shift
   exec .venv/bin/python -m image_to_3dlab.mcp_server "$@"
+fi
+if [ "$1" = "helper" ]; then
+  shift
+  exec .venv/bin/python -m image_to_3dlab.helper_worker "$@"
 fi
 exec .venv/bin/python viewer/serve.py --auto "$@"
