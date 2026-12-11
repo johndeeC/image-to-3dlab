@@ -35,6 +35,7 @@ PAIR_SECONDS = 600              # a key nobody typed in within ten minutes stops
 MAX_HELPERS = 8
 ACTIVE = ("offered", "handed", "running", "returning")
 ERROR_LIMIT = 300
+KEPT_JOBS = 20                  # ended jobs remembered, so a late call for one still gets "gone"
 
 
 class Busy(RuntimeError):
@@ -248,6 +249,9 @@ class Board:
             job = HelperJob(uuid.uuid4().hex, helper_id, helper.name, engine.id, {}, inputs, self.now())
             checked = helper_engines.check_job(self._wire(job, options))
             job.options = checked["options"]
+            ended = [j.id for j in self.jobs.values() if j.state not in ACTIVE]
+            for old in ended[:-KEPT_JOBS]:
+                del self.jobs[old]
             self.jobs[job.id] = job
             self.cond.notify_all()
             return job
@@ -267,6 +271,13 @@ class Board:
             self._end(job, "cancelled")
             self.cond.notify_all()
             return True
+
+    def collect(self, job: HelperJob) -> dict[str, bytes]:
+        """A finished job's result files, handed over once: the book does not keep a second
+        copy of a picture in memory for as long as the studio runs."""
+        with self.cond:
+            results, job.results = job.results, {}
+            return results
 
     def _end(self, job: HelperJob, state: str, error: str = "") -> None:
         job.state, job.error, job.ended = state, error, self.now()
@@ -307,7 +318,8 @@ class Board:
                 return f"Waiting for {name}"
             if job.state == "returning":
                 return "Bringing the files back"
-            return f"On {name}: step {job.step} of {job.total}" if job.total else f"On {name}: starting"
+            # before its first step the engine is loading its model: "step 0 of 8" says less than "starting"
+            return f"On {name}: step {job.step} of {job.total}" if job.total and job.step else f"On {name}: starting"
 
     def wait(self, timeout: float) -> None:
         """Until something changes or `timeout` real seconds pass, whichever is first."""

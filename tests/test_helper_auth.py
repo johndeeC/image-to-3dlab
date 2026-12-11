@@ -302,3 +302,41 @@ def test_a_good_request_clears_the_count():
     lock.bad("a")
     lock.bad("a")
     assert not lock.blocked("a")
+
+
+# --------------------------------------------------------------------------- many callers at once
+class Watched:
+    """Stands in for a lock and notes each time it is taken."""
+
+    def __init__(self):
+        self.taken = 0
+
+    def __enter__(self):
+        self.taken += 1
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_checking_and_remembering_a_request_happen_under_one_lock():
+    """The door answers each call on its own thread. Without the lock, a copy racing the real
+    request could pass the "seen before?" check before either had been noted."""
+    sessions = auth.Sessions()
+    session = opened(sessions)
+    sessions._lock = watched = Watched()
+    sessions.use(read(signed(session=session, counter=1)))
+    assert watched.taken == 1
+    with pytest.raises(auth.Refused):
+        sessions.use(read(signed(session=session, counter=1)))
+    sessions.hello(hello("9" * 32), NOW)
+    sessions.open(auth.helper_id(KEY))
+    sessions.close(auth.helper_id(KEY))
+    assert watched.taken == 5
+
+
+def test_the_lockout_counts_under_a_lock_too():
+    lock = auth.Lockout(limit=2, now=lambda: NOW)
+    lock._lock = watched = Watched()
+    lock.bad("a")
+    lock.good("a")
+    assert lock.blocked("a") is False and watched.taken == 3

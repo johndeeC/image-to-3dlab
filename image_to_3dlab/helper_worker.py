@@ -160,13 +160,13 @@ def keep_awake(family: str | None = None, *, kernel32=None, popen=subprocess.Pop
             child = popen(["/usr/bin/caffeinate", "-i", "-w", str(os.getpid())],
                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             release = child.terminate
-    except (OSError, AttributeError):
+    except Exception:               # whatever went wrong asking: the job matters more than the nap
         release = None
     try:
         yield
     finally:
         if release is not None:
-            with contextlib.suppress(OSError, AttributeError):
+            with contextlib.suppress(Exception):
                 release()
 
 
@@ -294,7 +294,9 @@ class Worker:
         # this computer's own list of what it will run; a job for anything else is refused
         self.allowed = set(self.runners) if allowed is None else set(allowed) & set(self.runners)
         self.now, self.sleep, self.say, self.beat, self.awake, self.clock = now, sleep, say, beat, awake, clock
-        self.work_root = work_root
+        # A full path: the engine runs from another folder, and a relative one would mean a
+        # different place to it (the first real run lost its picture exactly that way).
+        self.work_root = Path(work_root).resolve()
         self.family = family or os_family()
         self.platform = platform or host_platform()
         self.session: str | None = None
@@ -350,6 +352,11 @@ class Worker:
         """What this computer can do right now: allowed here, and set up here."""
         return [engine_id for engine_id in helper_engines.ENGINES if self._ready(engine_id)]
 
+    def can_do(self) -> str:
+        """What is installed here, by name, for the person at this computer."""
+        names = [helper_engines.ENGINES[e].label for e in self.installed() if e != "test"]
+        return ", ".join(names) or "nothing yet (install a picture engine on this computer's Setup page)"
+
     def _ready(self, engine_id: str) -> bool:
         runner = self.runners.get(engine_id)
         if runner is None or engine_id not in self.allowed:
@@ -386,7 +393,8 @@ class Worker:
             return "idle"
         try:
             return self.work(offer)
-        except Stop:
+        except Stop as stop:
+            self.say(f"Stopped: the studio no longer wants this job ({stop}).")
             return "stopped"
         except NewSession:
             return "hello again"
@@ -424,31 +432,35 @@ class Worker:
                 inputs[slot.name].write_bytes(data)
             self.say(f"Working for {self.studio}: {engine.label}")
             run = runner.start(job["options"], inputs, folder).start()
-            with self.awake(self.family):
-                heard = self.clock()
-                while run.alive():
-                    try:
-                        self.call("POST", f"{base}/progress", {"step": run.step, "total": run.total})
-                        heard = self.clock()
-                    except (Stop, NewSession):
-                        run.stop()          # cancelled, lost, or the Mac restarted: nobody wants this now
-                        run.wait(30)
-                        raise
-                    except (Untrusted, OSError):
-                        # A dropped call or an answer that fails its check must not end a job
-                        # (anyone on the Wi-Fi could send one). Only real silence does.
-                        if self.clock() - heard >= GIVE_UP_SECONDS:
-                            run.stop()
-                            run.wait(30)
-                            raise
-                    run.wait(self.beat)
+            try:
+                with self.awake(self.family):
+                    heard = self.clock()
+                    while run.alive():
+                        try:
+                            self.call("POST", f"{base}/progress", {"step": run.step, "total": run.total})
+                            heard = self.clock()
+                        except (Untrusted, OSError):
+                            # A dropped call or an answer that fails its check must not end a job
+                            # (anyone on the Wi-Fi could send one). Only real silence does.
+                            if self.clock() - heard >= GIVE_UP_SECONDS:
+                                raise
+                        run.wait(self.beat)
+            except BaseException:
+                # Cancelled or lost (Stop), the Mac restarted, three minutes of silence, or this
+                # window was closed with Ctrl+C: whichever it was, the engine must not run on.
+                run.stop()
+                run.wait(30)
+                raise
             if run.error is not None:
                 self.say(f"It failed: {run.error}")
                 self.call("POST", f"{base}/done", {"ok": False, "error": run.error})
                 return "failed"
             sent = {}
             for slot in engine.results:
-                data = run.results[slot.name].read_bytes()
+                try:
+                    data = run.results[slot.name].read_bytes()
+                except (KeyError, OSError):
+                    return self._refuse(job, f"the engine left no {slot.name}")
                 if len(data) > slot.max_bytes:
                     return self._refuse(job, f"the {slot.name} came out larger than {slot.max_bytes} bytes")
                 self.call("POST", f"{base}/out/{slot.name}", data)
@@ -461,7 +473,7 @@ class Worker:
             shutil.rmtree(folder, ignore_errors=True)
 
     def forever(self) -> None:
-        self.say(f"Helping {self.address}. Can do: {', '.join(self.installed()) or 'nothing yet'}. Ctrl+C stops.")
+        self.say(f"Helping {self.address}. Can do: {self.can_do()}. Ctrl+C stops.")
         wait = 2.0
         while True:
             try:
@@ -474,6 +486,9 @@ class Worker:
             except (OSError, ValueError) as exc:
                 self.session = None
                 self.say(f"Can't reach the Mac at {self.address} ({exc}). Trying again.")
+            except Exception as exc:    # a fault of ours must not end the helper: say it, and carry on
+                self.session = None
+                self.say(f"Something went wrong here ({type(exc).__name__}: {exc}). Trying again.")
             self.sleep(wait)
             wait = min(wait * 2, 30.0)
 
@@ -552,8 +567,7 @@ def main(argv: list[str] | None = None, *, path: Path = STATE_FILE, say: Callabl
     only = {name.strip() for name in os.environ.get(ALLOW_ENV, "").split(",") if name.strip()} or None
     worker = make(state["address"], state["key"], name=state["name"], say=say, allowed=only)
     if args.action == "status":
-        ready = ", ".join(worker.installed()) or "nothing yet (install on this computer's Setup page)"
-        say(f"{state['name']} helps the studio at {state['address']}. Installed here: {ready}.")
+        say(f"{state['name']} helps the studio at {state['address']}. Installed here: {worker.can_do()}.")
         return 0
     try:
         worker.forever()

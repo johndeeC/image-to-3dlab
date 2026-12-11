@@ -20,6 +20,7 @@ comes back (`start_picture`), and the Setup page's Test (`test_helper`).
 
 from __future__ import annotations
 
+import contextlib
 import hmac
 import ipaddress
 import json
@@ -97,7 +98,8 @@ def wifi_address() -> str | None:
 
 
 def studio_name() -> str:
-    return helper_engines.plain_name(socket.gethostname().removesuffix(".local"), "the studio")
+    # "Mac.attlocal.net" or "Studio.local": the first part is the name a person knows it by
+    return helper_engines.plain_name(socket.gethostname().split(".")[0], "the studio")
 
 
 class HelperHandler(BaseHTTPRequestHandler):
@@ -451,6 +453,9 @@ def follow_picture(job, away: helper_jobs.HelperJob, board: Board, pictures, *, 
                 event |= {"step": away.step, "percent": round(100.0 * away.step / away.total, 1)}
             job.emit(event)
         board.wait(tick)
+    if state != "done":
+        with contextlib.suppress(OSError):
+            job.directory.rmdir()       # "Nothing was saved": not an empty folder in the Library's place either
     if state == "cancelled" or job.cancel_requested:
         job.set_status("cancelled")
     elif state == "done":
@@ -475,8 +480,9 @@ def save_picture(job, away: helper_jobs.HelperJob, board: Board, pictures, secon
     from image_to_3dlab import provenance
 
     helper = next((h for h in board.listing() if h["id"] == away.helper), {})
-    theirs = json.loads(away.results["record"])
-    job.output_path.write_bytes(away.results["picture"])
+    results = board.collect(away)
+    theirs = json.loads(results["record"])
+    job.output_path.write_bytes(results["picture"])
     record = pictures.provenance(job.prompt, job.settings, seconds, job.output_path, job.engine,
                                  runtime=pictures.runtime_label(helper.get("platform", "other")))
     provenance.with_helper(record, theirs, helper=away.helper_name, platform=helper.get("platform", "other"),
@@ -505,7 +511,8 @@ def test_helper(board: Board, helper_id: str, *, timeout: float = 30.0, size: in
         return {"ok": False, "words": f"{name} did not answer in time."}
     if job.state != "done":
         return {"ok": False, "words": job.error or board.words(job)}
-    if not hmac.compare_digest(job.results.get("file", b""), data):
+    if not hmac.compare_digest(board.collect(job).get("file", b""), data):
         return {"ok": False, "words": f"The file came back from {name} changed."}
-    seconds = round(time.monotonic() - started, 1)
-    return {"ok": True, "words": f"Sent {size // 1024} KB to {name} and back in {seconds} s.", "seconds": seconds}
+    seconds = time.monotonic() - started
+    took = f"{seconds:.1f} s" if seconds >= 1 else f"{max(1, round(seconds * 1000))} ms"
+    return {"ok": True, "words": f"Sent {size // 1024} KB to {name} and back in {took}.", "seconds": round(seconds, 3)}

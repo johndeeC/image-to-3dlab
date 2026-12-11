@@ -211,6 +211,8 @@ def test_the_status_line_follows_the_job(board, clock):
     assert board.words(job) == "Waiting for Den PC"
     board.progress(helper, job.id, 0, 0)
     assert board.words(job) == "On Den PC: starting"
+    board.progress(helper, job.id, 0, 8)
+    assert board.words(job) == "On Den PC: starting", "loading its model: no step has been drawn yet"
     board.progress(helper, job.id, 6, 8)
     assert board.words(job) == "On Den PC: step 6 of 8"
     board.result(helper, job.id, "picture", png())
@@ -414,6 +416,20 @@ def test_a_finished_job_takes_nothing_more(board):
     with pytest.raises(Gone, match="done"):
         board.result(helper, job.id, "picture", png())
     assert job.results == kept and set(kept) == {"picture", "record"}
+
+
+def test_results_are_handed_over_once_and_old_jobs_are_forgotten(board):
+    helper = paired(board)
+    job = running(board, helper)
+    finish_picture(board, helper, job)
+    assert set(board.collect(job)) == {"picture", "record"}
+    assert board.collect(job) == {} and job.results == {}, "no second copy stays in memory"
+    for _ in range(30):
+        ended = running(board, helper)
+        board.cancel(ended.id)
+    assert len(board.jobs) <= helper_jobs.KEPT_JOBS + 1 and job.id not in board.jobs
+    with pytest.raises(Gone, match="unknown"):
+        board.progress(helper, job.id, 1, 4)            # a call for one long gone is still refused
 
 
 def test_odd_progress_numbers_are_ignored_not_shown(board):

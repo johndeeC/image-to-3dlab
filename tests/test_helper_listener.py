@@ -599,3 +599,9 @@ def test_a_body_that_is_not_json_is_a_signed_refusal_not_a_crash(door, board, he
     assert helper.post("work", b"not json")[0] == 422
     assert helper.post("work", b"[1]")[0] == 422
     assert helper.post("work", {"engines": "all of them"}) == (200, {"job": None}, True)
+
+
+def test_the_studio_is_named_by_the_first_part_of_its_host_name(monkeypatch):
+    for host, name in (("Mac.attlocal.net", "Mac"), ("Studio.local", "Studio"), ("render-box", "render-box"), ("", "the studio")):
+        monkeypatch.setattr(helper_api.socket, "gethostname", lambda host=host: host)
+        assert helper_api.studio_name() == name

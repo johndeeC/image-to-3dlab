@@ -19,6 +19,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
@@ -214,39 +215,47 @@ class Sessions:
     request names it and a counter that only goes up. A copied request has a counter already
     used. A copied `hello` is caught by its nonce, remembered for as long as its time stamp
     would still pass. Kept in memory: after a restart there is no session, so an old request
-    fits nowhere and the helper is told to say hello again."""
+    fits nowhere and the helper is told to say hello again.
+
+    Every check-then-remember here is under one lock: the door answers each call on its own
+    thread, and a copy racing the real request must not slip between the check and the note."""
 
     def __init__(self, window: int = WINDOW_SECONDS):
         self.window = window
+        self._lock = threading.Lock()
         self._session: dict[str, tuple[str, int]] = {}       # helper -> (session, last counter)
         self._hellos: OrderedDict[tuple[str, str], int] = OrderedDict()
 
     def hello(self, request: Signed, now: float) -> None:
         """Take a hello once. It names no session and no counter, so its nonce is what marks it."""
-        for seen in [k for k, when in self._hellos.items() if now - when > 2 * self.window]:
-            del self._hellos[seen]
-        if request.session != NO_SESSION or request.counter != 0:
-            raise Refused("hello opens a session; it cannot name one")
-        if (request.helper, request.nonce) in self._hellos:
-            raise Refused("this hello was used before")
-        self._hellos[(request.helper, request.nonce)] = request.when
+        with self._lock:
+            for seen in [k for k, when in self._hellos.items() if now - when > 2 * self.window]:
+                del self._hellos[seen]
+            if request.session != NO_SESSION or request.counter != 0:
+                raise Refused("hello opens a session; it cannot name one")
+            if (request.helper, request.nonce) in self._hellos:
+                raise Refused("this hello was used before")
+            self._hellos[(request.helper, request.nonce)] = request.when
 
     def open(self, helper: str) -> str:
         """A new session for `helper`; the one it had, if any, is over."""
         session = secrets.token_hex(16)
-        self._session[helper] = (session, 0)
+        with self._lock:
+            self._session[helper] = (session, 0)
         return session
 
     def use(self, request: Signed) -> None:
-        session, last = self._session.get(request.helper, ("", 0))
-        if not session or not same(session, request.session):
-            raise Refused("no such session", counts=False, signed=request)
-        if request.counter <= last:
-            raise Refused("this request was used before")
-        self._session[request.helper] = (session, request.counter)
+        with self._lock:
+            session, last = self._session.get(request.helper, ("", 0))
+            if not session or not same(session, request.session):
+                raise Refused("no such session", counts=False, signed=request)
+            if request.counter <= last:
+                raise Refused("this request was used before")
+            self._session[request.helper] = (session, request.counter)
 
     def close(self, helper: str) -> None:
-        self._session.pop(helper, None)
+        with self._lock:
+            self._session.pop(helper, None)
 
 
 class Lockout:
@@ -256,23 +265,27 @@ class Lockout:
 
     def __init__(self, limit: int = 10, seconds: int = 300, now: Callable[[], float] = time.time):
         self.limit, self.seconds, self.now = limit, seconds, now
+        self._lock = threading.Lock()
         self._bad: dict[str, int] = {}
         self._until: dict[str, float] = {}
 
     def blocked(self, who: str) -> bool:
-        until = self._until.get(who)
-        if until is None:
-            return False
-        if self.now() >= until:
-            del self._until[who]
-            return False
-        return True
+        with self._lock:
+            until = self._until.get(who)
+            if until is None:
+                return False
+            if self.now() >= until:
+                del self._until[who]
+                return False
+            return True
 
     def bad(self, who: str) -> None:
-        self._bad[who] = self._bad.get(who, 0) + 1
-        if self._bad[who] >= self.limit:
-            self._until[who] = self.now() + self.seconds
-            del self._bad[who]
+        with self._lock:
+            self._bad[who] = self._bad.get(who, 0) + 1
+            if self._bad[who] >= self.limit:
+                self._until[who] = self.now() + self.seconds
+                del self._bad[who]
 
     def good(self, who: str) -> None:
-        self._bad.pop(who, None)
+        with self._lock:
+            self._bad.pop(who, None)

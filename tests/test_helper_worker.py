@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -417,6 +418,37 @@ def test_a_failed_run_says_why_and_uploads_nothing(tmp_path):
     assert not any("/out/" in path for path in mac.paths())
 
 
+def test_an_engine_that_leaves_a_file_out_is_reported_not_a_crash(tmp_path):
+    mac = PretendMac(jobs=[offer()])
+    worker = worker_for(mac, tmp_path, runners={"flux": FakeRunner(results={"picture": png()})})   # no record
+    assert worker.once() == "refused"
+    assert mac.said("/done")[0] == {"ok": False, "error": "the engine left no record"}
+
+
+def test_the_helper_keeps_going_whatever_goes_wrong(tmp_path):
+    """One round fails each way; the loop says so, waits, and asks again."""
+    mac = PretendMac()
+    waits, rounds = [], []
+    worker = worker_for(mac, tmp_path)
+    worker.sleep = waits.append
+    faults = [OSError("no route to host"), Untrusted("an answer failed its check"), RuntimeError("a bug of ours")]
+
+    def once():
+        rounds.append(len(rounds))
+        if faults:
+            raise faults.pop(0)
+        if len(rounds) > 5:
+            raise KeyboardInterrupt                             # the person closes the window
+        return "idle"
+
+    worker.once = once
+    with pytest.raises(KeyboardInterrupt):
+        worker.forever()
+    assert waits == [2.0, 4.0, 8.0], "it backs off, and starts over once a round works"
+    said = "\n".join(worker.lines)
+    assert "Can't reach the Mac" in said and "Not believed, so ignored" in said and "Something went wrong here (RuntimeError" in said
+
+
 def test_a_result_larger_than_its_slot_is_not_sent(tmp_path, monkeypatch):
     monkeypatch.setitem(helper_engines.ENGINES, "flux", helper_engines.HelperEngine(
         "flux", "FLUX.2 [klein] 4B", helper_engines.check_picture,
@@ -446,6 +478,7 @@ def test_cancel_reaches_the_worker_in_its_next_answer_and_it_stops(tmp_path):
     worker.send = cancelling
     assert worker.once() == "stopped"
     assert runner.stopped is True
+    assert worker.lines[-1] == "Stopped: the studio no longer wants this job (cancelled)."
     assert not any("/out/" in path or path.endswith("/done") for path in mac.paths()), "nothing is sent after a cancel"
     assert list((tmp_path / "work").iterdir()) == []
 
@@ -472,6 +505,29 @@ def test_a_dropped_call_does_not_end_a_job_but_three_minutes_of_silence_does(tmp
         worker.once()
     assert seen == [0.0, 0.0, 60.0, 120.0], "it kept trying for three minutes, then stopped"
     assert runner.stopped is True
+
+
+def test_closing_the_helper_mid_job_stops_the_engine(tmp_path):
+    """Found by the real run: Ctrl+C on `lab helper` left sd-cli drawing with nobody to take the picture."""
+    hold = threading.Event()
+    runner = FakeRunner(results={"picture": png(), "record": b"{}"}, hold=hold)
+    mac = PretendMac(jobs=[offer()])
+    worker = worker_for(mac, tmp_path, runners={"flux": runner})
+    count = [0]
+    real = mac.__call__
+
+    def interrupted(method, path, headers, body, limit, timeout):
+        if path.endswith("/progress"):
+            count[0] += 1
+            if count[0] == 3:
+                raise KeyboardInterrupt
+        return real(method, path, headers, body, limit, timeout)
+
+    worker.send = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        worker.once()
+    assert runner.stopped is True
+    assert list((tmp_path / "work").iterdir()) == []
 
 
 def test_a_bad_answer_mid_job_cannot_stop_it(tmp_path):
@@ -562,6 +618,14 @@ def test_keeping_awake_on_a_mac_and_elsewhere():
         ran = True
     assert ran
 
+    class Broken:
+        def SetThreadExecutionState(self, flags):
+            raise TypeError("not what Windows wanted")
+
+    with helper_worker.keep_awake("windows", kernel32=Broken()):
+        ran_on_windows = True
+    assert ran_on_windows
+
 
 # --------------------------------------------------------------------------- pairing and the commands
 def test_pairing_reads_the_key_hidden_and_keeps_it_private(tmp_path):
@@ -616,7 +680,8 @@ def test_the_commands(tmp_path):
     assert main("run") == 1 and lines[-1] == "This computer is not paired yet. Run: lab helper pair"
     helper_worker.save_state(ADDRESS, KEY, "Den PC", path)
     assert main("status") == 0
-    assert lines[-1] == "Den PC helps the studio at http://192.168.1.84:8778. Installed here: test."
+    assert lines[-1] == ("Den PC helps the studio at http://192.168.1.84:8778. Installed here: nothing yet "
+                         "(install a picture engine on this computer's Setup page).")
     assert main("address", "192.168.1.90") == 0
     assert helper_worker.load_state(path)["address"] == "http://192.168.1.90:8778"
     assert helper_worker.load_state(path)["key"] == KEY, "no new key is needed for a new address"
@@ -705,6 +770,29 @@ def test_the_command_comes_only_from_the_engines_own_builder(tmp_path, sd_cli):
     assert steps[0] == (0, 0) and all(0 <= step <= total for step, total in steps)
 
 
+def test_the_working_folder_is_a_full_path_whatever_was_given(tmp_path, sd_cli, monkeypatch):
+    """Found by the first real run: sd-cli runs from the studio's folder, so a relative output
+    path sent its picture somewhere the worker never looked ("1/1 images saved", then nothing)."""
+    monkeypatch.chdir(tmp_path)
+    mac = PretendMac(jobs=[offer(options={**OPTIONS, "steps": 2})])
+    worker = Worker(ADDRESS, KEY, name="Den PC", send=mac, now=lambda: NOW, sleep=lambda s: None,
+                    runners={"flux": helper_worker.PictureRunner("flux", lambda: image_api)},
+                    work_root=Path("relative") / "work", say=lambda line: None, family="windows", platform="nvidia",
+                    beat=0.01, awake=helper_worker.contextlib.nullcontext)
+    assert worker.work_root.is_absolute() and worker.work_root == (tmp_path / "relative" / "work").resolve()
+    assert worker.once() == "done"
+    out = Path(sd_cli["built"][0][sd_cli["built"][0].index("-o") + 1])
+    assert out.is_absolute() and out.parent.parent == worker.work_root
+    assert mac.said("/done")[0]["ok"] is True
+
+
+def test_the_helper_says_what_it_can_do_by_name(tmp_path, sd_cli):
+    runners = {"flux": helper_worker.PictureRunner("flux", lambda: image_api),
+               "flux-light": helper_worker.PictureRunner("flux-light", lambda: image_api), "test": helper_worker.EchoRunner()}
+    assert worker_for(PretendMac(), tmp_path, runners=runners).can_do() == "FLUX.2 [klein] 4B"
+    assert "nothing yet" in worker_for(PretendMac(), tmp_path).can_do()
+
+
 # --------------------------------------------------------------------------- the whole loop, both computers
 class Wire:
     """Everything that crosses between the two computers, kept to be read afterwards."""
@@ -787,7 +875,7 @@ def test_the_whole_loop_pair_offer_claim_progress_result_and_record(tmp_path, tw
     assert job.output_path.name.startswith("a-red-barrel__") and job.output_path.suffix == ".png"
     with Image.open(job.output_path) as picture:
         assert picture.format == "PNG" and picture.size == (64, 64)
-    assert hashlib.sha256(job.output_path.read_bytes()).hexdigest() == hashlib.sha256(away.results["picture"]).hexdigest()
+    assert away.results == {}, "handed over once: the book keeps no second copy in memory"
 
     # its record: this Mac's licence, the helper named, the real backend, written the usual way
     record = json.loads(job.output_path.with_suffix(".provenance.json").read_text(encoding="utf-8"))
@@ -828,7 +916,7 @@ def test_the_setup_pages_test_sends_a_file_there_and_back(tmp_path, two_computer
     asking.join(30)
     testing.join(30)
     assert outcome == ["done"] and result["ok"] is True
-    assert result["words"].startswith("Sent 64 KB to Den PC and back in ")
+    assert re.fullmatch(r"Sent 64 KB to Den PC and back in (\d+ ms|\d+\.\d s)\.", result["words"]), result["words"]
 
 
 def test_a_helper_that_is_not_running_fails_the_test_with_plain_words(tmp_path, two_computers):
@@ -871,7 +959,7 @@ def test_cancel_from_the_studio_stops_the_engine_on_the_helper(tmp_path, two_com
     wait_for(job, lambda j: j.status == "cancelled")
     assert outcome == ["stopped"] and away.state == "cancelled"
     assert len(killed) == 1, "the engine's process group was stopped"
-    assert not list(manager.output_root.rglob("*.png")), "nothing was saved"
+    assert not list(manager.output_root.rglob("*")), "nothing was saved, not even an empty folder"
     assert list((tmp_path / "pc" / "work").iterdir()) == []
 
 
@@ -901,7 +989,7 @@ def test_a_helper_that_goes_quiet_is_lost_and_the_studio_is_told_to_ask(tmp_path
     assert described["last_event"]["lost_helper"] == "Den PC"
     assert [e["message"] for e in job.events if e.get("message")] == [
         "Waiting for Den PC", "Den PC stopped answering", "Lost touch with Den PC. Nothing was saved."]
-    assert not list((tmp_path / "images").rglob("*.png")) and away.state == "lost"
+    assert not list((tmp_path / "images").rglob("*")) and away.state == "lost", "not even an empty folder"
     assert board.listing()[0]["busy"] is False, "and it was not offered again"
 
 
