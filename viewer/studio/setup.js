@@ -14,6 +14,7 @@
 import { alsoFetchesLines } from '../components/also-fetches.js';
 import { showsCaveat } from '../components/gated-caveat.js';
 import { panelState, runTitle } from '../components/setup-progress.js';
+import { helperCardHtml } from './helpers.js';
 
 const s = (id) => document.getElementById(id);
 
@@ -426,6 +427,7 @@ async function renderBackends(catalog) {
   const gltfpack = readOnly ? null : await gltfpackCard();
   const hf = readOnly ? null : await hfCard();
   const folder = readOnly ? null : await modelsFolderCard();
+  const helper = readOnly ? null : await helperCard();
   if (token !== state.renderToken) return;
   const host = s('setup-backends');
   host.after(s('setup-run')); // park it outside the cards before they are rebuilt
@@ -446,6 +448,7 @@ async function renderBackends(catalog) {
   for (const backend of list) host.appendChild(backendCard(backend, { readOnly }));
   if (blender && !blenderMissing) host.appendChild(blender);
   if (gltfpack) host.appendChild(gltfpack);
+  if (helper) host.appendChild(helper);   // last: an extra, not something a first install needs
   placeRunPanel();
 }
 
@@ -602,6 +605,59 @@ async function modelsFolderCard() {
     }
     event.target.disabled = false;
   };
+  return card;
+}
+
+/* Helper machine: a second computer on your Wi-Fi that does jobs for this studio (docs/helper.md).
+ * The switch opens a second, helper-only listener on this machine's home-network address; off,
+ * nothing listens. "Add a helper" shows the address and a one-time key, once: it is kept only in
+ * this card's memory and gone on the next reload. The words are in helpers.js. */
+async function helperCard() {
+  let told = null;
+  try {
+    const response = await fetch('/api/helpers');
+    if (response.ok) told = await response.json();
+  } catch { /* an older studio: no card */ }
+  if (!told) return null;
+  const card = document.createElement('div');
+  card.dataset.backend = 'helper-machine';
+  const labels = Object.fromEntries((state.catalog?.picture_engines || []).map((e) => [e.id, e.label]));
+  let added = null, note = '';
+  const post = async (path, body = {}) => {
+    const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const result = await response.json();
+    if (result.helpers) told = result;   // every answer carries the card's new state, a refusal too
+    if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+    return result;
+  };
+  const act = async (work) => {
+    card.querySelectorAll('button, input').forEach((el) => { el.disabled = true; });
+    try { note = (await work()) || ''; } catch (error) { note = error.message; }
+    draw();
+  };
+  function draw() {
+    card.className = `setup-card ${told.listening ? 'ready' : ''}`;
+    card.innerHTML = helperCardHtml(told, { added, note, labels });
+    card.querySelector('[data-helper-listen]').onchange = (event) => act(async () => {
+      added = null;
+      await post('/api/helpers/listen', { on: event.target.checked });
+    });
+    card.querySelector('[data-helper-add]')?.addEventListener('click', () => act(async () => {
+      added = (await post('/api/helpers/add')).added;
+    }));
+    card.querySelectorAll('[data-helper]').forEach((row) => {
+      const id = encodeURIComponent(row.dataset.helper);
+      row.querySelector('[data-helper-test]')?.addEventListener('click', () => {
+        card.querySelector('[data-helper-note]').textContent = 'Sending a small file there and back…';
+        act(async () => (await post(`/api/helpers/${id}/test`)).test.words);
+      });
+      row.querySelector('[data-helper-forget]').addEventListener('click', () => act(async () => {
+        if (added?.id === row.dataset.helper) added = null;
+        await post(`/api/helpers/${id}/forget`);
+      }));
+    });
+  }
+  draw();
   return card;
 }
 

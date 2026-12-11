@@ -43,8 +43,12 @@ export async function copyDetails(why, log = '', { send = globalThis.fetch, clip
   return true;
 }
 
+// what a helper machine's job says when it fails: already for a person, and about the other computer
+const HELPER_WORDS = /Lost touch with |could not do it: |Nothing was saved|[Oo]n that computer|is busy with another job|That helper |this Mac only|could not be saved/;
+
 export function plainError(message = '') {
   const text = String(message);
+  if (HELPER_WORDS.test(text)) return text;
   // already written for a person (how to install Blender): shown as it is
   if (/Install Blender|blender\.org/.test(text)) return text;
   const rules = [

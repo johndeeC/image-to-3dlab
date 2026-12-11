@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Helper machine**: a second computer on your Wi-Fi that does jobs for this studio. The first
+  job it does is drawing a picture with FLUX.2 [klein]. On Setup & Status, switch on **Listen
+  for helpers**, press **Add a helper**, and type the address and the one-time key it shows
+  into `lab helper pair` on the other computer; then leave `lab helper` running there. Create's
+  picture settings get **Run on**: This Mac, the helper's name, or Whichever is free. **Test**
+  sends a small file there and back, and **Forget this helper** stops its key at once. The
+  helper calls the Mac and opens no port. It runs only what is installed on it and never
+  downloads anything. If a helper goes quiet the studio says so, and after three minutes asks
+  whether to try again or draw here; it never runs a job again by itself. **On plain Wi-Fi the
+  prompts and pictures are signed but not hidden**: others on the network could read them. Not
+  tried on Windows yet. See `docs/helper.md`, which also sets out the signing for review.
+- Agents: `status` lists paired helper machines by name, and `create` takes `run_on`. An agent
+  cannot switch listening on, or add, pair or forget a helper.
+- A picture drawn on a helper says so in its record (`ran_on`). The licence text is this Mac's
+  own; if the helper's record disagrees, the picture is saved as unverified.
 - **Describe a move** in the Animate step: type what happens ("a person waves hello with the
   right hand"), pick a **Length** from 1 to 10 seconds, and press **Make move**. It is made on
   your own machine and shows up under **Your moves**, picked and ready to animate. **Repeats**

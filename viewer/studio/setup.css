@@ -104,3 +104,12 @@
 .setup-remove:hover { opacity: 1; background: #3a1f24; }
 .setup-summary { background: var(--raise); border: 1px solid var(--line); color: var(--bone); }
 .setup-pill { background: var(--raise); color: var(--flame); }
+/* Helper machine (helpers.js): the switch, the one-time key, the list of helpers. */
+.setup-helper-switch { display: flex; gap: 8px; align-items: baseline; margin: 10px 0 6px; font-size: 13px; cursor: pointer; }
+.setup-helper-switch .setup-card-state { display: inline; }
+.setup-helper-pair p { margin: 2px 0; }
+.setup-helper-pair code { color: #ffe2cc; user-select: all; font-size: 13px; }
+.setup-helper-list { list-style: none; margin: 10px 0 6px; padding: 0; display: grid; gap: 8px; }
+.setup-helper-list li { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
+.setup-helper-actions { display: flex; gap: 6px; }
+.setup-helper-name .setup-card-state { display: block; }

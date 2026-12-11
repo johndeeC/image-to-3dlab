@@ -30,6 +30,7 @@ import { openLayersPane } from './layers-pane.js';
 import { canEditLayers } from './layers.js';
 import { mountFootsteps } from './footsteps-pane.js';
 import { clipName } from './moves.js';
+import { hereWords, pairedHelpers, lostHelperButtons } from './helpers.js';
 
 const $ = (id) => document.getElementById(id);
 const LOGO = './studio/mark.svg';
@@ -90,7 +91,7 @@ let assets = [];
 let filter = 'all', query = '', showHidden = false, limit = 30;
 let stageFilter = 'all', engineFilter = 'all', starredOnly = false, sortBy = 'newest';
 let current = null;
-let engines = [], presets = [], yourMoves = [], moveImport = null, moveMaker = null, recipes = null, frontBack = null, pictureEngines = [], busy = false, playNext = null;
+let engines = [], presets = [], yourMoves = [], moveImport = null, moveMaker = null, recipes = null, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', busy = false, playNext = null;
 let libraryReady = false;
 let libraryLoadToken = 0;
 let blenderReady = true;  // Finish and Split need Blender; the Finish step says so before anyone clicks
@@ -760,6 +761,8 @@ async function loadTools() {
   engines = readyEngines(catalog);
   frontBack = catalog?.front_back || null;
   pictureEngines = catalog?.picture_engines || [];
+  helpers = pairedHelpers(catalog?.helpers);   // Create's "Run on"; empty until a helper is paired
+  here = hereWords(catalog?.host?.id);
   readMoves(animate);
   recipes = await fetch('/api/recipes').then((r) => r.json()).catch(() => null);
 }
@@ -859,7 +862,7 @@ $('kitBtn').addEventListener('click', () => {
 // ------------------------------------------------------------------ Create
 function openCreateSheet(prefill = null) {
   closeSheet($('stage'));
-  createHandle = openCreate({ stage: $('stage'), recipes, engines, presets, frontBack, pictureEngines, prefill,
+  createHandle = openCreate({ stage: $('stage'), recipes, engines, presets, frontBack, pictureEngines, helpers, here, prefill,
     onSourceChange: () => { libraryInputId = null; renderLibrary(); },
     onStart: (plan) => startChain(prefill?.kit ? { ...plan, kit: prefill.kit } : plan) });
 }
@@ -1050,7 +1053,7 @@ function drawProgress() {
   const previous = box.querySelector('.log');
   box.dataset.kind = kind;
   const buttons = making.cancelled ? '<button class="ghost" data-close>Close</button>'
-    : making.failed ? '<button class="ghost" data-report>Report this</button><button class="ghost" data-copy>Copy details</button><button class="ghost" data-close>Close</button>'
+    : making.failed ? `${lostAsk(making)}<button class="ghost" data-report>Report this</button><button class="ghost" data-copy>Copy details</button><button class="ghost" data-close>Close</button>`
     : making.finished ? '<button class="ghost" data-close>Close</button>' : '<button class="ghost" data-x>Cancel</button>';
   box.innerHTML = compact
     ? `<div class="pc"><span class="meta">${escape(STEP_LABELS[making.current] || '')}</span><div class="bigbar"><span class="${making.percent == null ? 'busy' : ''}" style="width:${width}%"></span></div><span class="job-msg">${escape(message)}</span>${buttons}</div>${stall}`
@@ -1067,8 +1070,19 @@ function drawProgress() {
   if (log) log.scrollTop = logScroll(previous, log.scrollHeight);
   box.querySelector('[data-x]')?.addEventListener('click', (e) => { e.target.disabled = true; making.cancel?.(); });
   box.querySelector('[data-report]')?.addEventListener('click', () => openReport($('stage')));   // the newest failure is this one
+  // a lost helper: the same plan again there, or on this machine. Never started without this click.
+  box.querySelectorAll('[data-lost]').forEach((b) => b.addEventListener('click', () => {
+    const plan = { ...making.plan, runOn: b.dataset.lost === 'here' ? null : making.plan.runOn };
+    making = null;
+    startChain(plan);
+  }));
   box.querySelector('[data-copy]')?.addEventListener('click', () => copyDetails(making.why, making.fullLog));
   box.querySelector('[data-close]')?.addEventListener('click', () => { const keep = making.result; making = null; show(keep ?? current ?? assets[0] ?? null); });
+}
+
+/** The two buttons a run gets when it lost its helper, if this tab still holds the plan to run again. */
+function lostAsk(run) {
+  return run.lostHelper && (run.plan.prompt || run.plan.file) ? lostHelperButtons(run.lostHelper, here) : '';
 }
 
 async function startChain(plan, attach = null) {
@@ -1091,8 +1105,8 @@ async function startChain(plan, attach = null) {
       Object.assign(making, { current: stoppedStep(making.current, step, making.plan.steps), failed: true, cancelled: true, why: 'Cancelled. Everything finished before this step is kept.', log: '', fullLog: '' });
       renderLibrary(); if (viewingMaking) showMaking();
     },
-    fail: (step, why, log) => {
-      Object.assign(making, { current: stoppedStep(making.current, step, making.plan.steps), failed: true, why, log: readableLog(log, 80), fullLog: log });
+    fail: (step, why, log, lostHelper = null) => {
+      Object.assign(making, { current: stoppedStep(making.current, step, making.plan.steps), failed: true, why, log: readableLog(log, 80), fullLog: log, lostHelper });
       renderLibrary(); if (viewingMaking) showMaking();
     },
     finish: (mine) => {

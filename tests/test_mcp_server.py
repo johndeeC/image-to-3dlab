@@ -638,7 +638,8 @@ def test_every_studio_control_has_an_mcp_twin():
             "edgefade": "edge_fade", "nudge": "nudge", "cleanup": "cleanup", "texture": "texture_size",
             "surface": "surface_maps", "rigsource": "rig_from",
             "speed": "speed", "spread": "arms_away", "keep": "keep_everything", "inplace": "in_place",
-            "picengine": "picture_engine", "change": "back_change", "height": "height_m", "upright": "upright", "bonenames": "bone_names"}
+            "picengine": "picture_engine", "change": "back_change", "height": "height_m", "upright": "upright", "bonenames": "bone_names",
+            "runon": "run_on"}
     missing = sorted(controls - set(twin))
     assert not missing, f"Studio controls with no MCP twin: {missing}. Add them to ADVANCED (or main) and here."
     known = set(ms.ADVANCED) | set(ms.options()["main"]) | {"description"}

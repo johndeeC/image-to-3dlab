@@ -4,6 +4,7 @@
 import { HAVES, WANTS, ALLOWED, STEP_LABELS, FULL_GUIDE, planFor, stopAfter, composePrompt, normalizePromptText, troubleFor } from './plan.js';
 import { plainError } from './jobs.js';
 import { openPromptGuide, isGuideLink } from './guide.js';
+import { runOnField, runOnChoice, runOnNote, pictureEngineFor } from './helpers.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PICTURE_TYPES = /\.(png|jpe?g|webp)$/i;
@@ -106,7 +107,7 @@ export function detailStates(details) {
 }
 
 /** Show the Create sheet over the viewer. `onStart(plan)` runs it. */
-export function openCreate({ stage, recipes, engines, presets, frontBack = null, pictureEngines = [], prefill = null, onStart, onSourceChange = null }) {
+export function openCreate({ stage, recipes, engines, presets, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', prefill = null, onStart, onSourceChange = null }) {
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
   stage.appendChild(sheet);
@@ -119,6 +120,7 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
     pic: { size: 1024, steps: 8, newEachTime: true, seed: 42, touched: false }, keep: false, hero: false,
     details: {}, height: null, upright: true,
     picEngine: pictureEngines.find((e) => e.installed)?.id || null,   // listed in the order we suggest for this machine
+    runOn: 'mac',   // the picture: this machine, a helper's id, or 'any' (shown only when a helper is paired)
     frontBack: Boolean(frontBack?.ready) };  // the best result by default, when it can run
   // size and steps follow the picture engine and whether the picture is the end product, until you set them
   const picEngine = () => pictureEngines.find((e) => e.id === state.picEngine) || null;
@@ -200,6 +202,7 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
       ${active.includes('animated') ? `<label class="field">First move<select data-k="move">${presets.filter((p) => !p.take).map((p) => `<option value="${esc(p.id)}" ${p.id === state.firstMove ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>` : ''}
       ${active.includes('picture') ? `<details class="adv" data-detail="picture" ${state.details.picture ? 'open' : ''}><summary>Advanced: picture settings</summary>
         <div class="picset">
+          ${runOnField(helpers, runOnChoice(helpers, state.runOn), here)}
           ${installedPictures.length > 1 ? `<label class="field">Picture engine<select data-k="picengine">${installedPictures.map((e) => `<option value="${esc(e.id)}" ${e.id === state.picEngine ? 'selected' : ''}>${esc(e.label)}${e.suggested ? ' · suggested for this machine' : ''} · ${esc(e.license?.name || '')}</option>`).join('')}</select></label>` : ''}
           <label class="field">Size<select data-pic="size">${[[512, '512 (fastest)'], [768, '768'], [1024, '1024 (best detail, slowest)']].map(([v, t]) => [v, v === (picEngine()?.defaults?.width || 1024) ? `${t} · recommended` : t]).map(([v, t]) => `<option value="${v}" ${v === state.pic.size ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
           <label class="field">Steps<input type="number" data-pic="steps" min="1" max="50" value="${state.pic.steps}"><span class="hint">Each extra step adds the same time again.</span></label>
@@ -208,7 +211,7 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
         </div></details>` : ''}
       ${active.includes('model') ? `<details class="adv" data-detail="model" ${state.details.model ? 'open' : ''}><summary>Advanced: 3D model</summary>${engines.length > 1 ? `<label class="field">Engine<select data-k="engine">${engines.map((e, i) => `<option value="${esc(e.id)}" ${e.id === state.engine ? 'selected' : ''}>${i ? '' : 'Best quality: '}${esc(e.label)}</option>`).join('')}</select></label>` : ''}${pixal && state.want !== 'set' && !state.backFile ? (frontBack?.ready ? `<label class="check"><input type="checkbox" data-k="frontback" ${state.frontBack ? 'checked' : ''}><span>Front + back <span class="hint">draws the back too, so the sides and back match your picture instead of being guessed. A few minutes more on a Mac, under a minute on a Linux GPU.</span></span></label>` : frontBack?.hint ? `<p class="hint">Front + back is off. ${esc(frontBack.hint)}</p>` : '') : ''}<label class="check"><input type="checkbox" data-k="keep" ${state.keep ? 'checked' : ''}><span>Keep everything <span class="hint">textures, in-between meshes and resume files, for digging into a bad result. Takes a lot more disk.</span></span></label></details>` : ''}
       <p class="error" data-error hidden></p>
-      <div class="row end"><span class="hint">${active.length} step${active.length === 1 ? '' : 's'}${active.includes('picture') ? ` · the picture uses ${esc(picEngine()?.label || 'the picture engine')}, run on this machine` : ''}</span><button type="submit" class="primary">Make it</button></div>
+      <div class="row end"><span class="hint">${active.length} step${active.length === 1 ? '' : 's'}${active.includes('picture') ? ` · the picture uses ${esc(picEngine()?.label || 'the picture engine')}, ${esc(runOnNote(helpers, state.runOn))}` : ''}</span><button type="submit" class="primary">Make it</button></div>
     </form>`;
     wire(active, scrollTop);
   };
@@ -283,6 +286,10 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
       state.picEngine = e.target.value; state.pic.touched = false; render();
       sheet.querySelector('.picset').closest('details').open = true;
     });
+    q('[data-k="runon"]')?.addEventListener('change', (e) => {
+      state.runOn = e.target.value; render();
+      sheet.querySelector('.picset').closest('details').open = true;
+    });
     sheet.querySelectorAll('[data-face]').forEach((b) => b.onclick = () => { state.hero = b.dataset.face === 'hero'; render(); });
     const reopen3d = () => { const d = sheet.querySelector('[data-k="keep"]')?.closest('details'); if (d) d.open = true; };
     q('[data-k="frontback"]')?.addEventListener('change', (e) => { state.frontBack = e.target.checked; render(); reopen3d(); });
@@ -324,7 +331,8 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
       onStart({ have: state.have, want: state.want, steps: active, file, engine: state.engine, firstMove: state.firstMove,
         description: normalizePromptText(state.text), prompt: state.have === 'idea' ? composePrompt(state.text, state.want, recipes, state.useRecipe) : null,
         pictureSettings: active.includes('picture') ? pictureSettings(state.pic) : null,
-        pictureEngine: active.includes('picture') ? state.picEngine : null,
+        pictureEngine: active.includes('picture') ? pictureEngineFor(runOnChoice(helpers, state.runOn), state.picEngine, helpers) : null,
+        runOn: active.includes('picture') && runOnChoice(helpers, state.runOn) !== 'mac' ? runOnChoice(helpers, state.runOn) : null,
         backFile,
         modelSeed: active.includes('model') ? freshSeed() : null,   // a new 3D try each time, like the picture
         keepEverything: active.includes('model') && state.keep,
@@ -391,7 +399,8 @@ export function chainEvents(before, after) {
     out.push(['progress', { event: { message: after.message }, percent: after.percent, log: after.full_log, stalled: after.stalled }]);
   }
   if (after.status === 'cancelled') out.push(['cancel', after.current]);
-  if (after.status === 'error') out.push(['fail', after.current, after.error, after.full_log]);
+  // lost_helper: the helper this run lost touch with, so the card can ask what to do next
+  if (after.status === 'error') out.push(['fail', after.current, after.error, after.full_log, after.lost_helper || null]);
   if (after.status === 'done') out.push(['finish']);
   return out;
 }
@@ -424,6 +433,7 @@ export function planForm(plan, made = {}) {
   if (plan.firstMove) form.append('first_move', plan.firstMove);
   if (plan.pictureSettings) form.append('picture_settings', JSON.stringify(plan.pictureSettings));
   if (plan.pictureEngine) form.append('picture_engine', plan.pictureEngine);
+  if (plan.runOn) form.append('run_on', plan.runOn);   // a helper machine's id, or 'any'; left out for this machine
   if (plan.modelSeed != null) form.append('model_seed', String(plan.modelSeed));
   if (plan.keepEverything) form.append('keep_everything', '1');
   if (plan.finishSettings) form.append('finish_settings', JSON.stringify(plan.finishSettings));
@@ -474,7 +484,7 @@ export async function runChain(plan, { ui, ctx, attach = null, fetchImpl = fetch
     made = after.made || {};
     for (const [kind, ...args] of chainEvents(before, after)) {
       if (kind === 'done') { await ctx.reload(mine); ui.done(args[0], { ...made }, { ...(after.step_seconds || {}) }); }
-      else if (kind === 'fail') { ui.fail(args[0], args[1], args[2] || ''); return false; }
+      else if (kind === 'fail') { ui.fail(args[0], args[1], args[2] || '', args[3] || null); return false; }
       else if (kind === 'cancel') { ui.cancelled(args[0]); return false; }
       else if (kind === 'finish') { await ctx.reload(mine); ui.finish(mine); return true; }
       else ui[kind](...args);
