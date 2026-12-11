@@ -193,6 +193,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents: `split_sound` and `make_layered_sound` do the same. See `docs/sound.md`.
 
 ### Fixed
+- Save as FBX keeps a move's own speed and frames. A 30-a-second move was re-timed onto 24, and
+  the small spheres Blender draws bones with were saved into the file as an extra mesh.
+  (They are left out of OBJ and USDZ too.)
 - A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
   every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by
