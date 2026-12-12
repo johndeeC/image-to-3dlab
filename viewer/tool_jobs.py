@@ -1,5 +1,6 @@
 """Short tool jobs the canvas runs on files already in output/: cut out a picture's background,
 quad-remesh a model, re-unwrap it, save it as FBX/OBJ/USDZ, put parts together in one file.
+Each answers one file. An OBJ is several, so it is answered as a zip of them.
 
 None of them runs a generative model. They are the background remover (already installed with
 every 3D engine) and headless Blender scripts the repo already has, wrapped as jobs the chain
@@ -15,6 +16,7 @@ import subprocess
 import threading
 import time
 import uuid
+import zipfile
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
@@ -32,6 +34,9 @@ MODELS = {".glb", ".gltf"}
 FORMATS = {"fbx": (".fbx", [], ""), "fbx_unreal": (".fbx", ["--unreal"], "_unreal"),
            "obj": (".obj", [], ""), "usdz": (".usdz", [], "")}
 FORMAT_NAMES = {"fbx": "FBX", "fbx_unreal": "FBX for Unreal", "obj": "OBJ", "usdz": "USDZ"}   # as the studio shows them
+# A type that is several files is handed over as one zip: its ending -> what the zip's name gains.
+# An OBJ is the .obj, its .mtl and the pictures the .mtl names.
+ZIPPED = {".obj": "_obj"}
 MAX_PARTS = 24
 
 # What each tool is called on screen and in its folder name.
@@ -173,6 +178,23 @@ def rel(output: Path, path: Path) -> str:
     return path.resolve().relative_to(output.resolve()).as_posix()
 
 
+def zip_name(made: Path) -> Path:
+    """Where the zip of a several-file type goes: beside `made`, as `<its name>_obj.zip`. The
+    name differs from `made`'s by more than its ending, so each has a licence record of its own."""
+    return made.with_name(f"{made.stem}{ZIPPED[made.suffix.lower()]}.zip")
+
+
+def zip_beside(made: Path) -> Path:
+    """One zip of `made` and every file beside it (an OBJ's .mtl, its pictures, its licence
+    record), flat: no folders inside, so the .mtl finds its pictures wherever it is unzipped.
+    The files stay where they are. Pictures go in as they are; they are packed already."""
+    target = zip_name(made)
+    with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as packed:
+        for file in sorted(p for p in made.parent.iterdir() if p.is_file() and p != target):
+            packed.write(file, file.name, zipfile.ZIP_STORED if file.suffix.lower() in PICTURES else zipfile.ZIP_DEFLATED)
+    return target
+
+
 # ---------------------------------------------------------------- the tools
 def cutout_work(output: Path, picture: str, cut: Callable | None = None) -> Callable[[ToolJob], dict[str, Any]]:
     """Cut a picture's subject out onto a clear background (the background remover)."""
@@ -202,7 +224,9 @@ def blender_work(output: Path, kind: str, script: str, sources: list[str], suffi
                  blender: Path | None, *, folder: str = "tools", out_first: bool = False,
                  tag: str = "") -> Callable[[ToolJob], dict[str, Any]]:
     """One headless Blender script on models in output/. `out_first`: the script takes OUT before the INs.
-    `tag` is added to the made file's name, to tell two kinds with one ending apart."""
+    `tag` is added to the made file's name, to tell two kinds with one ending apart. A type that
+    is several files (ZIPPED) is answered as one zip of them, with a licence record of its own.
+    A job that fails leaves no folder behind."""
     if blender is None:
         raise ValueError("This needs Blender. Setup installs it.")
     paths = [inside(output, s, MODELS) for s in sources]
@@ -217,12 +241,17 @@ def blender_work(output: Path, kind: str, script: str, sources: list[str], suffi
         try:
             run_command(job, [str(blender), "--background", "--factory-startup", "--python-exit-code", "1",
                               "--python", str(script_path), "--", *args, *extra])
+            if not target.is_file():
+                raise RuntimeError(f"Blender did not write {target.name}")
+            source = paths if len(paths) > 1 else paths[0]
+            carry_provenance(source, target, kind)
+            if suffix in ZIPPED:
+                job.emit("Zipping it with its pictures", 80)
+                target = zip_beside(target)
+                carry_provenance(source, target, kind)
         except Exception:
             shutil.rmtree(target.parent, ignore_errors=True)
             raise
-        if not target.is_file():
-            raise RuntimeError(f"Blender did not write {target.name}")
-        carry_provenance(paths if len(paths) > 1 else paths[0], target, kind)
         return {"model" if suffix == ".glb" else "file": rel(output, target)}
     return work
 

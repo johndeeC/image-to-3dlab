@@ -116,6 +116,90 @@ def test_fbx_for_unreal_is_still_an_fbx_named_apart_from_the_plain_one(tmp_path,
     assert json.loads((tmp_path / unreal.result["file"]).with_suffix(".provenance.json").read_text())["operation"] == "export"
 
 
+MTL = "newmtl Steel\nKs 0.5 0.5 0.5\nmap_Kd Coat.png\nmap_Pr Shine_roughness.png\nmap_Bump -bm 1.000000 Dents.jpg\n"
+
+
+def _fake_obj(job, command):
+    """What the script leaves for an OBJ: the .obj, its .mtl and the pictures the .mtl names."""
+    out = Path(command[command.index("--") + 2])
+    out.write_text("mtllib " + out.with_suffix(".mtl").name + "\nv 0 0 0\n" * 400)
+    out.with_suffix(".mtl").write_text(MTL)
+    for name in ("Coat.png", "Shine_roughness.png", "Dents.jpg"):
+        (out.parent / name).write_bytes(name.encode() * 50)
+
+
+def test_an_obj_comes_as_one_zip_of_everything_it_needs(tmp_path, monkeypatch):
+    import zipfile
+
+    import blender_convert as convert
+
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "a.glb").write_bytes(b"glb")
+    (tmp_path / "a" / "a.provenance.json").write_text(json.dumps({"license": {"name": "Apache-2.0"}}))
+    monkeypatch.setattr(tj, "run_command", _fake_obj)
+    job = tj.ToolJobs().start("export", tj.export_work(tmp_path, "a/a.glb", "obj", Path("blender")), background=False)
+    assert job.status == "done", job.error
+    assert set(job.result) == {"file"}                       # one file to hand over, as for every other type
+    made = tmp_path / job.result["file"]
+    stem = made.parent.name
+    assert made.parent.parent.name == "exports" and stem.startswith("a__export__") and made.name == f"{stem}_obj.zip"
+    loose = {f"{stem}.obj", f"{stem}.mtl", "Coat.png", "Shine_roughness.png", "Dents.jpg", f"{stem}.provenance.json"}
+    with zipfile.ZipFile(made) as packed:
+        assert packed.testzip() is None and set(packed.namelist()) == loose and len(packed.namelist()) == len(loose)
+        named = convert.mtl_pictures(packed.read(f"{stem}.mtl").decode())
+        assert named == ["Coat.png", "Shine_roughness.png", "Dents.jpg"] and set(named) < set(packed.namelist())   # found wherever it is unzipped
+        assert all("/" not in name and "\\" not in name for name in packed.namelist())      # flat: no folders, no paths
+        for name in loose:                                   # each as it lies in the folder
+            assert packed.read(name) == (made.parent / name).read_bytes()
+        inside = json.loads(packed.read(f"{stem}.provenance.json"))
+        packed_obj = packed.getinfo(f"{stem}.obj")
+        assert packed_obj.compress_size < packed_obj.file_size                  # the shape is text: it packs well
+        assert packed.getinfo("Coat.png").compress_size == packed.getinfo("Coat.png").file_size   # a picture is packed already
+    # the loose files stay, and the zip has a licence record of its own beside it
+    assert {p.name for p in made.parent.iterdir()} == loose | {made.name, f"{stem}_obj.provenance.json"}
+    beside = json.loads(made.with_suffix(".provenance.json").read_text())
+    for record, file in ((inside, made.with_name(f"{stem}.obj")), (beside, made)):
+        assert record["operation"] == "export" and record["license"]["name"] == "Apache-2.0"
+        assert record["output"]["path"] == str(file) and record["input"]["path"] == str((tmp_path / "a" / "a.glb").resolve())
+    import hashlib
+
+    assert beside["output"]["sha256"] == hashlib.sha256(made.read_bytes()).hexdigest()
+
+
+def test_only_an_obj_is_zipped(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "a.glb").write_bytes(b"glb")
+    monkeypatch.setattr(tj, "run_command", lambda job, command: Path(command[command.index("--") + 2]).write_bytes(b"x"))
+    jobs = tj.ToolJobs()
+    for choice, ending in (("fbx", ".fbx"), ("fbx_unreal", ".fbx"), ("usdz", ".usdz")):
+        job = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", choice, Path("blender")), background=False)
+        made = tmp_path / job.result["file"]
+        assert made.suffix == ending and {p.name for p in made.parent.iterdir()} == {made.name, made.with_suffix(".provenance.json").name}
+    assert tj.ZIPPED == {".obj": "_obj"} and tj.zip_name(Path("x/knight.obj")) == Path("x/knight_obj.zip")
+
+
+def test_a_job_that_fails_leaves_no_folder_behind(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "a.glb").write_bytes(b"glb")
+    jobs = tj.ToolJobs()
+
+    def half(job, command):                                  # Blender fell over with the pictures half written
+        _fake_obj(job, command)
+        raise RuntimeError("Save as stopped (exit code 1). The log has the details.")
+    monkeypatch.setattr(tj, "run_command", half)
+    failed = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", "obj", Path("blender")), background=False)
+    assert failed.status == "error" and "stopped" in failed.error and not list((tmp_path / "exports").iterdir())
+
+    monkeypatch.setattr(tj, "run_command", lambda job, command: None)          # it ran, and wrote nothing
+    empty = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", "obj", Path("blender")), background=False)
+    assert empty.status == "error" and "did not write" in empty.error and not list((tmp_path / "exports").iterdir())
+
+    monkeypatch.setattr(tj, "run_command", _fake_obj)                          # the OBJ is there, and the zip cannot be made
+    monkeypatch.setattr(tj, "zip_beside", lambda made: (_ for _ in ()).throw(OSError("No space left on device")))
+    full = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", "obj", Path("blender")), background=False)
+    assert full.status == "error" and "No space left" in full.error and not list((tmp_path / "exports").iterdir())
+
+
 def test_save_as_choices_are_the_ones_the_script_takes():
     import blender_convert as convert
 

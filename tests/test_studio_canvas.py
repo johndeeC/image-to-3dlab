@@ -333,6 +333,11 @@ def test_save_as_offers_fbx_for_unreal_with_a_line_on_when_to_pick_each():
     assert out["menu"] == [["", "FBX (usual)"], ["fbx_unreal", "FBX for Unreal"], ["obj", "OBJ"], ["usdz", "USDZ"]]
     assert out["notes"][1] == ("Sized and turned for Unreal Engine, so moves play at the right size. "
                                "Pick it if the model goes into Unreal.")
+    # an OBJ is several files, so it is handed over as one zip: the line says so, and agents read the same line
+    assert out["notes"][2] == "Shape and pictures in one zip: no rig, no moves. Pick it for a tool that cannot read FBX."
+    assert any("format obj is OBJ" in note and out["notes"][2] in note and ".mtl" in note for note in ga.box_types()["notes"])
+    field = _settings("console.log(JSON.stringify(m.FIELDS.saveas.find((f) => f[0] === 'format')[2]))")
+    assert field == "FBX keeps a rig and its moves; OBJ is shape and pictures, zipped; USDZ is for Apple devices."
     assert all(note and "\n" not in note and len(note) < 120 for note in out["notes"])     # one line each
     assert out["noted"] == [True, True, True, False] and out["engine"] is True
     hint = _run("console.log(JSON.stringify(m.NODES.saveas.hint))")

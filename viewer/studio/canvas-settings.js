@@ -69,7 +69,7 @@ export function engineNote(key, id, type = 'picture', tools = null) {
 export const FORMAT_WORDS = {
   '': ['FBX (usual)', 'Keeps a rig and its moves. Pick it unless the model goes into Unreal.'],
   fbx_unreal: ['FBX for Unreal', 'Sized and turned for Unreal Engine, so moves play at the right size. Pick it if the model goes into Unreal.'],
-  obj: ['OBJ', 'Shape and texture only: no rig, no moves. Pick it for a tool that cannot read FBX.'],
+  obj: ['OBJ', 'Shape and pictures in one zip: no rig, no moves. Pick it for a tool that cannot read FBX.'],
   usdz: ['USDZ', 'For Apple devices. Pick it to view the model on an iPhone, iPad or Mac.'],
 };
 
@@ -120,7 +120,7 @@ export const FIELDS = {
   ],
   combine: [],
   saveas: [
-    ['format', 'File type', 'FBX keeps a rig and its moves; OBJ is shape and texture; USDZ is for Apple devices.', 'select',
+    ['format', 'File type', 'FBX keeps a rig and its moves; OBJ is shape and pictures, zipped; USDZ is for Apple devices.', 'select',
       () => Object.entries(FORMAT_WORDS).map(([id, [name]]) => [id, name])],
   ],
   model: [

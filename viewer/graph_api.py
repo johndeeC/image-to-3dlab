@@ -1290,4 +1290,6 @@ def box_types() -> dict[str, Any]:
                       "A Picture with count 2-4 makes options; the boxes below wait until one is picked.",
                       "A box after a split runs once for each prop.",
                       ("Save as format fbx_unreal is FBX for Unreal. Sized and turned for Unreal Engine, so moves play "
-                       "at the right size. Pick it if the model goes into Unreal; fbx is for everything else.")]}
+                       "at the right size. Pick it if the model goes into Unreal; fbx is for everything else."),
+                      ("Save as format obj is OBJ. Shape and pictures in one zip: no rig, no moves. Pick it for a tool that "
+                       "cannot read FBX. The file it makes is a .zip: the .obj, its .mtl, the pictures and a licence record.")]}

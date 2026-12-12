@@ -218,6 +218,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   no picture at all, so the model opened plain grey in any other tool. The colour, the bumps
   and the shine (two grey pictures, as in FBX) now lie beside the `.obj` as PNG or JPEG files,
   and the `.mtl` names each by its file name alone, so the folder can be moved anywhere.
+- Save as **OBJ** now downloads as one zip, `<name>_obj.zip`: the `.obj`, its `.mtl`, the
+  pictures and a licence record. It used to hand over the `.obj` alone, which is no use
+  without the rest. Unzip it and keep the files together. A knight's zip is 8.8 MB, where
+  the lone `.obj` was 2.3 MB; all but 0.7 MB of it is pictures. FBX and USDZ are still
+  one file each.
 - A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
   every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by

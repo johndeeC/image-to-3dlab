@@ -23,7 +23,7 @@ Each run lands in the Library and the activity history like any other.
 | Quad remesh | a model, a game-ready model, or props | the shape rebuilt as tidy four-sided faces, texture carried over | `remesh` (`scripts/blender_retopo_bake.py`) |
 | UV unwrap | a model, a game-ready model, or props | the texture laid out in large clean pieces | `unwrap` (`scripts/blender_reunwrap_bake.py`) |
 | Put together | every model coming in | one file with each model side by side | `combine`, once with everything (`scripts/blender_combine_parts.py`) |
-| Save as | any model | an FBX, FBX for Unreal, OBJ or USDZ file to download | `export` (`scripts/blender_convert.py`) |
+| Save as | any model | an FBX, FBX for Unreal or USDZ file, or an OBJ in a zip, to download | `export` (`scripts/blender_convert.py`) |
 | 3D model | a picture, or a front and back | a 3D model | `model`, with the box's engine |
 | Split into props | a 3D model of a sheet | finished props, named if you name them | `split` |
 | Finish | a 3D model | a game-ready model | `finished`, with the box's choices |
@@ -298,6 +298,25 @@ neither overwrites the other.
 
 Both keep every frame of a move as it is. Left to thin them, Blender's FBX writer lets the
 bones drift a few millimetres from the source between the frames it keeps.
+
+**OBJ** is shape and pictures in one zip: no rig, no moves. Pick it for a tool that cannot
+read FBX. An OBJ is several files, and the box hands over one, so the download is
+`<name>_obj.zip`. Inside, with no folders:
+
+- the `.obj` (the shape) and its `.mtl` (which picture goes where);
+- the pictures the `.mtl` names: colour, bumps, and the shine as two grey pictures, the way
+  FBX gets them (`map_Pr` is roughness, `map_Pm` is metal);
+- the OBJ's licence record.
+
+Unzip it anywhere and keep the files together: the `.mtl` names each picture by its file
+name alone. Pictures are PNG or JPEG. Any other kind (some models carry WEBP, which OBJ
+readers rarely take) is written again as PNG, nothing lost. The same files also lie loose
+in the save's folder under `exports/`, and the zip has a licence record of its own beside
+it. On the command line `blender_convert.py -- IN.glb OUT.obj` writes the loose files and
+makes no zip.
+
+An `.mtl` cannot say that a picture holds numbers, not colour. Blender's own OBJ reader
+takes the bumps and shine pictures as colour: there, set them to Non-Color by hand.
 
 Both carry the model's pictures inside the file: colour, bumps and shine. A GLB keeps shine
 (roughness and metallic) as the green and blue of one picture. Blender's FBX writer only
