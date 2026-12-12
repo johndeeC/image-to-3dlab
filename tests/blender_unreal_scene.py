@@ -263,6 +263,17 @@ def through_the_script(nested, unreal=True):
     return {"fps": bpy.context.scene.render.fps, "first_track_keys": len(convert.key_times(Path(glb).read_bytes())[0])} | facts(fbx, source)
 
 
+def as_usdz():
+    """The scene saved as USDZ, and what is in the file."""
+    import zipfile
+
+    build(False)
+    usdz = Path(WORK) / "scene.usdz"
+    convert.save_scene(bpy, usdz)
+    with zipfile.ZipFile(usdz) as packed:
+        return {"inside": packed.namelist(), "bytes": usdz.stat().st_size}
+
+
 def facts(fbx, source):
     """What the FBX says of itself, and how far its picture and its shine are from `source`."""
     root, _ = parse_fbx.parse(fbx)
@@ -286,4 +297,4 @@ def facts(fbx, source):
 if __name__ == "__main__":
     print("RESULT::" + json.dumps({"scene": in_the_scene(), "nested": through_the_script(True), "flat": through_the_script(False),
                                    "nested straight": straight_out(True), "flat straight": straight_out(False),
-                                   "plain": through_the_script(False, unreal=False)}))
+                                   "plain": through_the_script(False, unreal=False), "usdz": as_usdz()}))

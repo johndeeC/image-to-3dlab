@@ -201,6 +201,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Save as FBX keeps a move's own speed and frames. A 30-a-second move was re-timed onto 24, and
   the small spheres Blender draws bones with were saved into the file as an extra mesh.
   (They are left out of OBJ and USDZ too.)
+- Save as **USDZ** works again. On Blender 5 it stopped before writing a file ("Save as
+  stopped"), because it asked Blender for an option that Blender no longer has.
 - Save as reads a move's frame rate from all of its tracks, not only the first. Where the first
   was a still one with two keys, a 30-a-second move read as 2 a second and was saved that way.
   Moves made here were not hit; a model brought in from Blender could be.

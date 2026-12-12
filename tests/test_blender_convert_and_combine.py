@@ -41,12 +41,19 @@ def test_fbx_for_unreal_is_asked_for_after_out_and_only_goes_with_fbx():
     assert [convert.kind_name(k) for k in (".fbx", ".obj", ".usdz")] == ["FBX", "OBJ", "USDZ"]
 
 
-def test_fbx_keeps_every_frame_and_obj_and_usdz_ask_for_what_they_always_have():
+def test_fbx_keeps_every_frame_and_obj_asks_for_what_it_always_has():
     # 0.0: Blender's own 1.0 drops keys it can guess back, and the bones drift from the source by millimetres
     assert convert.export_options(".fbx") == {"path_mode": "COPY", "embed_textures": True, "add_leaf_bones": False,
                                               "bake_anim": True, "bake_anim_simplify_factor": 0.0}
     assert convert.export_options(".obj") == {"path_mode": "COPY", "export_materials": True}
-    assert convert.export_options(".usdz") == {"export_textures": True}
+    assert convert.export_options(".usdz") == {}          # what USDZ is asked for depends on the Blender: usd_options
+
+
+def test_usdz_asks_for_its_pictures_in_the_words_this_blender_knows():
+    # Blender 5 dropped `export_textures`; asked for it, Save as USDZ stopped before writing a file
+    assert convert.usd_options({"filepath", "export_textures_mode", "overwrite_textures"}) == {"export_textures_mode": "NEW"}
+    assert convert.usd_options({"filepath", "export_textures"}) == {"export_textures": True}
+    assert convert.usd_options({"filepath"}) == {}
 
 
 def test_fbx_for_unreal_is_plain_fbx_plus_centimetres_and_a_turn():
@@ -124,6 +131,8 @@ def test_fbx_for_unreal_leaves_no_size_on_a_node_and_the_picture_as_it_was(tmp_p
         if name.endswith("straight"):                   # a picture with no pixels is left as it was, and said
             assert isinstance(shine["Lost Roughness"], float) and isinstance(shine["Lost Metallic"], float), (name, shine)
     assert "SHINE:: no pixels to read in the shine picture of: Lost" in done.stdout
+    # USDZ is one zipped file: the scene first, as the format asks, and this Blender's writer took what it was asked
+    assert result["usdz"]["inside"][:1] == ["scene.usdc"] and result["usdz"]["bytes"] > 1000, result["usdz"]
 
 
 def test_a_grey_picture_is_one_channel_top_row_first_as_bytes():

@@ -140,13 +140,22 @@ def export_options(kind: str, unreal: bool = False, *, bake_turn: bool = True) -
     if kind == ".obj":
         return {"path_mode": "COPY", "export_materials": True}
     if kind == ".usdz":
-        return {"export_textures": True}
+        return {}                   # depends on the Blender: usd_options
     options: dict[str, Any] = {"path_mode": "COPY", "embed_textures": True, "add_leaf_bones": False, "bake_anim": True,
                                "bake_anim_simplify_factor": 0.0}
     if unreal:
         options |= {"apply_scale_options": "FBX_SCALE_NONE", "apply_unit_scale": True, "bake_space_transform": bake_turn,
                     "axis_forward": "Z", "axis_up": "Y"}
     return options
+
+
+def usd_options(known: set[str]) -> dict[str, Any]:
+    """Ask Blender's USD writer to put the pictures in the file, in the words this Blender knows.
+    Blender 5 dropped `export_textures` for `export_textures_mode`; asked for the old one, it
+    stops before writing anything."""
+    if "export_textures_mode" in known:
+        return {"export_textures_mode": "NEW"}
+    return {"export_textures": True} if "export_textures" in known else {}
 
 
 def turn_bakes(nodes: dict[str, tuple[str, str | None]]) -> bool:
@@ -377,7 +386,8 @@ def save_scene(bpy, destination: Path, unreal: bool = False) -> None:
     elif kind == ".obj":
         bpy.ops.wm.obj_export(filepath=str(destination), **options)
     else:
-        bpy.ops.wm.usd_export(filepath=str(destination), **options)
+        known = set(bpy.ops.wm.usd_export.get_rna_type().properties.keys())
+        bpy.ops.wm.usd_export(filepath=str(destination), **usd_options(known))
 
 
 def main() -> int:
