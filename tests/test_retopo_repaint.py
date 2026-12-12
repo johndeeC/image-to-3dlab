@@ -439,6 +439,43 @@ def test_worker_preserves_provenance_on_resume(tmp_path, monkeypatch, paint):
         assert any("EU" in term for term in record["license"]["conditions"])
 
 
+def test_the_finish_records_name_files_from_the_output_folder(tmp_path, monkeypatch):
+    """Both records beside a finished model: the licence one and the run's own."""
+    import json
+    import sys
+    from pathlib import Path
+
+    from image_to_3dlab import provenance as p
+
+    root = tmp_path / "output"
+    run = root / "finish" / "knight__finish__1"
+    (run / "input").mkdir(parents=True)
+    monkeypatch.setattr(p, "OUTPUT_ROOT", root)       # the studio's folder, as the worker finds it
+    source, image, output = run / "input" / "source.glb", run / "input" / "source.png", run / "knight_finished.glb"
+    source.write_bytes(b"source")
+    image.write_bytes(b"picture")
+    old = {"license": {"name": "Shape", "conditions": ["shape terms"]},
+           "output": {"path": "/Users/someone/output/knight/knight.glb", "classification": "commercial-conditional"}}
+    (run / "input" / "source.json").write_text(json.dumps(old))
+    rr.step_paths(output)["retopo"].write_bytes(valid_glb(generator="the retopo step"))
+    monkeypatch.setattr(rr, "preflight", lambda *a: (None, None))
+    monkeypatch.setattr(sys, "argv", ["retopo_repaint.py", str(source), str(image), str(output), "--resume",
+                                      "--skip-bake", "--skip-compress", "--skip-paint",
+                                      "--source-record", str(run / "input" / "source.json")])
+    assert rr.main() == 0
+    for name in ("knight_finished.provenance.json", "knight_finished.retopo-repaint.json"):
+        text = (run / name).read_text()
+        assert str(tmp_path) not in text and str(Path.home()) not in text and "/Users/someone" not in text, name
+    licence = json.loads((run / "knight_finished.provenance.json").read_text())
+    assert licence["input"]["path"] == "finish/knight__finish__1/input/source.glb"
+    assert licence["output"]["path"] == "finish/knight__finish__1/knight_finished.glb"
+    assert licence["source_record"]["license"] == old["license"] and licence["source_record"]["output"]["path"] == "knight.glb"
+    own = json.loads((run / "knight_finished.retopo-repaint.json").read_text())
+    assert own["source"] == "finish/knight__finish__1/input/source.glb" and own["image"] == "finish/knight__finish__1/input/source.png"
+    assert own["output"] == "finish/knight__finish__1/knight_finished.glb"
+    assert p.resolve_path(own["output"], root) == output and p.resolve_path(licence["input"]["path"], root) == source
+
+
 def test_worker_rejects_malformed_explicit_record_before_work(tmp_path, monkeypatch):
     import sys
 

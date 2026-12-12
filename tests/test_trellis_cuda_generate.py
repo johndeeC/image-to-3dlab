@@ -152,6 +152,32 @@ def test_sidecar_paths(tmp_path):
     assert gen.matted_path(out).name == "creature__matted.png"
 
 
+def test_both_records_beside_the_model_name_files_from_the_output_folder(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    from glb_fixtures import valid_glb
+
+    from image_to_3dlab import provenance
+
+    root = tmp_path / "output"
+    (root / "run").mkdir(parents=True)
+    monkeypatch.setattr(provenance, "OUTPUT_ROOT", root)       # the studio's output folder
+    image, output = root / "run" / "input.png", root / "run" / "run.glb"
+    image.write_bytes(b"png")
+    output.write_bytes(valid_glb())
+    latents = root / "run" / "run_latents.pt"
+    gen._write_records(image=image, output=output, params={"seed": 0, "resumed_from_latents": str(latents)},
+                       pipeline_type="1024_cascade", seed=0, timings={},
+                       artifacts={"glb": {"path": str(output), "bytes": 3}}, matte_model=None, vendor_root=tmp_path / "vendor")
+    for written in (output.with_suffix(".json"), gen.provenance_path(output)):
+        assert str(tmp_path) not in written.read_text() and str(Path.home()) not in written.read_text(), written.name
+    own, licence = json.loads(output.with_suffix(".json").read_text()), json.loads(gen.provenance_path(output).read_text())
+    assert own["input"] == "run/input.png" and own["output"] == "run/run.glb" == own["artifacts"]["glb"]["path"]
+    assert own["params"]["resumed_from_latents"] == "run/run_latents.pt"
+    assert licence["output"]["path"] == "run/run.glb" and licence["license"]["name"] == "MIT (TRELLIS.2) + DINOv3 License"
+    assert provenance.resolve_path(licence["output"]["path"]) == output
+
+
 def test_backend_revision_reads_the_build_marker(tmp_path):
     assert gen.backend_revision(_vendor(tmp_path)) == "abc123"
     assert gen.backend_revision(tmp_path / "nothing") is None

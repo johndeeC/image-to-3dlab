@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
 import subprocess
 import uuid
@@ -36,17 +37,170 @@ def stamp_provenance(record: dict[str, Any]) -> dict[str, Any]:
     return record
 
 
-def write_provenance(path: Path, record: dict[str, Any], *, atomic: bool = False) -> Path:
+# ---------------------------------------------------------------- naming a file in a record
+# A record travels with the file, so it must not carry this machine's folders (the user's
+# name is in them). One rule, here, for every writer and reader:
+#   a file in the output folder is named from that folder, with forward slashes
+#       exports/knight__export__20261212-101500/knight.fbx
+#   a file anywhere else (an upload, a temp file, a weights cache) by its name alone.
+# Records written before this rule hold full paths; `resolve_path` still finds their files.
+OUTPUT_ROOT = Path(__file__).resolve().parents[1] / "output"     # the studio's output folder
+
+_FULL_PATH = re.compile(r"^(?:/(?!/)|~[\\/]|[A-Za-z]:[\\/]|\\\\[^\\/])")
+_WINDOWS_PATH = re.compile(r"^(?:[A-Za-z]:[\\/]|\\\\)")
+# What a person typed, and what a licence says: never a file's name, even with a slash in front.
+NOT_FILE_NAMES = frozenset({
+    "prompt", "prompt_sent", "negative_prompt", "lyrics", "text", "direction", "description",
+    "instruction", "label", "name", "title", "note", "change", "leave_out", "link", "url",
+    "conditions", "license", "licence", "licences",
+})
+
+
+def is_full_path(value: Any) -> bool:
+    """Is this a full path on some machine: this one, or the one that wrote the record?"""
+    return isinstance(value, str) and "\n" not in value and bool(_FULL_PATH.match(value))
+
+
+def _from_another_system(text: str) -> bool:
+    return os.name != "nt" and bool(_WINDOWS_PATH.match(text))
+
+
+def _parts(text: str) -> list[str]:
+    return [part for part in re.split(r"[\\/]+", text) if part and part != "."]
+
+
+def _inside(path: str, root: str) -> str | None:
+    """`path` as named from `root`, if it is in it: as written first, then with links followed."""
+    for view in (os.path.abspath, os.path.realpath):
+        here, top = view(path), view(root)
+        try:
+            shared = os.path.commonpath([here, top])
+        except ValueError:      # two drives
+            continue
+        if os.path.normcase(shared) == os.path.normcase(top):
+            return Path(os.path.relpath(here, top)).as_posix()
+    return None
+
+
+def portable_path(path: str | os.PathLike[str], output_root: str | os.PathLike[str] | None = None) -> str:
+    """How a record names a file: from the output folder if it is in it, else its name alone.
+
+    A name that is not a full path is already portable and comes back as it is, so the rule
+    can run twice. `output_root` is the studio's own folder when left out."""
+    text = os.fspath(path)
+    if not is_full_path(text):
+        return text
+    if not _from_another_system(text):
+        inside = _inside(os.path.expanduser(text), os.fspath(output_root or OUTPUT_ROOT))
+        if inside is not None:
+            return inside
+    return (_parts(text) or [""])[-1]
+
+
+def resolve_path(value: str | os.PathLike[str], output_root: str | os.PathLike[str] | None = None, *,
+                 beside: str | os.PathLike[str] | None = None) -> Path:
+    """Where a file named in a record is, on this machine: the reverse of `portable_path`.
+
+    A new record names it from the output folder. An old one holds a full path, maybe from
+    another machine or from before the folder was moved: if that is not here, the longest
+    end of it found in the output folder is. `beside` is the record's own folder, tried for
+    a bare name. Nothing found: the place it was named, so the caller's own check says no."""
+    root = Path(output_root or OUTPUT_ROOT)
+    text = os.fspath(value)
+    parts = _parts(text)
+    if is_full_path(text):
+        named = Path(os.path.expanduser(text))
+        if not _from_another_system(text) and (_inside(str(named), str(root)) is not None or named.exists()):
+            return named
+    else:
+        if ".." in parts:        # a record never climbs out of the output folder
+            parts = parts[-1:]
+        named = root.joinpath(*parts)
+        if named.exists():
+            return named
+    for start in range(1, len(parts)):
+        tail = root.joinpath(*parts[start:])
+        if ".." not in parts[start:] and tail.exists():
+            return tail
+    if beside is not None and parts and (Path(beside) / parts[-1]).exists():
+        return Path(beside) / parts[-1]
+    return named
+
+
+def portable_record(record: Any, output_root: str | os.PathLike[str] | None = None, *,
+                    find_moved: bool = False) -> Any:
+    """A copy of a record with every full path in it named by `portable_path`.
+
+    Every string that is a full path is renamed, whatever its key, so a new field cannot
+    leak a folder. Licences, checksums, prompts and settings are left as they are.
+    `find_moved` is for records already on disk: a path from another machine or an older
+    layout keeps its place in the output folder when the file is found here."""
+    def walk(value: Any, key: str | None = None) -> Any:
+        if key in NOT_FILE_NAMES:
+            return value
+        if isinstance(value, dict):
+            return {name: walk(item, name) for name, item in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [walk(item, key) for item in value]
+        if is_full_path(value):
+            return portable_path(resolve_path(value, output_root) if find_moved else value, output_root)
+        return value
+    return walk(record)
+
+
+def _full(path: str | os.PathLike[str]) -> str:
+    """A file's full path, for a writer to hand to the rule: a path named from where the
+    command ran would otherwise be taken for one that is already portable."""
+    return os.path.abspath(os.fspath(path))
+
+
+def record_text(record: Any) -> str:
+    """A record as its file holds it: the layout every `.provenance.json` has."""
+    return json.dumps(record, indent=2, sort_keys=True) + "\n"
+
+
+def write_run_record(path: Path, record: dict[str, Any], *,
+                     output_root: str | os.PathLike[str] | None = None) -> Path:
+    """The one way to write a run's own record beside its model (`<run>.json`): what it was
+    given and how long it took. It is not the licence record and gains no `made_with`, but it
+    travels with the model too, so its files are named by `portable_path` all the same."""
+    path = Path(path)
+    path.write_text(record_text(portable_record(record, output_root)), encoding="utf-8")
+    return path
+
+
+def copy_record(source: Path, target: Path, *, output_root: str | os.PathLike[str] | None = None) -> Path:
+    """Copy a record to another place, portable on the way (the one copied may be an old one).
+    Nothing is added to it. One with no full path in it, and a file that is not a record,
+    are copied byte for byte."""
+    source, target = Path(source), Path(target)
+    data = source.read_bytes()
+    try:
+        record = json.loads(data.decode("utf-8"))
+    except ValueError:
+        record = None
+    clean = portable_record(record, output_root)
+    if isinstance(record, dict) and clean != record:
+        target.write_text(record_text(clean), encoding="utf-8")   # not a provenance record: a copy of one, as it was stamped
+    else:
+        target.write_bytes(data)
+    return target
+
+
+def write_provenance(path: Path, record: dict[str, Any], *, atomic: bool = False,
+                     output_root: str | os.PathLike[str] | None = None) -> Path:
     """The one way to write a `.provenance.json`.
 
-    Stamps `made_with` first, so a writer cannot forget it, then writes the record. Old
-    records without the field still load: readers parse plain JSON and none of them
-    requires it. `atomic` writes beside the file and replaces it, so a crash never leaves
-    half a record for a model that exists.
+    Stamps `made_with` first, so a writer cannot forget it, then writes the record with
+    its files named by `portable_path`, so no writer can leak this machine's folders.
+    `output_root` is the output folder the files are named from: the studio's own when left
+    out. Old records without `made_with`, or with full paths, still load. `atomic` writes
+    beside the file and replaces it, so a crash never leaves half a record for a model
+    that exists.
     """
     path = Path(path)
     stamp_provenance(record)
-    text = json.dumps(record, indent=2, sort_keys=True) + "\n"
+    text = record_text(portable_record(record, output_root))
     if not atomic:
         path.write_text(text, encoding="utf-8")
         return path
@@ -500,6 +654,7 @@ def write_hunyuan_sidecar(
     shape_weights: str | None = None,
     paint_weights: str | None = None,
     include_code: bool = False,
+    output_root: str | os.PathLike[str] | None = None,
 ) -> Path:
     """Write a schema-1 licence sidecar beside a Hunyuan export.
 
@@ -530,12 +685,12 @@ def write_hunyuan_sidecar(
         "schema_version": 1,
         "backend": backend,
         "input": {
-            "path": str(image),
+            "path": _full(image),
             "sha256": sha256_file(image),
             "source": "user-provided",
         },
         "output": {
-            "path": str(output),
+            "path": _full(output),
             "sha256": sha256_file(output),
             "classification": profile.classification,
         },
@@ -550,7 +705,7 @@ def write_hunyuan_sidecar(
         },
         "components": components,
     }
-    return write_provenance(output.with_suffix(".provenance.json"), record)
+    return write_provenance(output.with_suffix(".provenance.json"), record, output_root=output_root)
 
 
 def hunyuan_paint_run_dir(outputs_root: Path, stem: str) -> Path:
@@ -660,12 +815,12 @@ def finalize_output(
         "created_at": datetime.now(UTC).isoformat(),
         "intent": intent,
         "input": {
-            "path": str(image),
+            "path": _full(image),
             "sha256": sha256_file(image),
             "source": "user-provided",
         },
         "output": {
-            "path": str(destination),
+            "path": _full(destination),
             "sha256": sha256_file(destination),
             "classification": classification,
         },
@@ -715,7 +870,11 @@ def finalize_output(
         if source_manifest
         else None,
     }
-    sidecar = write_provenance(destination.with_suffix(".provenance.json"), record)
+    # In the studio's output folder the files are named from it, as every other record there
+    # is (the studio hands this a job's own folder). Anywhere else, from the folder given.
+    in_studio = _inside(str(destination), str(OUTPUT_ROOT)) is not None
+    sidecar = write_provenance(destination.with_suffix(".provenance.json"), record,
+                               output_root=None if in_studio else output_root)
     return destination, sidecar
 
 
@@ -754,6 +913,7 @@ def write_derived_sidecar(
     source: Path, output: Path, *, operation: str,
     source_record: dict[str, Any] | None = None,
     component_records: Sequence[dict[str, Any]] = (),
+    output_root: str | os.PathLike[str] | None = None,
 ) -> Path:
     """Keep the full licence ancestry while recording this derived file's identity."""
     import copy
@@ -781,10 +941,10 @@ def write_derived_sidecar(
         licence = {**licence, "verified": False} if isinstance(licence, dict) else {"name": licence, "verified": False}
     record = {
         "schema_version": 1, "operation": operation,
-        "input": {"path": str(source), "sha256": sha256_file(source)},
-        "output": {"path": str(output), "sha256": sha256_file(output), "classification": classification},
+        "input": {"path": _full(source), "sha256": sha256_file(source)},
+        "output": {"path": _full(output), "sha256": sha256_file(output), "classification": classification},
         "model": copy.deepcopy(origin.get("model", {})), "license": licence,
         "components": [copy.deepcopy(c) for r in records for c in r.get("components", [])],
         "source_record": source_record, "component_records": list(component_records),
     }
-    return write_provenance(output.with_suffix(".provenance.json"), record, atomic=True)
+    return write_provenance(output.with_suffix(".provenance.json"), record, atomic=True, output_root=output_root)

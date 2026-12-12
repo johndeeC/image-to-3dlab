@@ -41,6 +41,9 @@ def test_the_repainted_model_keeps_the_source_licence_and_the_paint_licence(tmp_
     paint = tmp_path / "out.provenance.json"
     paint.write_text(json.dumps({"license": {"name": "Tencent Hunyuan Community", "conditions": ["not EU/UK/KR"]},
                                  "output": {"classification": "territory-restricted"}}))
-    record = json.loads(rt.write_record(model, output, paint).read_text())
+    written = rt.write_record(model, output, paint)
+    record = json.loads(written.read_text())
+    assert str(tmp_path) not in written.read_text(), "no folder of this machine in the record"
+    assert record["input"]["path"] == "knight.glb" and record["output"]["path"] == "out.glb"
     assert record["operation"] == "repaint" and record["license"]["name"] == "MIT + Tencent Hunyuan Community"
     assert "not EU/UK/KR" in record["license"]["conditions"] and record["source_record"]["license"]["name"] == "MIT"

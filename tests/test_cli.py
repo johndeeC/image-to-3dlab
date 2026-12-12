@@ -238,4 +238,7 @@ def test_primary_image_precedes_additional_views(tmp_path, monkeypatch, manifest
     sidecars = list(output.rglob("*.provenance.json"))
     assert len(sidecars) == 1 and sidecars[0].name.startswith("front__")
     record = json.loads(sidecars[0].read_text())
-    assert record["input"]["path"] == str(pictures[0])
+    # named from the output folder it was told to use; a picture outside it by its name alone
+    assert record["input"]["path"] == "front.png"
+    assert record["output"]["path"] == sidecars[0].with_suffix("").with_suffix(".glb").relative_to(output).as_posix()
+    assert str(tmp_path) not in sidecars[0].read_text()

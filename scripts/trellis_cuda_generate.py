@@ -50,6 +50,7 @@ from image_to_3dlab.provenance import (  # noqa: E402, RUF100
     set_glb_generator,
     sha256_file,
     write_provenance,
+    write_run_record,
 )
 
 #: This script's defaults are the CUDA route; the AMD twin passes ROCM through the same
@@ -361,7 +362,7 @@ def _write_records(*, image: Path, output: Path, params: dict[str, Any], pipelin
     manifest = build_manifest(image=str(image), output=str(output), params=params,
                               pipeline_type=pipeline_type, seed=seed, timings=timings,
                               artifacts=artifacts, matte_model=matte_model, route=route)
-    output.with_suffix(".json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    write_run_record(output.with_suffix(".json"), manifest)
     record = build_provenance(image=image, output=output, parameters=params,
                               matte_model=matte_model,
                               backend_revision=backend_revision(vendor_root, route),

@@ -47,7 +47,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import sys
 import time
@@ -62,6 +61,8 @@ if str(REPO / "scripts") not in sys.path:
 DEFAULT_VENDOR = REPO / "vendor" / "trellis-space-mac"
 
 import patch_trellis_space_core as space_patch
+
+from image_to_3dlab.provenance import write_run_record
 
 # --- The upstream Gradio demo defaults, verbatim (app.py gr.Slider ``value=``). ---
 # resolution "1024" -> pipeline_type "1024_cascade"; seed 0; extract at 300k faces / 2048 texture.
@@ -754,7 +755,7 @@ def generate_from_latents(
     manifest["resumed_from_latents"] = str(latents_path)
     manifest_path = output_path.with_suffix(".json")
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    write_run_record(manifest_path, manifest)
     print(f"Manifest: {manifest_path}", flush=True)
     print(f"Total (decode+bake, no resample): {timings['total']:.1f}s", flush=True)
     return manifest
@@ -924,7 +925,7 @@ def generate(
         matte_model=matted_with,
     )
     manifest_path = output_path.with_suffix(".json")
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    write_run_record(manifest_path, manifest)
     print(f"Manifest: {manifest_path}", flush=True)
     print(f"Total: {timings['total']:.1f}s", flush=True)
     return manifest
@@ -974,7 +975,7 @@ def generate_from_decode(
     manifest["resumed_from_decode"] = str(decode_path)
     manifest_path = output_path.with_suffix(".json")
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    write_run_record(manifest_path, manifest)
     print(f"Manifest: {manifest_path}", flush=True)
     print(f"Total (pre-cap + bake, no decode): {timings['total']:.1f}s", flush=True)
     return manifest

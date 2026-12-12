@@ -10,6 +10,8 @@ from pathlib import Path
 import pytest
 import tool_jobs as tj
 
+from image_to_3dlab import provenance
+
 
 def _picture(path: Path) -> Path:
     from PIL import Image
@@ -51,6 +53,8 @@ def test_a_cut_out_writes_a_clear_backed_picture_and_keeps_the_licence_record(tm
         assert image.mode == "RGBA"
     record = json.loads(made.with_suffix(".provenance.json").read_text())
     assert record["operation"] == "cutout" and record["license"]["name"] == "Apache-2.0"
+    assert record["input"]["path"] == "images/k/k.png" and record["output"]["path"] == job.result["picture"]
+    assert str(tmp_path) not in made.with_suffix(".provenance.json").read_text()
 
 
 def test_a_blender_tool_runs_its_script_on_the_model_and_records_what_it_made(tmp_path, monkeypatch):
@@ -90,8 +94,16 @@ def test_put_together_passes_out_first_and_save_as_lands_in_exports(tmp_path, mo
     assert seen[0][seen[0].index("--") + 2:] == [str((tmp_path / "a" / "a.glb").resolve()), str((tmp_path / "b" / "b.glb").resolve())]
     assert saved.result["file"].startswith("exports/a__export__") and saved.result["file"].endswith(".fbx")
     record = json.loads((tmp_path / together.result["model"]).with_suffix(".provenance.json").read_text())
-    assert record["operation"] == "combine" and record["input"]["path"] == str((tmp_path / "a" / "a.glb").resolve())
-    assert record["component_records"] == [{"source": str((tmp_path / "b" / "b.glb").resolve())}]   # no record of its own: said so
+    # files are named from the output folder, never by where that folder is on this machine
+    assert record["operation"] == "combine" and record["input"]["path"] == "a/a.glb"
+    assert record["output"]["path"] == together.result["model"]
+    assert record["component_records"] == [{"source": "b/b.glb"}]   # no record of its own: said so
+    for made in (together.result["model"], saved.result["file"]):
+        text = (tmp_path / made).with_suffix(".provenance.json").read_text()
+        assert str(tmp_path) not in text and str(tmp_path.resolve()) not in text and str(Path.home()) not in text
+        named = json.loads(text)
+        assert provenance.resolve_path(named["output"]["path"], tmp_path) == tmp_path / made   # and a reader finds them again
+        assert provenance.resolve_path(named["input"]["path"], tmp_path) == tmp_path / "a" / "a.glb"
 
 
 def test_fbx_for_unreal_is_still_an_fbx_named_apart_from_the_plain_one(tmp_path, monkeypatch):
@@ -162,7 +174,9 @@ def test_an_obj_comes_as_one_zip_of_everything_it_needs(tmp_path, monkeypatch):
     on_disk = json.loads(made.with_name(f"{stem}.provenance.json").read_text())
     for record, file in ((on_disk, made.with_name(f"{stem}.obj")), (beside, made)):
         assert record["operation"] == "export" and record["license"]["name"] == "Apache-2.0"
-        assert record["output"]["path"] == str(file) and record["input"]["path"] == str((tmp_path / "a" / "a.glb").resolve())
+        assert record["output"]["path"] == f"exports/{stem}/{file.name}" and record["input"]["path"] == "a/a.glb"
+    for loose_record in (made.with_suffix(".provenance.json"), made.with_name(f"{stem}.provenance.json")):
+        assert str(tmp_path) not in loose_record.read_text() and str(tmp_path.resolve()) not in loose_record.read_text()
     # the copy that travels in the zip names its files without their folders, and is the same record otherwise
     assert inside["output"]["path"] == f"{stem}.obj" and inside["input"]["path"] == "a.glb"
     assert inside == tj.for_handing_over(on_disk) and inside["license"] == on_disk["license"]
@@ -271,6 +285,8 @@ def test_a_right_view_is_the_left_one_mirrored_beside_it(tmp_path):
     assert job.status == "done" and job.result["picture"] == "images/k/k__right.png"
     with Image.open(tmp_path / job.result["picture"]) as right:
         assert right.getpixel((3, 0)) == (255, 0, 0)          # what was on the left is on the right
+    text = (tmp_path / "images" / "k" / "k__right.provenance.json").read_text()
+    assert str(tmp_path) not in text and json.loads(text)["input"]["path"] == "images/k/k__left.png"
     assert tj.mirrored_name(Path("a/b.png")).name == "b__mirrored.png"
 
 

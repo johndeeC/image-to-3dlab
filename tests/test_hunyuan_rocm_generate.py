@@ -260,6 +260,34 @@ def test_the_provenance_records_the_rocm_route_not_the_cuda_one(tmp_path):
     assert record["software"]["backend_revision"] == "abc"
 
 
+def test_what_this_route_records_is_written_without_this_machines_folders(tmp_path, monkeypatch):
+    """The run's own builders, through the two writers this script calls."""
+    import json
+
+    from image_to_3dlab import provenance
+
+    root = tmp_path / "output"
+    (root / "run").mkdir(parents=True)
+    monkeypatch.setattr(provenance, "OUTPUT_ROOT", root)       # the studio's output folder
+    image, output = tmp_path / "upload" / "in.png", root / "run" / "run.glb"
+    image.parent.mkdir()
+    image.write_bytes(b"png")
+    output.write_bytes(b"glb")
+    manifest = gen.build_manifest(image=str(image), output=str(output), params={}, shape_only=False, timings={},
+                                  artifacts={"glb": {"path": str(output), "sha256": "ab" * 32}}, matte_model=None,
+                                  fitted={"sdpa_query_chunk": 1024}, free_bytes=12 * GB)
+    record = gen.build_provenance(image=image, output=output, parameters={}, matte_model=None,
+                                  shape_only=False, backend_revision="abc")
+    written = [gen.write_run_record(output.with_suffix(".json"), manifest),
+               gen.write_provenance(gen.provenance_path(output), record)]
+    for path in written:
+        assert str(tmp_path) not in path.read_text() and str(Path.home()) not in path.read_text(), path.name
+    own, licence = (json.loads(path.read_text()) for path in written)
+    assert own["image"] == "in.png" and own["output"] == "run/run.glb" == own["artifacts"]["glb"]["path"]
+    assert licence["input"]["path"] == "in.png" and licence["output"]["path"] == "run/run.glb"
+    assert "Hunyuan" in licence["license"]["name"] and provenance.resolve_path(licence["output"]["path"]) == output
+
+
 def test_shape_only_does_not_claim_the_paint_models_it_never_loaded(tmp_path):
     """The provenance travels with the file; claiming a licence for a model that did not
     run is a false record."""

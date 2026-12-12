@@ -168,4 +168,5 @@ def test_the_paint_stages_record_keeps_who_made_it(tmp_path, monkeypatch):
     record = json.loads(output.with_suffix(".provenance.json").read_text())
     assert record["license"]["name"] == "Paint terms"
     assert record["made_with"]["name"] == "AssetFurnace"
-    assert record["output"]["path"] == str(output)
+    assert record["output"]["path"] == "final.glb", "the final file, by its name: this folder is outside the studio's output"
+    assert str(tmp_path) not in output.with_suffix(".provenance.json").read_text()

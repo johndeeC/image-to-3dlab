@@ -165,14 +165,15 @@ def made_path(output: Path, folder: str, stem: str, kind: str, suffix: str, stam
     return directory / f"{directory.name}{suffix}"
 
 
-def carry_provenance(source: Path | list[Path], made: Path, kind: str) -> Path:
+def carry_provenance(output: Path, source: Path | list[Path], made: Path, kind: str) -> Path:
     """The made file's licence record (provenance.write_derived_sidecar): its source's licences and
-    hashes, kept whole, and what was done to it. Put together keeps every part's record."""
+    hashes, kept whole, and what was done to it. Put together keeps every part's record.
+    Files are named from `output`, never by their place on this machine."""
     from image_to_3dlab.provenance import read_model_record, write_derived_sidecar
 
     sources = source if isinstance(source, list) else [source]
     others = [read_model_record(s) or {"source": str(s)} for s in sources[1:]]
-    return write_derived_sidecar(sources[0], made, operation=kind, component_records=others)
+    return write_derived_sidecar(sources[0], made, operation=kind, component_records=others, output_root=output)
 
 
 def rel(output: Path, path: Path) -> str:
@@ -186,8 +187,9 @@ def zip_name(made: Path) -> Path:
 
 
 def for_handing_over(record: Any) -> Any:
-    """A licence record as it goes to someone else: each `path` cut to its file name. Which
-    folder a file sat in on this machine, the user's name with it, is nobody else's to read. The
+    """A licence record as it goes into a flat zip: each `path` cut to its file name, since the
+    zip has no folders. Records now name files from the output folder (provenance.portable_path);
+    one written before that held this machine's folders, which are nobody else's to read. The
     licences and the checksums are as they were."""
     if isinstance(record, dict):
         return {key: re.split(r"[\\/]", value)[-1] if key == "path" and isinstance(value, str) else for_handing_over(value)
@@ -231,7 +233,7 @@ def cutout_work(output: Path, picture: str, cut: Callable | None = None) -> Call
         target = made_path(output, "images", stem_of(source), "cutout", ".png")
         target.parent.mkdir(parents=True, exist_ok=True)
         image.save(target, "PNG")
-        carry_provenance(source, target, "cutout")
+        carry_provenance(output, source, target, "cutout")
         return {"picture": rel(output, target)}
     return work
 
@@ -260,11 +262,11 @@ def blender_work(output: Path, kind: str, script: str, sources: list[str], suffi
             if not target.is_file():
                 raise RuntimeError(f"Blender did not write {target.name}")
             source = paths if len(paths) > 1 else paths[0]
-            carry_provenance(source, target, kind)
+            carry_provenance(output, source, target, kind)
             if suffix in ZIPPED:
                 job.emit("Zipping it with its pictures", 80)
                 target = zip_beside(target)
-                carry_provenance(source, target, kind)
+                carry_provenance(output, source, target, kind)
         except Exception:
             shutil.rmtree(target.parent, ignore_errors=True)
             raise
@@ -320,6 +322,6 @@ def mirror_work(output: Path, picture: str) -> Callable[[ToolJob], dict[str, Any
             flipped = ImageOps.mirror(opened.convert("RGBA" if "A" in opened.getbands() else "RGB"))
         target = mirrored_name(source)
         flipped.save(target, "PNG")
-        carry_provenance(source, target, "mirror")
+        carry_provenance(output, source, target, "mirror")
         return {"picture": rel(output, target)}
     return work

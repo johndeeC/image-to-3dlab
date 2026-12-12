@@ -453,7 +453,11 @@ def required_inputs(args: argparse.Namespace) -> list[Path]:
 
 def main() -> int:
     args = build_parser().parse_args()
-    from image_to_3dlab.provenance import read_model_record, write_derived_sidecar
+    from image_to_3dlab.provenance import (
+        portable_record,
+        read_model_record,
+        write_derived_sidecar,
+    )
 
     source_record = None
     if args.source_record is not None:
@@ -649,9 +653,10 @@ def main() -> int:
     set_glb_generator(args.output)   # the finished file, after every export that touched it
     record = {
         "resumed": args.resume,
-        "source": str(args.source),
-        "image": str(args.image),
-        "output": str(args.output),
+        # full paths here; portable_record names them from the output folder as the record is written
+        "source": str(args.source.absolute()),
+        "image": str(args.image.absolute()),
+        "output": str(args.output.absolute()),
         "stages": stages,
         "seconds": timings,
         "total_seconds": round(time.time() - started, 1),
@@ -671,7 +676,7 @@ def main() -> int:
             "steps": args.paint_steps, "texture": args.paint_tex,
         },
         "photo": None if args.views is None else {
-            "views": str(args.views), **(photo_record or {"reused": True}),
+            "views": str(args.views.absolute()), **(photo_record or {"reused": True}),
         },
         "textures": report,
         "texture_budget": None if "compress" not in stages else {
@@ -683,7 +688,7 @@ def main() -> int:
     write_derived_sidecar(args.source, args.output, operation="finish", source_record=source_record,
                           component_records=component_records)
     record_path = Path(f"{stem}.retopo-repaint.json")
-    record_path.write_text(json.dumps(record, indent=2))
+    record_path.write_text(json.dumps(portable_record(record), indent=2))   # the run's own record: no folders in it either
 
     emit_stage("done", f"Finished at {record['size_bytes'] / 1048576:.1f} MB")
     print(f"[retopo-repaint] done in {record['total_seconds']:.0f}s -> {args.output} "

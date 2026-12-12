@@ -135,6 +135,34 @@ def test_manifest_says_cuda_and_the_matte():
     assert manifest["backend"] == "hunyuan3d-2.1"
 
 
+def test_what_this_route_records_is_written_without_this_machines_folders(tmp_path, monkeypatch):
+    """The run's own builders, through the two writers this script calls."""
+    from pathlib import Path
+
+    from image_to_3dlab import provenance
+
+    root = tmp_path / "output"
+    (root / "run").mkdir(parents=True)
+    monkeypatch.setattr(provenance, "OUTPUT_ROOT", root)       # the studio's output folder
+    image, output = tmp_path / "upload" / "in.png", root / "run" / "run.glb"
+    image.parent.mkdir()
+    image.write_bytes(b"png")
+    output.write_bytes(b"glb")
+    manifest = gen.build_manifest(image=str(image), output=str(output), params={"seed": 1}, shape_only=False, timings={},
+                                  artifacts={"glb": {"path": str(output), "sha256": "ab" * 32}}, matte_model=None)
+    record = gen.build_provenance(image=image, output=output, parameters={"seed": 1}, matte_model=None,
+                                  shape_only=False, backend_revision="abc123")
+    written = [gen.write_run_record(output.with_suffix(".json"), manifest),
+               gen.write_provenance(gen.provenance_path(output), record)]
+    for path in written:
+        assert str(tmp_path) not in path.read_text() and str(Path.home()) not in path.read_text(), path.name
+    own, licence = (json.loads(path.read_text()) for path in written)
+    assert own["image"] == "in.png" and own["output"] == "run/run.glb" == own["artifacts"]["glb"]["path"]
+    assert licence["input"]["path"] == "in.png" and licence["output"]["path"] == "run/run.glb"
+    assert licence["output"]["classification"] == "territory-restricted"
+    assert provenance.resolve_path(licence["output"]["path"]) == output
+
+
 def test_an_unmatted_image_is_cut_out_by_our_remover(tmp_path, monkeypatch):
     """upstream's demo checks for RGB after converting to RGBA, so it never cuts anything."""
     from PIL import Image

@@ -392,12 +392,19 @@ def test_a_successful_run_writes_its_manifest_beside_the_glb(tmp_path, monkeypat
     monkeypatch.setattr(px, "readiness", lambda *a, **k: {"ready": True})
     monkeypatch.setattr(px.subprocess, "Popen", lambda *a, **k: FakeProcess())
     monkeypatch.setattr(sys, "argv", ["pixal3d_generate.py", str(image), str(output)])
+    from image_to_3dlab import provenance
+
+    monkeypatch.setattr(provenance, "OUTPUT_ROOT", tmp_path / "out")     # the studio's output folder
 
     assert px.main() == 0
-    record = __import__("json").loads((tmp_path / "out" / "gnome.provenance.json").read_text())
+    text = (tmp_path / "out" / "gnome.provenance.json").read_text()
+    record = json.loads(text)
     assert record["backend"] == "pixal3d"
     assert record["made_with"]["name"] == "AssetFurnace"
-    assert record["output"]["path"] == str(output.resolve())
+    # Files are named from the output folder, a picture from elsewhere by its name: no folders of this machine.
+    assert record["output"]["path"] == "gnome.glb" and record["input"]["path"] == "gnome.png"
+    assert str(tmp_path) not in text and str(Path.home()) not in text
+    assert provenance.resolve_path(record["output"]["path"], tmp_path / "out") == output
     # Turned to face front, with its camera, before the record hashes it.
     assert glb_turn.glb_faces_front(output.read_bytes())
     assert np.allclose(read(output.read_bytes(), 0), [[-0.1, 0.2, -0.3]])

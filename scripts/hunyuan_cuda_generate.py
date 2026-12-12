@@ -47,6 +47,7 @@ from image_to_3dlab.provenance import (  # noqa: E402, RUF100
     set_glb_generator,
     sha256_file,
     write_provenance,
+    write_run_record,
 )
 
 DEFAULT_VENDOR = bootstrap.VENDOR
@@ -388,7 +389,7 @@ def generate(image_path: Path, output: Path, vendor_root: Path, settings: dict[s
     manifest = build_manifest(image=str(image_path), output=str(output), params=settings,
                               shape_only=shape_only, timings=timings, artifacts=artifacts,
                               matte_model=matte_model)
-    output.with_suffix(".json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    write_run_record(output.with_suffix(".json"), manifest)
     record = build_provenance(image=image_path, output=output, parameters=settings,
                               matte_model=matte_model, shape_only=shape_only,
                               backend_revision=backend_revision(vendor_root))

@@ -489,6 +489,32 @@ def test_build_manifest_shape():
     assert m["timings_seconds"]["total"] == 1.0
 
 
+def test_the_runs_record_is_written_without_this_machines_folders(tmp_path, monkeypatch):
+    """This route's own builders, through the writer the script calls for all three of its records."""
+    import json
+
+    from image_to_3dlab import provenance
+
+    root = tmp_path / "output"
+    (root / "run").mkdir(parents=True)
+    monkeypatch.setattr(provenance, "OUTPUT_ROOT", root)       # the studio's output folder
+    image, output, latents = tmp_path / "upload" / "in.png", root / "run" / "run.glb", root / "run" / "run_latents.pt"
+    for file in (output, latents):
+        file.write_bytes(b"x")
+    m = gen.build_manifest(
+        image=str(image), output=str(output), params={"decimation_target": 300000}, pipeline_type="1024_cascade",
+        seed=0, timings={"total": 1.0}, artifacts={"glb": gen._artifact(output), "latents": gen._artifact(latents)},
+        load_rembg=False, sparse_attn_backend="sdpa")
+    m["resumed_from_latents"] = str(latents)
+    written = gen.write_run_record(output.with_suffix(".json"), m)
+    assert str(tmp_path) not in written.read_text() and str(Path.home()) not in written.read_text()
+    saved = json.loads(written.read_text())
+    assert saved["input"] == "in.png" and saved["output"] == "run/run.glb" == saved["artifacts"]["glb"]["path"]
+    assert saved["resumed_from_latents"] == "run/run_latents.pt" == saved["artifacts"]["latents"]["path"]
+    assert saved["artifacts"]["glb"]["sha256"] == gen.sha256(output) and saved["load_rembg"] is False
+    assert provenance.resolve_path(saved["output"]) == output
+
+
 @pytest.mark.parametrize("backend,env,expected", [
     ("mlx", "fp16", "fp16"),
     ("mlx", "FP16", "fp16"),

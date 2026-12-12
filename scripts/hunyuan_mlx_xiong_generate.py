@@ -39,6 +39,7 @@ from image_to_3dlab.provenance import (
     LICENSES,
     set_glb_generator,
     write_hunyuan_sidecar,
+    write_run_record,
 )
 from image_to_3dlab.provenance import (
     write_provenance as write_provenance_record,
@@ -183,7 +184,7 @@ def run_paint(mesh_path: Path, image: Path, output: Path, paint_seed: int, paint
     temp_sidecar = out_dir / "textured_mesh_pbr.provenance.json"
     if temp_sidecar.is_file():
         record = json.loads(temp_sidecar.read_text(encoding="utf-8"))
-        record["output"]["path"] = str(output)
+        record["output"]["path"] = str(output.absolute())
         write_provenance_record(output.with_suffix(".provenance.json"), record)
     for name in ("pbr_albedo_texture.png", "pbr_albedo_views.png",
                  "pbr_mr_texture.png", "pbr_mr_views.png"):
@@ -281,7 +282,7 @@ def main() -> None:
         },
     }
     manifest_path = args.output.with_name(f"{args.output.stem}.json")
-    manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+    write_run_record(manifest_path, manifest)
     provenance_path = write_provenance(args.output, args.image, manifest)
     print(f"Manifest: {manifest_path}", flush=True)
     print(f"Provenance: {provenance_path}", flush=True)

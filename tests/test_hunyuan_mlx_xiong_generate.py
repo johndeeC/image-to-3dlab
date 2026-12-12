@@ -127,6 +127,11 @@ def test_main_writes_manifest_and_provenance(tmp_path, monkeypatch):
     assert record["backend"] == "hunyuan-mlx-xiong"
     assert record["input"]["sha256"] == sha256_file(image)
     assert record["output"]["sha256"] == sha256_file(output)
+    # neither record beside the model says where it sat on this machine
+    own = json.loads(output.with_suffix(".json").read_text())
+    assert own["output"] == output.name == record["output"]["path"] and own["input"] == image.name
+    for written in (sidecar, output.with_suffix(".json")):
+        assert str(tmp_path) not in written.read_text() and str(Path.home()) not in written.read_text()
 
 
 def test_run_paint_keeps_stage_licence_record(tmp_path, monkeypatch):
@@ -144,10 +149,16 @@ def test_run_paint_keeps_stage_licence_record(tmp_path, monkeypatch):
         p.write_hunyuan_sidecar(result, image, backend="paint", paint=True, paint_weights="chosen-weights")
         return types.SimpleNamespace(returncode=0)
     monkeypatch.setattr(xiong.subprocess, "run", child)
+    monkeypatch.setattr(p, "OUTPUT_ROOT", tmp_path / "output")           # the studio's output folder
+    output = tmp_path / "output" / "run" / "painted.glb"
     xiong.run_paint(source, image, output, 0, 512, 15, 4096, 0)
-    record = json.loads(output.with_suffix(".provenance.json").read_text())
+    text = output.with_suffix(".provenance.json").read_text()
+    record = json.loads(text)
     assert record["components"][0]["weights"] == "chosen-weights"
-    assert record["output"]["path"] == str(output)
+    # the final file, named from the output folder: not the paint stage's own, and no folder of this machine
+    assert record["output"]["path"] == "run/painted.glb" and record["input"]["path"] == "image.png"
+    assert str(tmp_path) not in text and str(Path.home()) not in text
+    assert p.resolve_path(record["output"]["path"]) == output
     assert record["output"]["sha256"] == sha256_file(output)
 
 
