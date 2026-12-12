@@ -335,6 +335,12 @@ export function addFromResult(graph, from, file, type, x, y, settings = {}) {
   return useResult(g, from, file, g.nodes.at(-1).id);
 }
 
+/** The files a box offers to download: every one that is not a picture or a model to show
+ *  (an FBX, a USDZ, an OBJ's zip). */
+export function downloads(files) {
+  return (files || []).filter((f) => !/\.(png|jpe?g|webp|glb)$/i.test(String(f.file)));
+}
+
 /**
  * What a box's tile shows: one big preview, a mosaic of everything it made (a split's props, a
  * box below a split), or, before it has made anything, its own words. `state` is nodeState's.

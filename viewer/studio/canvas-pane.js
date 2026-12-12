@@ -6,7 +6,7 @@
 import { NODES, NODE_W, PORT_Y, newGraph, addNode, removeNodes, moveNodes, setSetting, connect, canConnect, removeEdge,
   edgePath, starter, nodeState, runningNode, takersOf, addConnected, connectSelected, group, ungroup, renameGroup,
   groupBounds, pickResult, downstreamOf, isChoice, edgeFile, useResult, addFromResult, tileFace, tagText,
-  optionTiles, makeRoom, curve, OPTION_W, OPTION_OFFSET, redoChoices, mergeRun, finishRun, runBanner, lineStarts, queuedBoxes } from './canvas.js';
+  optionTiles, makeRoom, curve, OPTION_W, OPTION_OFFSET, redoChoices, mergeRun, finishRun, runBanner, lineStarts, queuedBoxes, downloads } from './canvas.js';
 import { openPeek } from './canvas-peek.js';
 import { libraryChoices, assetIdsFor } from './canvas-library.js';
 import { identity, screenToBoard, zoomAt, zoomTo, zoomStep, panBy, wheelFactor, wheelIntent, fitAll, zoomPercent, rememberView, recallView, placeTip } from './canvas-view.js';
@@ -199,7 +199,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     const { state, files, errors } = nodeState(merged(), node.id);
     const choice = isChoice(graph, node.id) && files.length > 1;
     const carried = new Set(graph.edges.filter((e) => e.from === node.id && e.file).map((e) => e.file));
-    const loose = files.filter((f) => !PICTURE.test(f.file) && !/\.glb$/i.test(f.file));   // FBX, OBJ, USDZ: to download
+    const loose = downloads(files);   // FBX, USDZ, an OBJ's zip: to download
     if (loose.length) {
       return { state, partly: false, html: `<div class="downloads">${loose.map((f) => `<a class="ghost small" href="${esc((tools.url || ((x) => `/output/${x}`))(f.file))}" download>Download ${esc(String(f.file).split('/').pop())}</a>`).join('')}</div>${errors.length ? `<small class="bad">${esc(errors[0])}</small>` : ''}` };
     }

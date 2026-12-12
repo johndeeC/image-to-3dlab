@@ -236,6 +236,23 @@ def test_a_try_dragged_out_of_a_box_starts_the_next_box_from_it():
     assert out["choice"] == [True, True, False, False]      # a split's props, and the rigs below it, all carry on
 
 
+def test_a_save_as_box_names_the_file_it_saved_a_zip_for_an_obj():
+    out = _run("""let g = m.addNode(m.addNode(m.newGraph('B'), 'asset', 0, 0), 'saveas', 0, 0);
+      const face = (file) => m.tileFace(g, g.nodes[1], { files: [{ file }] });
+      console.log(JSON.stringify([face('exports/k__export__1/k__export__1_obj.zip'), face('exports/k__export__2/k__export__2.fbx')]))""")
+    assert [(face["kind"], face["text"], face["count"]) for face in out] == [
+        ("empty", "Saved: k__export__1_obj.zip", 1), ("empty", "Saved: k__export__2.fbx", 1)]
+
+
+def test_a_box_offers_to_download_what_it_cannot_show():
+    out = _run("""const files = ['e/k_obj.zip', 'e/k.fbx', 'e/k.usdz', 'e/K.ZIP', 'i/k.png', 'i/k.JPG', 'i/k.webp', 'm/k.glb', 'm/k.GLB']
+        .map((file) => ({ file }));
+      console.log(JSON.stringify([m.downloads(files).map((f) => f.file), m.downloads([]), m.downloads(undefined)]))""")
+    assert out == [["e/k_obj.zip", "e/k.fbx", "e/k.usdz", "e/K.ZIP"], [], []]       # a picture or a model is shown, not downloaded
+    pane = (REPO / "viewer" / "studio" / "canvas-pane.js").read_text(encoding="utf-8")
+    assert "downloads(files)" in pane                       # the pane asks; it does not decide
+
+
 def test_a_tile_shows_its_one_result_a_mosaic_of_several_or_its_own_words():
     out = _run("""let g = m.newGraph('B');
       for (const t of ['picture', 'model', 'split', 'rig', 'asset']) g = m.addNode(g, t, 0, 0);
