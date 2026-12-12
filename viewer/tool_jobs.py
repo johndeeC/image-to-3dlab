@@ -27,7 +27,11 @@ SCRIPTS = REPO / "scripts"
 TERMINAL = {"done", "error", "cancelled"}
 PICTURES = {".png", ".jpg", ".jpeg", ".webp"}
 MODELS = {".glb", ".gltf"}
-FORMATS = (".fbx", ".obj", ".usdz")
+# Save as: each choice -> (the file's ending, what the script is told besides, what the file's name gains).
+# Both FBX kinds end in .fbx, so the Unreal one says so in its name.
+FORMATS = {"fbx": (".fbx", [], ""), "fbx_unreal": (".fbx", ["--unreal"], "_unreal"),
+           "obj": (".obj", [], ""), "usdz": (".usdz", [], "")}
+FORMAT_NAMES = {"fbx": "FBX", "fbx_unreal": "FBX for Unreal", "obj": "OBJ", "usdz": "USDZ"}   # as the studio shows them
 MAX_PARTS = 24
 
 # What each tool is called on screen and in its folder name.
@@ -195,15 +199,17 @@ def cutout_work(output: Path, picture: str, cut: Callable | None = None) -> Call
 
 
 def blender_work(output: Path, kind: str, script: str, sources: list[str], suffix: str, extra: list[str],
-                 blender: Path | None, *, folder: str = "tools", out_first: bool = False) -> Callable[[ToolJob], dict[str, Any]]:
-    """One headless Blender script on models in output/. `out_first`: the script takes OUT before the INs."""
+                 blender: Path | None, *, folder: str = "tools", out_first: bool = False,
+                 tag: str = "") -> Callable[[ToolJob], dict[str, Any]]:
+    """One headless Blender script on models in output/. `out_first`: the script takes OUT before the INs.
+    `tag` is added to the made file's name, to tell two kinds with one ending apart."""
     if blender is None:
         raise ValueError("This needs Blender. Setup installs it.")
     paths = [inside(output, s, MODELS) for s in sources]
     script_path = SCRIPTS / script
 
     def work(job: ToolJob) -> dict[str, Any]:
-        target = made_path(output, folder, stem_of(paths[0]), kind, suffix)
+        target = made_path(output, folder, stem_of(paths[0]) + tag, kind, suffix)
         target.parent.mkdir(parents=True, exist_ok=True)
         ins = [str(p) for p in paths]
         args = [str(target), *ins] if out_first else [*ins, str(target)]
@@ -234,10 +240,11 @@ def unwrap_work(output: Path, model: str, size: int, blender: Path | None):
 
 
 def export_work(output: Path, model: str, fmt: str, blender: Path | None):
-    suffix = f".{str(fmt).lower().lstrip('.')}"
-    if suffix not in FORMATS:
-        raise ValueError(f"save as one of {', '.join(f[1:].upper() for f in FORMATS)}")
-    return blender_work(output, "export", "blender_convert.py", [model], suffix, [], blender, folder="exports")
+    choice = str(fmt).lower().lstrip(".")
+    if choice not in FORMATS:
+        raise ValueError(f"save as one of {', '.join(FORMAT_NAMES.values())}")
+    suffix, extra, tag = FORMATS[choice]
+    return blender_work(output, "export", "blender_convert.py", [model], suffix, list(extra), blender, folder="exports", tag=tag)
 
 
 def combine_work(output: Path, models: list[str], blender: Path | None):

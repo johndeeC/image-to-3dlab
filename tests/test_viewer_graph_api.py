@@ -772,6 +772,25 @@ def test_tool_boxes_run_in_line_each_from_what_the_box_before_made(tmp_path):
     assert results["c"][0]["file"] == "images/cut2/cut2.png" and results["s"][0]["file"] == "exports/e6/e6.fbx"
 
 
+def test_save_as_offers_fbx_for_unreal_and_sends_it_on_as_chosen(tmp_path):
+    import tool_jobs
+
+    assert ga.SETTINGS["saveas"]["format"] == ("choice", *tool_jobs.FORMATS) == ("choice", "fbx", "fbx_unreal", "obj", "usdz")
+    assert ga.clean_settings("saveas", {"format": "fbx_unreal"}) == {"format": "fbx_unreal"}
+    assert ga.clean_settings("saveas", {"format": "fbx_unity"}) == {}
+    types = ga.box_types()
+    assert types["types"]["saveas"]["settings"]["format"] == {"one_of": ["fbx", "fbx_unreal", "obj", "usdz"]}
+    note = next(n for n in types["notes"] if "fbx_unreal" in n)        # agents read what the studio's hint says
+    assert "FBX for Unreal" in note and "Sized and turned for Unreal Engine, so moves play at the right size." in note
+    g = graph([node("a", "asset", file="m/model.glb"), node("s", "saveas", format="fbx_unreal")], [("a", "s")])
+    (tmp_path / "m").mkdir()
+    (tmp_path / "m" / "model.glb").write_bytes(b"glTF" + b"\0" * 20)
+    runner, jobs = _graph_runner(tmp_path)
+    run = runner.start(g, background=False)
+    assert run.status == "done", run.error
+    assert jobs.bodies[-1] == {"tool": "export", "model": "m/model.glb", "format": "fbx_unreal"}
+
+
 def test_put_together_gathers_every_part_into_one_run(tmp_path):
     g = graph([node("p", "picture", file="images/knight.png"), node("x", "parts", names="helmet, shield, cape"),
                node("m", "model", engine="sf3d"), node("t", "combine")], [("p", "x"), ("x", "m"), ("m", "t")])

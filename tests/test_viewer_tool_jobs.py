@@ -94,6 +94,38 @@ def test_put_together_passes_out_first_and_save_as_lands_in_exports(tmp_path, mo
     assert record["component_records"] == [{"source": str((tmp_path / "b" / "b.glb").resolve())}]   # no record of its own: said so
 
 
+def test_fbx_for_unreal_is_still_an_fbx_named_apart_from_the_plain_one(tmp_path, monkeypatch):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "a.glb").write_bytes(b"glb")
+    seen = []
+
+    def fake_run(job, command):
+        seen.append(command[command.index("--") + 1:])
+        Path(seen[-1][1]).write_bytes(b"x")
+    monkeypatch.setattr(tj, "run_command", fake_run)
+    jobs = tj.ToolJobs()
+    plain = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", "fbx", Path("blender")), background=False)
+    unreal = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", "fbx_unreal", Path("blender")), background=False)
+    again = jobs.start("export", tj.export_work(tmp_path, "a/a.glb", "FBX_UNREAL", Path("blender")), background=False)
+    assert plain.status == unreal.status == again.status == "done", (plain.error, unreal.error)
+    assert plain.result["file"].startswith("exports/a__export__") and plain.result["file"].endswith(".fbx")
+    assert unreal.result["file"].startswith("exports/a_unreal__export__") and unreal.result["file"].endswith(".fbx")
+    assert len({plain.result["file"], unreal.result["file"], again.result["file"]}) == 3     # none overwrites another
+    assert all((tmp_path / j.result["file"]).is_file() for j in (plain, unreal, again))
+    assert len(seen[0]) == 2 and seen[1][2:] == ["--unreal"]                    # only the Unreal one asks for it
+    assert json.loads((tmp_path / unreal.result["file"]).with_suffix(".provenance.json").read_text())["operation"] == "export"
+
+
+def test_save_as_choices_are_the_ones_the_script_takes():
+    import blender_convert as convert
+
+    assert list(tj.FORMATS) == ["fbx", "fbx_unreal", "obj", "usdz"]
+    for name, (suffix, extra, tag) in tj.FORMATS.items():
+        _source, _out, unreal = convert.parse_args(["--", "in.glb", f"out{suffix}", *extra])
+        assert unreal is (name == "fbx_unreal") and bool(tag) is unreal
+        assert tj.FORMAT_NAMES[name] == convert.kind_name(suffix, unreal=unreal)   # one name everywhere
+
+
 def test_tools_refuse_what_they_cannot_do_before_starting(tmp_path):
     (tmp_path / "a").mkdir()
     (tmp_path / "a" / "a.glb").write_bytes(b"glb")
@@ -101,7 +133,7 @@ def test_tools_refuse_what_they_cannot_do_before_starting(tmp_path):
         tj.remesh_work(tmp_path, "a/a.glb", 8000, 1024, None)
     with pytest.raises(ValueError, match="faces is 500"):
         tj.remesh_work(tmp_path, "a/a.glb", 5, 1024, Path("blender"))
-    with pytest.raises(ValueError, match="save as one of"):
+    with pytest.raises(ValueError, match="save as one of FBX, FBX for Unreal, OBJ, USDZ"):
         tj.export_work(tmp_path, "a/a.glb", "stl", Path("blender"))
     with pytest.raises(ValueError, match="put together 2"):
         tj.combine_work(tmp_path, ["a/a.glb"], Path("blender"))

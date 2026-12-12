@@ -23,7 +23,7 @@ Each run lands in the Library and the activity history like any other.
 | Quad remesh | a model, a game-ready model, or props | the shape rebuilt as tidy four-sided faces, texture carried over | `remesh` (`scripts/blender_retopo_bake.py`) |
 | UV unwrap | a model, a game-ready model, or props | the texture laid out in large clean pieces | `unwrap` (`scripts/blender_reunwrap_bake.py`) |
 | Put together | every model coming in | one file with each model side by side | `combine`, once with everything (`scripts/blender_combine_parts.py`) |
-| Save as | any model | an FBX, OBJ or USDZ file to download | `export` (`scripts/blender_convert.py`) |
+| Save as | any model | an FBX, FBX for Unreal, OBJ or USDZ file to download | `export` (`scripts/blender_convert.py`) |
 | 3D model | a picture, or a front and back | a 3D model | `model`, with the box's engine |
 | Split into props | a 3D model of a sheet | finished props, named if you name them | `split` |
 | Finish | a 3D model | a game-ready model | `finished`, with the box's choices |
@@ -281,6 +281,29 @@ script the repo already had. They run no generative model. Each file they make l
 folder of its own (`tools/`, `exports/`, `images/`) so the Library lists it, and carries its
 source's licence record with what was done to it. Repaint is a generate route of its own
 (`hunyuan-paint`): its record names the Hunyuan3D paint licence and the repainted model's.
+
+**Save as** has two kinds of FBX (the box's `format`: `fbx` or `fbx_unreal`). Both end in
+`.fbx`; the Unreal one has `_unreal` in its name, and each save gets a folder of its own, so
+neither overwrites the other.
+
+- **FBX** is Blender's usual one, and is left as it always was. Blender counts in metres and
+  FBX in centimetres, and this file bridges that with a ×100 on its top node.
+- **FBX for Unreal** is sized and turned for Unreal Engine, so moves play at the right size.
+  Pick it if the model goes into Unreal. Unreal puts that ×100 into the skeleton but not into
+  a move's keys, so a plain FBX's move plays 100 times too small and the character sinks to
+  its waist. This one has no ×100 to trip on: the centimetres are in the shapes, the bones
+  and the keys, every node is left at size 1, and the model is turned to face the way
+  Unreal's own characters do. Every frame of a move is kept as it is. The skeleton is named
+  `Armature`, the one name Unreal drops rather than keeps as an extra bone.
+
+A node whose size cannot be folded into its shape keeps it, and the job's log names it
+(`UNREAL:: these keep a size...`): a squashed or mirrored node, or one whose own place, turn
+or size is keyed. The turn is baked into the shapes, except in a file where a mesh or empty
+hangs two deep (a prop under two empties, a mesh hung on a skinned mesh); there Blender's FBX
+writer turns it twice, so the turn stays on the top nodes instead (`turn_bakes`).
+`scripts/blender_convert.py -- IN.glb OUT.fbx --unreal` is the
+same thing from the command line. It is checked by reading the file back into Blender
+(`tests/blender_unreal_scene.py`), not in Unreal itself.
 
 **Put together** does not place parts where they belong on a character: the parts carry no
 record of where they sat in the picture, so they are laid out in a row, each its own object,

@@ -17,7 +17,7 @@ export const NODES = {
   remesh: { tone: 'shape', label: 'Quad remesh', hint: 'Rebuilds the surface as tidy four-sided faces, keeping its look. Smooth subjects fare best.', takes: ['model', 'finished', 'props'], makes: 'model', step: 'remesh' },
   unwrap: { tone: 'shape', label: 'UV unwrap', hint: 'Lays the texture out in large clean pieces, easier to paint over. Shape untouched.', takes: ['model', 'finished', 'props'], makes: 'model', step: 'unwrap' },
   combine: { tone: 'shape', label: 'Put together', hint: 'Puts every model coming in into one file, side by side, to arrange in Blender.', takes: ['model', 'finished', 'props'], makes: 'model', step: 'combine' },
-  saveas: { tone: 'source', label: 'Save as', hint: 'Saves the model as FBX, OBJ or USDZ for other tools.', takes: ['model', 'finished', 'rigged', 'animated', 'props'], makes: null, step: 'export' },
+  saveas: { tone: 'source', label: 'Save as', hint: 'Saves the model as FBX, FBX for Unreal, OBJ or USDZ for other tools.', takes: ['model', 'finished', 'rigged', 'animated', 'props'], makes: null, step: 'export' },
   finish: { tone: 'finish', label: 'Finish', hint: 'Makes the model game-ready: cleaner shape, lighter file.', takes: ['model'], makes: 'finished', step: 'finished' },
   rig: { tone: 'move', label: 'Rig', hint: 'Adds a skeleton so it can move. Humanoids work best.', takes: ['model', 'finished', 'props'], makes: 'rigged', step: 'rigged' },
   move: { tone: 'move', label: 'Move', hint: 'Plays a move on the rigged model.', takes: ['rigged'], makes: 'animated', step: 'animated' },

@@ -308,6 +308,26 @@ def test_an_engine_is_named_by_what_it_does_then_by_its_own_name_with_a_note():
     assert out[5] == "The engine Create would use." and out[6].startswith("Slower, but sticks closely")
 
 
+def test_save_as_offers_fbx_for_unreal_with_a_line_on_when_to_pick_each():
+    out = _settings("""const menu = m.FIELDS.saveas.find((f) => f[0] === 'format')[4]({});
+      console.log(JSON.stringify({ menu, notes: menu.map(([v]) => m.fieldNote('format', v)),
+        noted: ['format', 'engine', 'picture_engine', 'size'].map((k) => m.NOTED.has(k)),
+        engine: m.fieldNote('engine', 'sf3d') === m.engineNote('engine', 'sf3d') }))""")
+    assert out["menu"] == [["", "FBX (usual)"], ["fbx_unreal", "FBX for Unreal"], ["obj", "OBJ"], ["usdz", "USDZ"]]
+    assert out["notes"][1] == ("Sized and turned for Unreal Engine, so moves play at the right size. "
+                               "Pick it if the model goes into Unreal.")
+    assert all(note and "\n" not in note and len(note) < 120 for note in out["notes"])     # one line each
+    assert out["noted"] == [True, True, True, False] and out["engine"] is True
+    hint = _run("console.log(JSON.stringify(m.NODES.saveas.hint))")
+    assert hint == "Saves the model as FBX, FBX for Unreal, OBJ or USDZ for other tools."
+    pane = (REPO / "viewer" / "studio" / "canvas-pane.js").read_text(encoding="utf-8")
+    assert "NOTED.has(key)" in pane and "fieldNote(" in pane             # the pane shows the line under the menu
+    import tool_jobs
+
+    assert [v or "fbx" for v, _ in out["menu"]] == list(tool_jobs.FORMATS)
+    assert [words.replace(" (usual)", "") for _, words in out["menu"]] == list(tool_jobs.FORMAT_NAMES.values())
+
+
 PICTURE_ENGINES = """[{ id: 'flux', label: 'FLUX.2 [klein] 4B', suggested: true, installed: true, can_draw_backs: true },
   { id: 'flux-light', label: 'FLUX.2 [klein] 4B Light', installed: false, can_draw_backs: false },
   { id: 'qwen', label: 'Qwen-Image 2.1', installed: true, can_draw_backs: true },

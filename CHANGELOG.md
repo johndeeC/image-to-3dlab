@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Canvas: **Save as** has a fourth file type, **FBX for Unreal**. It is sized and turned for
+  Unreal Engine, so moves play at the right size; a plain FBX's move plays 100 times too small
+  there and the character sinks to its waist. Pick it if the model goes into Unreal. The file
+  still ends in `.fbx`, with `_unreal` in its name. Plain **FBX** is unchanged. Agents set the
+  box's `format` to `fbx_unreal`; on the command line it is `--unreal` after the FBX's name.
 - **Helper machine**: a second computer on your Wi-Fi that does jobs for this studio. The first
   job it does is drawing a picture with FLUX.2 [klein]. On Setup & Status, switch on **Listen
   for helpers**, press **Add a helper**, and type the address and the one-time key it shows

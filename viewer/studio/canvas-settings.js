@@ -64,6 +64,23 @@ export function engineNote(key, id, type = 'picture', tools = null) {
   return (key === 'picture_engine' ? PICTURE_ENGINE_WORDS : ENGINE_WORDS)[id]?.[1] || '';
 }
 
+/** Save as's file types: [what it is called, its one line: what it does and when to pick it].
+ *  viewer/tool_jobs.py and scripts/blender_convert.py use the same names (tests check). */
+export const FORMAT_WORDS = {
+  '': ['FBX (usual)', 'Keeps a rig and its moves. Pick it unless the model goes into Unreal.'],
+  fbx_unreal: ['FBX for Unreal', 'Sized and turned for Unreal Engine, so moves play at the right size. Pick it if the model goes into Unreal.'],
+  obj: ['OBJ', 'Shape and texture only: no rig, no moves. Pick it for a tool that cannot read FBX.'],
+  usdz: ['USDZ', 'For Apple devices. Pick it to view the model on an iPhone, iPad or Mac.'],
+};
+
+/** The menus with a line under them that follows the choice. */
+export const NOTED = new Set(['engine', 'picture_engine', 'format']);
+
+/** That line: what the chosen engine or file type is good for, and when to pick it. */
+export function fieldNote(key, id, type = 'picture', tools = null) {
+  return key === 'format' ? FORMAT_WORDS[id || '']?.[1] || '' : engineNote(key, id, type, tools);
+}
+
 const REDRAWN_BY = ['picture_engine', 'Drawn by', 'Which picture engine redraws it.', 'select', (t) => pictureChoices(t, true), true];
 
 /**
@@ -104,7 +121,7 @@ export const FIELDS = {
   combine: [],
   saveas: [
     ['format', 'File type', 'FBX keeps a rig and its moves; OBJ is shape and texture; USDZ is for Apple devices.', 'select',
-      () => [['', 'FBX (usual)'], ['obj', 'OBJ'], ['usdz', 'USDZ']]],
+      () => Object.entries(FORMAT_WORDS).map(([id, [name]]) => [id, name])],
   ],
   model: [
     ['engine', 'Engine', 'Which engine builds the 3D model.', 'select', (t) => (t.engines || []).map((e) => [e.id, words(ENGINE_WORDS, e.id, e.label)])],

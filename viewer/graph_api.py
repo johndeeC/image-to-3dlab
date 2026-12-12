@@ -92,7 +92,7 @@ SETTINGS: dict[str, dict[str, tuple]] = {
     "cutout": {},
     "remesh": {"faces": ("int", 500, 200_000), "size": ("choice", 512, 1024, 2048, 4096)},
     "unwrap": {"size": ("choice", 512, 1024, 2048, 4096)},
-    "saveas": {"format": ("choice", "fbx", "obj", "usdz")},
+    "saveas": {"format": ("choice", "fbx", "fbx_unreal", "obj", "usdz")},   # tool_jobs.FORMATS; a test keeps them the same
     "combine": {},
     "views": {"picture_engine": ("text",)},
     "model": {"engine": ("text",)},
@@ -1288,4 +1288,6 @@ def box_types() -> dict[str, Any]:
                           "settings": {k: kind(v) for k, v in SETTINGS[t].items()}} for t in LABELS},
             "notes": ["A canvas starts at a picture or asset box; every other box has exactly one line in.",
                       "A Picture with count 2-4 makes options; the boxes below wait until one is picked.",
-                      "A box after a split runs once for each prop."]}
+                      "A box after a split runs once for each prop.",
+                      ("Save as format fbx_unreal is FBX for Unreal. Sized and turned for Unreal Engine, so moves play "
+                       "at the right size. Pick it if the model goes into Unreal; fbx is for everything else.")]}
