@@ -197,6 +197,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not-checked layer makes the finished sound not checked.
 - Agents: `split_sound` and `make_layered_sound` do the same. See `docs/sound.md`.
 
+### Changed
+- A licence record no longer says where your files sit on your machine. It used to hold full
+  paths, with your user name in them, and the record travels with the file. Now a file in the
+  output folder is named from that folder (`exports/knight/knight.fbx`), and a file from anywhere
+  else by its name alone. Licences, checksums, prompts and settings are as before, and old
+  records still work. To clean the ones you already have, run
+  `python scripts/clean_record_paths.py` to see what would change, then add `--apply`; it saves
+  a backup first.
+
 ### Fixed
 - Save as FBX keeps a move's own speed and frames. A 30-a-second move was re-timed onto 24, and
   the small spheres Blender draws bones with were saved into the file as an extra mesh.

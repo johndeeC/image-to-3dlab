@@ -40,6 +40,11 @@ This lab builds on other people's models and ports. Thank you.
 - A move made with the Move maker is recorded as commercial-conditional, because of Meta
   Llama 3's licence. See [moves](moves.md).
 - Every run writes a `.provenance.json` saying which licences apply to that asset.
+  It travels with the file, so it does not say where the file sat on your machine: a file in
+  the output folder is named from that folder (`exports/knight/knight.fbx`), any other by its
+  name alone. Records made before 12 Dec 2026 hold full paths, with your user name in them;
+  `python scripts/clean_record_paths.py` shows what it would rewrite, and `--apply` does it,
+  after saving a backup.
 
 ## Known issues
 

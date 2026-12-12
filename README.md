@@ -482,7 +482,8 @@ On a Mac, TRELLIS.2 runs about twice as fast with **Attention backend** set to `
 - **BRIA RMBG-2.0 stays unloaded** in the TRELLIS pipeline. A run refuses a tree that
   would still load it. Pictures are cut out by this repo's own remover.
 - Every run emits a `.provenance.json` sidecar (hashes, settings, license classification,
-  component licenses).
+  component licenses). It names files from the output folder, never by where they sit on
+  your machine.
 
 Full credits and per-backend detail: [`docs/info_and_credits.md`](docs/info_and_credits.md).
 
