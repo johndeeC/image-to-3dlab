@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import struct
 import sys
 from collections.abc import Sequence
@@ -39,39 +40,63 @@ NODE_KEYS = (*PLACES, "rotation_quaternion", "rotation_euler", "rotation_axis_an
 TURNED = ("MESH", "CURVE", "SURFACE", "FONT", "META", "EMPTY")     # what Blender's FBX writer bakes a turn into
 GLB_MAGIC, JSON_CHUNK, BIN_CHUNK = 0x46546C67, 0x4E4F534A, 0x004E4942
 FLOAT = 5126                    # glTF's number for 32-bit floats, the only type key times come in
+RATES = range(1, 241)           # frames a second a move may be keyed at
+ON_FRAME = 0.01                 # how near a whole frame a key must fall to count as on it
+
+
+def key_times(glb: bytes) -> list[list[float]]:
+    """The key times of every move in a GLB, one list per track. Tracks that share their times,
+    as most do, are read once. Raises when the file is not one this can read."""
+    magic, _, total = struct.unpack_from("<III", glb, 0)
+    if magic != GLB_MAGIC:
+        raise ValueError("not a GLB")
+    document, binary, at = {}, b"", 12
+    while at + 8 <= min(total, len(glb)):
+        size, kind = struct.unpack_from("<II", glb, at)
+        chunk = glb[at + 8:at + 8 + size]
+        if kind == JSON_CHUNK:
+            document = json.loads(chunk)
+        elif kind == BIN_CHUNK:
+            binary = chunk
+        at += 8 + size
+    tracks = []
+    for index in dict.fromkeys(sampler["input"] for move in document.get("animations", []) for sampler in move["samplers"]):
+        accessor = document["accessors"][index]
+        view = document["bufferViews"][accessor["bufferView"]]
+        if accessor["componentType"] != FLOAT:
+            raise ValueError("key times are not floats")
+        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
+        step = view.get("byteStride") or 4
+        tracks.append([struct.unpack_from("<f", binary, start + i * step)[0] for i in range(accessor["count"])])
+    return tracks
+
+
+def keyed_rate(tracks: list[list[float]]) -> int | None:
+    """Frames a second a move was keyed at, from its tracks' key times: the slowest rate that
+    puts every key on a whole frame, so a bake at that rate misses none. When no rate does (a
+    key off the beat, a rate that is not a whole number), the usual gap of the busiest track.
+    None when the keys cannot tell."""
+    tracks = [[t for t in track if math.isfinite(t)] for track in tracks]
+    times = sorted({t for track in tracks for t in track})
+    if len(times) < 2:
+        return None
+    for fps in RATES:
+        if all(abs(t * fps - round(t * fps)) <= ON_FRAME for t in times):
+            return fps
+    gaps = sorted(b - a for a, b in itertools.pairwise(max(tracks, key=len)) if b > a)
+    if not gaps or gaps[len(gaps) // 2] * RATES[-1] < 0.5:
+        return None
+    fps = round(1.0 / gaps[len(gaps) // 2])        # the usual gap, not one odd one
+    return fps if fps in RATES else None
 
 
 def clip_fps(glb: bytes) -> int | None:
-    """Frames a second of the first move in a GLB, from the gaps between its key times.
-    None when there is no move, or the file is not one this can read."""
+    """Frames a second a GLB's moves were keyed at, read from every track: the first may be a
+    still one with two keys. None when there is no move, or the file is not one this can read."""
     try:
-        magic, _, total = struct.unpack_from("<III", glb, 0)
-        if magic != GLB_MAGIC:
-            return None
-        document, binary, at = None, b"", 12
-        while at + 8 <= min(total, len(glb)):
-            size, kind = struct.unpack_from("<II", glb, at)
-            chunk = glb[at + 8:at + 8 + size]
-            if kind == JSON_CHUNK:
-                document = json.loads(chunk)
-            elif kind == BIN_CHUNK:
-                binary = chunk
-            at += 8 + size
-        samplers = document["animations"][0]["samplers"]
-        accessor = document["accessors"][samplers[0]["input"]]
-        view = document["bufferViews"][accessor["bufferView"]]
-        if accessor["componentType"] != FLOAT or accessor["count"] < 2:
-            return None
-        start = view.get("byteOffset", 0) + accessor.get("byteOffset", 0)
-        step = view.get("byteStride") or 4
-        times = [struct.unpack_from("<f", binary, start + i * step)[0] for i in range(accessor["count"])]
+        return keyed_rate(key_times(glb))
     except (KeyError, IndexError, TypeError, ValueError, struct.error):
         return None
-    gaps = sorted(b - a for a, b in itertools.pairwise(times) if b > a)
-    if not gaps:
-        return None
-    fps = round(1.0 / gaps[len(gaps) // 2])        # the usual gap, not one odd one
-    return fps if 1 <= fps <= 240 else None
 
 
 def import_options(known: set[str]) -> dict[str, bool]:

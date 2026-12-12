@@ -296,6 +296,10 @@ neither overwrites the other.
   Unreal's own characters do. Every frame of a move is kept as it is. The skeleton is named
   `Armature`, the one name Unreal drops rather than keeps as an extra bone.
 
+A move is saved at the frame rate it was keyed at, read from the key times of every track in
+the file (`clip_fps`): the slowest rate that puts every key on a whole frame. The first track
+alone is not enough; it is often a still one with two keys.
+
 A node whose size cannot be folded into its shape keeps it, and the job's log names it
 (`UNREAL:: these keep a size...`): a squashed or mirrored node, or one whose own place, turn
 or size is keyed. The turn is baked into the shapes, except in a file where a mesh or empty

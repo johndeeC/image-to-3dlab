@@ -104,6 +104,8 @@ def test_fbx_for_unreal_leaves_no_size_on_a_node_and_the_picture_as_it_was(tmp_p
         assert made["sized"] == unfolded and made["unit"] == 1.0 and made["armature"] is True, (name, made)
         assert made["twin_turned"] is turn_on_nodes, (name, made)
         assert made["picture_gap_mm"] < 0.05, (name, made)
+    for name in ("nested", "flat"):                     # the GLB's first track is a still one with two keys: it read as 2
+        assert result[name]["first_track_keys"] == 2 and result[name]["fps"] == 30, (name, result[name])
     assert "UNREAL:: these keep a size of their own" in done.stdout and "(FBX for Unreal)" in done.stdout
 
 
@@ -122,19 +124,24 @@ def test_put_together_takes_an_out_and_two_or_more_parts_named_by_their_files():
     assert combine.object_name(Path("props/x/finished/sword/sword_LOD0.glb")) == "sword"
 
 
-def _glb(times: list[float] | None, *, offset: int = 0, stride: int | None = None) -> bytes:
-    """The smallest GLB with one move whose keys fall at `times` (None: no move at all)."""
+def _glb(*tracks: list[float] | None, offset: int = 0, stride: int | None = None, moves: list[list[int]] | None = None) -> bytes:
+    """The smallest GLB whose keys fall at `tracks`, one list of times each (None: no move at all).
+    `moves` lists, per move, which track each of its channels reads; left out, it is one move
+    that reads every track once."""
     document: dict = {"asset": {"version": "2.0"}}
     binary = b""
-    if times is not None:
+    if tracks != (None,):
         step = stride or 4
-        binary = b"\0" * offset + b"".join(struct.pack("<f", t).ljust(step, b"\0") for t in times)
-        view = {"buffer": 0, "byteOffset": offset, "byteLength": len(binary) - offset}
-        if stride:
-            view["byteStride"] = stride
-        document |= {"buffers": [{"byteLength": len(binary)}], "bufferViews": [view],
-                     "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(times), "type": "SCALAR"}],
-                     "animations": [{"samplers": [{"input": 0, "output": 0}], "channels": []}]}
+        views = []
+        for times in tracks:
+            binary += b"\0" * offset
+            views.append({"buffer": 0, "byteOffset": len(binary), "byteLength": len(times) * step} | ({"byteStride": stride} if stride else {}))
+            binary += b"".join(struct.pack("<f", t).ljust(step, b"\0") for t in times)
+        document |= {"buffers": [{"byteLength": len(binary)}], "bufferViews": views,
+                     "accessors": [{"bufferView": i, "componentType": 5126, "count": len(times), "type": "SCALAR"}
+                                   for i, times in enumerate(tracks)],
+                     "animations": [{"samplers": [{"input": track, "output": 0} for track in move], "channels": []}
+                                    for move in (moves or [list(range(len(tracks)))])]}
     text = json.dumps(document).encode()
     text += b" " * (-len(text) % 4)
     binary += b"\0" * (-len(binary) % 4)
@@ -144,17 +151,53 @@ def _glb(times: list[float] | None, *, offset: int = 0, stride: int | None = Non
     return struct.pack("<III", 0x46546C67, 2, 12 + len(chunks)) + chunks
 
 
+def _keyed(fps: float, frames: int = 40, first: int = 0) -> list[float]:
+    """Key times of a track keyed on every frame."""
+    return [i / fps for i in range(first, first + frames)]
+
+
 @pytest.mark.parametrize("fps", [24, 30, 60])
 def test_save_as_reads_a_moves_own_frame_rate(fps):
-    assert convert.clip_fps(_glb([i / fps for i in range(40)])) == fps
+    assert convert.clip_fps(_glb(_keyed(fps))) == fps
+    assert convert.clip_fps(_glb(_keyed(fps, first=1))) == fps            # ours start on frame 1
 
 
 def test_frame_rate_is_read_past_an_offset_and_a_stride_and_one_odd_gap():
     times = [i / 30 for i in range(20)] + [5.0]           # a held last key must not change the answer
     assert convert.clip_fps(_glb(times, offset=8, stride=8)) == 30
+    assert convert.clip_fps(_glb([0.0, 2.0], times, offset=8, stride=8)) == 30
 
 
-@pytest.mark.parametrize("data", [b"", b"not a glb at all", _glb(None), _glb([0.5]), _glb([1.0, 1.0, 1.0])])
+def test_frame_rate_comes_from_every_track_not_only_the_first():
+    held = [1 / 30, 20 / 30]                              # a still channel: Blender keeps its first and last key
+    assert convert.clip_fps(_glb(held, _keyed(30, 20, first=1))) == 30     # read 2 when only the first was looked at
+    assert convert.clip_fps(_glb(held, _keyed(30, 20, first=1), moves=[[0], [1, 1, 1]])) == 30   # the busy track is in a later move
+    assert convert.clip_fps(_glb([0.5], _keyed(60))) == 60                 # a track with one key changes nothing
+    assert convert.clip_fps(_glb(_keyed(24), [0.0, 1.0], moves=[[0] * 150 + [1] * 6])) == 24     # as ours are: two tracks, shared
+
+
+def test_tracks_that_share_their_key_times_are_read_once():
+    glb = _glb(_keyed(30), [0.0, 1.0], moves=[[0, 0, 1, 0], [1, 0]])
+    assert convert.key_times(glb) == [pytest.approx(_keyed(30)), [0.0, 1.0]]
+
+
+def test_frame_rate_puts_every_key_on_a_whole_frame_when_no_track_has_them_all():
+    assert convert.keyed_rate([[1 / 30, 10 / 30, 20 / 30]]) == 30          # frames 1, 10 and 20: the gaps alone say 3
+    assert convert.keyed_rate([[0.0, 0.5], [0.0, 1 / 3, 2 / 3]]) == 6      # two thin tracks that never share a frame
+    assert convert.keyed_rate([held := [1 / 30, 20 / 30]]) == 30 and convert.clip_fps(_glb(held)) == 30
+
+
+def test_frame_rate_falls_back_to_the_busiest_tracks_usual_gap():
+    odd = [*_keyed(30), 0.0171]                           # one key off every frame: no rate fits them all
+    assert convert.keyed_rate([[0.0, 2.0], [0.0, 3.0], odd]) == 30
+    assert convert.keyed_rate([_keyed(29.97, 120)]) == 30                  # a rate that is not a whole number
+    assert convert.keyed_rate([_keyed(1400)]) is None and convert.keyed_rate([[0.0, 5.1234, 11.4321, 17.7777, 23.1415]]) is None    # too fast, too slow
+    assert convert.keyed_rate([[0.0, float("inf"), float("nan")]]) is None
+    assert convert.keyed_rate([]) is None and convert.keyed_rate([[], [2.0]]) is None
+
+
+@pytest.mark.parametrize("data", [b"", b"not a glb at all", _glb(None), _glb([0.5]), _glb([1.0, 1.0, 1.0]),
+                                  _glb(_keyed(30))[:-40], _glb(_keyed(30), moves=[[0, 7]])])
 def test_no_frame_rate_without_a_readable_move(data):
     assert convert.clip_fps(data) is None
 

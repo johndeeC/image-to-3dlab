@@ -179,12 +179,12 @@ def through_the_script(nested):
     build(nested)
     glb, fbx = str(Path(WORK) / f"scene{nested:d}.glb"), str(Path(WORK) / f"scene{nested:d}.fbx")
     bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", export_animations=True, export_animation_mode="SCENE",
-                              export_optimize_animation_size=False)       # every channel keyed on every frame
+                              export_optimize_animation_size=True)        # a still channel keeps two keys: the crate's comes first
     source = read(glb)
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sys.argv = ["blender", "--", glb, fbx, "--unreal"]
     assert convert.main() == 0
-    return facts(fbx, source)
+    return {"fps": bpy.context.scene.render.fps, "first_track_keys": len(convert.key_times(Path(glb).read_bytes())[0])} | facts(fbx, source)
 
 
 def facts(fbx, source):

@@ -201,6 +201,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Save as FBX keeps a move's own speed and frames. A 30-a-second move was re-timed onto 24, and
   the small spheres Blender draws bones with were saved into the file as an extra mesh.
   (They are left out of OBJ and USDZ too.)
+- Save as reads a move's frame rate from all of its tracks, not only the first. Where the first
+  was a still one with two keys, a 30-a-second move read as 2 a second and was saved that way.
+  Moves made here were not hit; a model brought in from Blender could be.
 - A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
   every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by
