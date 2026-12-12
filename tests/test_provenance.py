@@ -476,6 +476,27 @@ def test_a_helper_run_names_the_helper_and_keeps_this_macs_licence():
     assert record["output"] == "barrel.png", "this Mac's own name for the file, not the helper's"
 
 
+def test_a_helpers_record_still_matches_after_it_was_written_without_its_folders(tmp_path):
+    """The helper writes its record through write_provenance, which names files without folders.
+    That must not make an honest helper's picture read as unverified, even when the words asked
+    for start with a slash."""
+    import sys
+    from pathlib import Path
+
+    from image_to_3dlab import provenance as p
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "viewer"))
+    import image_api
+
+    settings = image_api.clean_settings({"negative_prompt": "/blurry/low quality"}, image_api.FLUX)
+    mine = image_api.provenance("/imagine a red barrel", settings, 9.0, tmp_path / "barrel.png", image_api.FLUX)
+    on_helper = image_api.provenance("/imagine a red barrel", dict(settings), 7.5, tmp_path / "work" / "picture.png", image_api.FLUX)
+    theirs = json.loads(p.write_provenance(tmp_path / "picture.provenance.json", on_helper).read_text())
+    record = p.with_helper(mine, theirs, helper="Den PC", platform="nvidia", system="windows")
+    assert "differs" not in record["ran_on"] and record["license"]["classification"] == "commercial-clear"
+    assert theirs["prompt"] == "/imagine a red barrel" and theirs["settings"]["negative_prompt"] == "/blurry/low quality"
+
+
 @pytest.mark.parametrize("change, differs", [
     (lambda r: r["license"].update(name="MIT"), "license.name"),
     (lambda r: r["license"].update(url="https://example.com/licence"), "license.url"),
