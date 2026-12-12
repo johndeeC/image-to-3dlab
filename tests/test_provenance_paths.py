@@ -274,7 +274,7 @@ def _raw_run_record_writes() -> list[str]:
     found = []
     for folder in ("image_to_3dlab", "viewer", "scripts", "hunyuan_mlx"):
         for path in (repo / folder).rglob("*.py"):
-            if "vendor" in path.parts or "weights" in path.parts:
+            if {"vendor", "weights", ".venv", "site-packages"} & set(path.parts):     # other people's code, installed here
                 continue
             source = path.read_text(encoding="utf-8")
             for node in ast.walk(ast.parse(source)):
