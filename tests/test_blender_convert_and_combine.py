@@ -41,12 +41,71 @@ def test_fbx_for_unreal_is_asked_for_after_out_and_only_goes_with_fbx():
     assert [convert.kind_name(k) for k in (".fbx", ".obj", ".usdz")] == ["FBX", "OBJ", "USDZ"]
 
 
-def test_fbx_keeps_every_frame_and_obj_asks_for_what_it_always_has():
+def test_fbx_keeps_every_frame_and_obj_names_its_pictures_by_file_name_alone():
     # 0.0: Blender's own 1.0 drops keys it can guess back, and the bones drift from the source by millimetres
     assert convert.export_options(".fbx") == {"path_mode": "COPY", "embed_textures": True, "add_leaf_bones": False,
                                               "bake_anim": True, "bake_anim_simplify_factor": 0.0}
-    assert convert.export_options(".obj") == {"path_mode": "COPY", "export_materials": True}
+    # STRIP: a bare file name in the .mtl, never a path; the script writes the pictures itself.
+    # The last one makes the .mtl say roughness and metal in the words made for them (map_Pr, map_Pm)
+    assert convert.export_options(".obj") == {"path_mode": "STRIP", "export_materials": True, "export_pbr_extensions": True}
     assert convert.export_options(".usdz") == {}          # what USDZ is asked for depends on the Blender: usd_options
+
+
+def test_a_writer_is_only_asked_for_what_this_blender_knows():
+    asked = convert.export_options(".obj")
+    assert convert.only_known(asked, {"filepath", "path_mode", "export_materials", "export_pbr_extensions"}) == asked
+    assert convert.only_known(asked, {"filepath", "path_mode", "export_materials"}) == {"path_mode": "STRIP", "export_materials": True}
+
+
+def test_a_picture_keeps_its_ending_only_when_it_is_png_or_jpeg():
+    assert convert.picture_ending(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR") == ".png"
+    assert convert.picture_ending(b"\xff\xd8\xff\xe0\x00\x10JFIF") == ".jpg"
+    for other in (b"RIFF\xacP\x04\x00WEBPVP8 ", b"", b"\x89PN", b"not a picture"):     # WEBP and the rest: written again as PNG
+        assert convert.picture_ending(other) is None
+
+
+def test_a_picture_file_is_named_in_plain_letters_with_its_real_ending_and_no_two_alike():
+    taken: set[str] = set()
+    assert convert.picture_file("Image_0", ".png", taken) == "Image_0.png"
+    assert convert.picture_file("detail normal (2k)", ".jpg", taken) == "detail_normal_2k.jpg"     # an .mtl cannot name a file with a space
+    assert convert.picture_file("wood.webp", ".png", taken) == "wood.png"           # the ending it had goes, the real one comes
+    assert convert.picture_file("Image_0.001", ".png", taken) == "Image_0_001.png"
+    assert convert.picture_file("../../etc/passwd", ".png", taken) == "etc_passwd.png"     # a name, never a path
+    assert convert.picture_file("图", ".png", taken) == "picture.png" and convert.picture_file("", ".jpg", taken) == "picture.jpg"
+    assert taken == set()                                   # the caller says what is taken
+    taken = {"image_0.png", "image_0_2.png"}                # some disks cannot tell IMAGE_0 from image_0
+    assert convert.picture_file("IMAGE_0", ".png", taken) == "IMAGE_0_3.png"
+    assert convert.picture_file("IMAGE_0", ".jpg", taken) == "IMAGE_0.jpg"
+
+
+def test_the_pictures_an_mtl_names_are_read_each_once_past_their_options():
+    mtl = """# Blender 5.3.0 MTL File: 'None'
+newmtl Steel
+Ks 0.500000 0.500000 0.500000
+Pcr 0.030000
+map_Kd Coat.png
+map_Pm Shared_metallic.png
+map_Pr Shared_roughness.png
+map_Bump -bm 1.000000 Dents.jpg
+
+newmtl Brass
+Kd 0.800000 0.800000 0.800000
+map_Pm Shared_metallic.png
+map_Pr -s 1 1 1 -o 0 0 0 Shared_roughness.png
+bump Dents.jpg
+"""
+    assert convert.mtl_pictures(mtl) == ["Coat.png", "Shared_metallic.png", "Shared_roughness.png", "Dents.jpg"]
+    assert convert.mtl_pictures("newmtl Plain\nKd 0.8 0.8 0.8\nmap_Kd\n") == []        # a picture line with no file names none
+
+
+def test_colour_rows_are_bytes_top_row_first_and_lose_see_through_only_when_there_is_none():
+    # 2 wide, 2 high, bottom row first, as Blender hands it over
+    solid = [c for value in (10, 20, 30, 40) for c in (value / 255, (value + 1) / 255, (value + 2) / 255, 1.0)]
+    assert convert.colour_rows(solid, 2, 2).tolist() == [[[30, 31, 32], [40, 41, 42]], [[10, 11, 12], [20, 21, 22]]]
+    clear = [*solid[:3], 0.5, *solid[4:]]
+    rows = convert.colour_rows(clear, 2, 2)
+    assert rows.shape == (2, 2, 4) and rows[1, 0].tolist() == [10, 11, 12, 128] and rows.dtype == np.uint8
+    assert convert.colour_rows([0.25, 0.5, 0.75, 1.0], 2, 2).tolist() == [[191, 255], [64, 128]]       # one number a pixel: grey
 
 
 def test_usdz_asks_for_its_pictures_in_the_words_this_blender_knows():
@@ -133,6 +192,28 @@ def test_fbx_for_unreal_leaves_no_size_on_a_node_and_the_picture_as_it_was(tmp_p
     assert "SHINE:: no pixels to read in the shine picture of: Lost" in done.stdout
     # USDZ is one zipped file: the scene first, as the format asks, and this Blender's writer took what it was asked
     assert result["usdz"]["inside"][:1] == ["scene.usdc"] and result["usdz"]["bytes"] > 1000, result["usdz"]
+    # OBJ: its pictures lie beside it as files, the .mtl names each by its bare file name, and it reads back.
+    # obj: the real script on a GLB. obj straight: no GLB between, with pictures a GLB of ours never holds
+    for name, stem in (("obj", "painted"), ("obj straight", "loose")):
+        made = result[name]
+        assert made["maps"]["Steel"] == ["map_Bump", "map_Kd", "map_Pm", "map_Pr"], (name, made["maps"])   # bumps, colour, metal, roughness
+        assert made["maps"]["Brass"] == ["map_Pm", "map_Pr"] and made["maps"]["Felt"][-2:] == ["map_Pm", "map_Pr"], (name, made["maps"])
+        for picture, head in made["heads"].items():     # a real ending that is what the file is, and a name with no folder in it
+            assert head in (".png", ".jpg") and picture.endswith(head) and "/" not in picture and "\\" not in picture, (name, made["heads"])
+        # nothing else beside it: the picture the two shine ones were cut from is not written
+        assert made["folder"] == sorted([f"{stem}.obj", f"{stem}.mtl", *made["named"]]), (name, made["folder"])
+        assert made["box_gap_mm"] < 0.01, (name, made)
+        assert made["sizes"]["Steel"] == {"Base Color": [16, 8], "Normal": [8, 8], "Roughness": [8, 4], "Metallic": [8, 4]}, (name, made["sizes"])
+        assert made["colour_gap"]["Steel"] == 0, (name, made["colour_gap"])
+        for material in ("Steel", "Brass", "Felt"):     # the pixels are the source's. An .mtl cannot say a picture holds
+            for socket in ("Roughness", "Metallic"):    # numbers, not colour, and Blender's OBJ reader takes these two as colour
+                assert made["shine"][f"{material} {socket}"]["gap"] == 0, (name, material, socket, made["shine"])
+        assert (made["shine"]["Paint Roughness"], made["shine"]["Paint Metallic"]) == pytest.approx((0.3, 0.9), abs=1e-3)
+    loose = result["obj straight"]
+    assert loose["maps"]["Felt"] == ["map_Kd", "map_Pm", "map_Pr"] and loose["maps"]["Paint"] == ["map_Kd"], loose["maps"]
+    assert loose["heads"]["Stripe_see-through.png"] == ".png" and loose["sizes"]["Felt"]["Base Color"] == [8, 8], loose   # the WEBP, written again as PNG
+    assert loose["colour_gap"] == {"Steel": 0, "Felt": 0, "Paint": 0} and loose["tile_copied"] is True, loose
+    assert "(OBJ)" in done.stdout
 
 
 def test_a_grey_picture_is_one_channel_top_row_first_as_bytes():
@@ -150,13 +231,32 @@ def test_a_grey_picture_is_one_channel_top_row_first_as_bytes():
 def test_a_grey_png_reads_back_as_the_bytes_it_was_made_from(width, height):
     rows = np.random.default_rng(width).integers(0, 256, (height, width), dtype=np.uint8)
     rows[0, 0], rows[-1, -1] = 0, 255
-    with Image.open(io.BytesIO(convert.grey_png(rows))) as picture:
+    with Image.open(io.BytesIO(convert.png_bytes(rows))) as picture:
         assert (picture.mode, picture.size) == ("L", (width, height))
         assert np.array_equal(np.asarray(picture), rows)
 
 
 def test_a_flat_grey_png_is_small():
-    assert len(convert.grey_png(np.full((512, 512), 77, np.uint8))) < 1000
+    assert len(convert.png_bytes(np.full((512, 512), 77, np.uint8))) < 1000
+
+
+@pytest.mark.parametrize("depth, mode", [(3, "RGB"), (4, "RGBA")])
+def test_a_colour_png_reads_back_as_the_bytes_it_was_made_from(depth, mode):
+    rows = np.random.default_rng(depth).integers(0, 256, (7, 5, depth), dtype=np.uint8)
+    with Image.open(io.BytesIO(convert.png_bytes(rows))) as picture:
+        assert (picture.mode, picture.size) == (mode, (5, 7))
+        assert np.array_equal(np.asarray(picture), rows)
+    with pytest.raises(ValueError, match="grey, colour or colour with see-through"):
+        convert.png_bytes(np.zeros((2, 2, 2), np.uint8))
+
+
+def test_a_png_packed_with_less_effort_is_bigger_and_still_exact():
+    rows = (np.add.outer(np.arange(256), np.arange(256)) % 251).astype(np.uint8)
+    rows = np.stack([rows, rows[::-1], rows.T], axis=2)
+    quick, small = convert.png_bytes(rows, effort=1), convert.png_bytes(rows)
+    assert len(quick) > len(small) and convert.WHOLE_PICTURE_EFFORT < 9
+    with Image.open(io.BytesIO(quick)) as picture:
+        assert np.array_equal(np.asarray(picture), rows)
 
 
 def test_parts_are_laid_out_in_a_centred_row_with_a_gap():

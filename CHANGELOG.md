@@ -214,6 +214,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   part shone the same. It goes in as two grey pictures, exact copies of the model's own, and
   the file grows by them: 2.5 MB on a 7.6 MB knight, 0.2 MB on a low-detail one. A model with
   no shine picture is the same size as before.
+- Save as **OBJ** now writes the model's pictures. It wrote the shape and an `.mtl` that named
+  no picture at all, so the model opened plain grey in any other tool. The colour, the bumps
+  and the shine (two grey pictures, as in FBX) now lie beside the `.obj` as PNG or JPEG files,
+  and the `.mtl` names each by its file name alone, so the folder can be moved anywhere.
 - A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
   every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by
