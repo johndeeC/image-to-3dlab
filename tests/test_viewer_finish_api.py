@@ -378,6 +378,52 @@ def test_a_model_with_no_matching_run_gets_no_camera(tmp_path):
     assert finish.find_source_views(b"edited-or-foreign", tmp_path) is None
 
 
+RUN_GLB = "seb/robot__pixal3d__1/robot__pixal3d__1.glb"
+
+
+@pytest.mark.parametrize("named", [
+    RUN_GLB,                                                          # a new record: named from the output folder
+    "/home/someone/AssetFurnace/output/" + RUN_GLB,                   # an old one, from another machine
+    "C:\\Users\\bob\\AssetFurnace\\output\\" + RUN_GLB.replace("/", "\\"),
+    "/Users/me/Repos/gone/elsewhere/robot__pixal3d__1.glb",           # nothing left of its folder: it is beside its record
+    "robot__pixal3d__1.glb",
+])
+def test_the_camera_and_the_clean_up_are_found_however_the_record_names_its_model(tmp_path, monkeypatch, named):
+    root = tmp_path / "output"
+    views = _pixal3d_run(root)
+    record_path = views.parent / "robot__pixal3d__1.json"
+    record = json.loads(record_path.read_text())
+    record["output"]["path"] = named
+    record["post_dump"] = "robot__pixal3d__1.post.bin"
+    record_path.write_text(json.dumps(record))
+    dump = views.parent / "robot__pixal3d__1.post.bin"
+    dump.write_bytes(b"dump")
+    # Where the studio was started from does not matter: a decoy there is never picked.
+    decoy = tmp_path / "started-here"
+    (decoy / "robot__pixal3d__1.svviews").mkdir(parents=True)
+    (decoy / "robot__pixal3d__1.svviews" / "transforms.json").write_text("{}")
+    (decoy / "robot__pixal3d__1.post.bin").write_bytes(b"decoy")
+    monkeypatch.chdir(decoy)
+    assert finish.find_source_views(b"glb-bytes", root) == views
+    assert finish.find_source_dump(b"glb-bytes", root) == dump
+
+
+def test_the_record_kept_with_a_finish_run_has_no_folder_of_this_machine(tmp_path):
+    """`input/source.json` is a copy of the model's record, which may be from before the rule."""
+    generated = tmp_path / "generated"
+    _pixal3d_run(generated)
+    record_path = generated / "seb" / "robot__pixal3d__1" / "robot__pixal3d__1.json"
+    old = json.loads(record_path.read_text())
+    assert str(tmp_path) in old["output"]["path"]
+    record_path.write_text(json.dumps({**old, "license": {"name": "MIT"}}))
+    job = finish.FinishJobManager(tmp_path / "finish", generated).create("robot.glb", b"glb-bytes", b"png", {})
+    kept = job.input_dir / "source.json"
+    assert str(tmp_path) not in kept.read_text()
+    saved = json.loads(kept.read_text())
+    assert saved["output"]["path"] == RUN_GLB and saved["license"] == {"name": "MIT"}
+    assert saved["output"]["sha256"] == old["output"]["sha256"]
+
+
 def test_the_camera_is_copied_into_the_run_and_passed_to_the_worker(tmp_path):
     _pixal3d_run(tmp_path / "generated")
     manager = finish.FinishJobManager(tmp_path / "finish", tmp_path / "generated")

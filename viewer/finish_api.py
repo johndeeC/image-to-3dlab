@@ -34,6 +34,7 @@ import usage_api
 from image_to_3dlab import blender as blender_lookup
 from image_to_3dlab import processes
 from image_to_3dlab.host import APPLE, host_platform
+from image_to_3dlab.provenance import copy_record, resolve_path
 
 OUTPUT_ROOT = REPO / "output" / "finish"
 # Where generation runs (and their records) live, for matching an uploaded model to the run
@@ -333,12 +334,22 @@ def find_source_views(asset: bytes, root: Path = GENERATED_ROOT) -> Path | None:
     simply gets no photo stage.
     """
     for record_path, record in _matching_runs(asset, root):
-        views = Path((record.get("output") or {}).get("path", "")).with_suffix(".svviews")
+        views = _run_model(record, record_path, root).with_suffix(".svviews")
         if not (views / "transforms.json").is_file():
             views = record_path.with_name(_run_name(record_path) + ".svviews")
         if (views / "transforms.json").is_file():
             return views
     return None
+
+
+def _run_model(record: dict[str, Any], record_path: Path, root: Path) -> Path:
+    """The model a run's record names, wherever it is now. A new record names it from the
+    output folder, an old one by a full path that may be another machine's
+    (provenance.resolve_path); one that names nothing means the model beside it."""
+    named = (record.get("output") or {}).get("path")
+    if not isinstance(named, str) or not named:
+        return record_path.with_name(_run_name(record_path) + ".glb")
+    return resolve_path(named, root, beside=record_path.parent)
 
 
 def find_source_dump(asset: bytes, root: Path = GENERATED_ROOT) -> Path | None:
@@ -352,8 +363,7 @@ def find_source_dump(asset: bytes, root: Path = GENERATED_ROOT) -> Path | None:
         name = record.get("post_dump")
         if not name:
             continue
-        for folder in (Path((record.get("output") or {}).get("path", "")).parent,
-                       record_path.parent):
+        for folder in (_run_model(record, record_path, root).parent, record_path.parent):
             if (folder / name).is_file():
                 return folder / name
     return None
@@ -661,7 +671,8 @@ class FinishJobManager:
                     # Older Hero runs also use non-licence metadata from the source manifest.
                     record = next((path for path, _ in _matching_runs(asset, self.generated_root)), None)
                 if record is not None:
-                    shutil.copy(record, job.input_dir / "source.json")   # its licences, for provenance
+                    # its licences, for provenance (an old record's full paths do not come along)
+                    copy_record(record, job.input_dir / "source.json", output_root=self.generated_root)
                 # Written up front, not with the record at the end: a run that dies
                 # halfway is exactly the one worth resuming, and resuming it means
                 # knowing the settings the surviving intermediates were made with.
@@ -778,7 +789,7 @@ def run_job(job: FinishJob, manager: FinishJobManager = FINISH_JOBS) -> None:  #
             if hero and not job.record_path.is_file():
                 provenance = job.result_glb.with_suffix(".provenance.json")
                 if provenance.is_file():
-                    shutil.copy(provenance, job.record_path)   # what record_url serves
+                    copy_record(provenance, job.record_path, output_root=manager.generated_root)   # what record_url serves
             pixel_match = pixel_match_result(photo_ran, job.views_dir, job.settings)
             try:
                 (job.directory / PIXEL_MATCH_NAME).write_text(json.dumps({"pixel_match": pixel_match}),
