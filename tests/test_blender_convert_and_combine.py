@@ -1,26 +1,110 @@
 """Save as (scripts/blender_convert.py) and Put together (scripts/blender_combine_parts.py): the parts
-that run without Blender."""
+that run without Blender, and one run of FBX for Unreal in the real Blender where there is one."""
 
 from __future__ import annotations
 
 import json
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from image_to_3dlab.blender import find_blender
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
 import blender_combine_parts as combine
 import blender_convert as convert
 
 
 def test_save_as_reads_in_and_out_and_refuses_an_unknown_type():
-    assert convert.parse_args(["blender", "--", "a.glb", "b.fbx"]) == (Path("a.glb"), Path("b.fbx"))
+    assert convert.parse_args(["blender", "--", "a.glb", "b.fbx"]) == (Path("a.glb"), Path("b.fbx"), False)
     with pytest.raises(SystemExit, match="must end in"):
         convert.parse_args(["--", "a.glb", "b.stl"])
     with pytest.raises(SystemExit, match="usage"):
         convert.parse_args(["--", "a.glb"])
+
+
+def test_fbx_for_unreal_is_asked_for_after_out_and_only_goes_with_fbx():
+    assert convert.parse_args(["blender", "--", "a.glb", "b.fbx", "--unreal"]) == (Path("a.glb"), Path("b.fbx"), True)
+    assert convert.parse_args(["--", "a.glb", "B.FBX", "--unreal"])[2] is True
+    with pytest.raises(SystemExit, match="--unreal goes with an .fbx"):
+        convert.parse_args(["--", "a.glb", "b.obj", "--unreal"])
+    with pytest.raises(SystemExit, match="usage"):
+        convert.parse_args(["--", "a.glb", "b.fbx", "--unity"])
+    assert convert.kind_name(".fbx", unreal=True) == "FBX for Unreal"
+    assert [convert.kind_name(k) for k in (".fbx", ".obj", ".usdz")] == ["FBX", "OBJ", "USDZ"]
+
+
+def test_plain_fbx_obj_and_usdz_ask_blender_for_what_they_always_have():
+    assert convert.export_options(".fbx") == {"path_mode": "COPY", "embed_textures": True,
+                                              "add_leaf_bones": False, "bake_anim": True}
+    assert convert.export_options(".obj") == {"path_mode": "COPY", "export_materials": True}
+    assert convert.export_options(".usdz") == {"export_textures": True}
+
+
+def test_fbx_for_unreal_is_plain_fbx_plus_centimetres_a_turn_and_every_frame():
+    extra = {"apply_scale_options": "FBX_SCALE_NONE", "apply_unit_scale": True, "bake_space_transform": True,
+             "axis_forward": "Z", "axis_up": "Y", "bake_anim_simplify_factor": 0.0}
+    assert convert.export_options(".fbx", unreal=True) == convert.export_options(".fbx") | extra
+    assert convert.CM == 100.0
+    # the turn stays on the nodes when Blender's writer cannot be trusted to bake it; all else is the same
+    assert convert.export_options(".fbx", unreal=True, bake_turn=False) == (
+        convert.export_options(".fbx", unreal=True) | {"bake_space_transform": False})
+    assert convert.export_options(".fbx", bake_turn=False) == convert.export_options(".fbx")
+
+
+def test_the_turn_is_baked_unless_a_turned_node_hangs_two_deep():
+    rig = {"Armature": ("ARMATURE", None), "Body": ("MESH", "Armature"), "Hat": ("MESH", "Armature")}
+    assert convert.turn_bakes(rig) is True                                 # a skeleton never takes the turn
+    assert convert.turn_bakes({"world": ("EMPTY", None), "geometry_0": ("MESH", "world")}) is True
+    assert convert.turn_bakes({"chest": ("MESH", None)}) is True and convert.turn_bakes({}) is True
+    props = {"helmet": ("EMPTY", None), "world": ("EMPTY", "helmet"), "geometry_0": ("MESH", "world")}
+    assert convert.turn_bakes(props) is False                              # Blender's writer turns the third one twice
+    assert convert.turn_bakes(rig | {"Buckle": ("MESH", "Body")}) is False   # so it does a mesh hung on a skinned one
+    assert convert.turn_bakes(rig | {"Lens": ("CAMERA", "Hat")}) is True     # a camera takes no turn to get wrong
+
+
+def test_only_places_grow_and_a_bone_grows_with_its_skeleton():
+    grow = lambda path: convert.curve_factor(path, here=100.0, bones=250.0)
+    assert grow("location") == 100.0 and grow("delta_location") == 100.0
+    assert grow('pose.bones["bone_0"].location') == 250.0
+    assert grow('pose.bones["hips.location"].location') == 250.0        # a dot in a bone's name is still a bone
+    for still in ("rotation_quaternion", "rotation_euler", "scale", "delta_scale", 'pose.bones["bone_0"].scale',
+                  'pose.bones["bone_0"].rotation_quaternion', 'pose.bones["location"].scale',
+                  'key_blocks["Smile"].value', 'modifiers["x"].strength'):
+        assert grow(still) == 1.0, still
+
+
+def test_a_size_is_folded_in_only_when_it_is_the_same_all_round():
+    assert convert.even_scale((1.0, 1.0, 1.0)) == 1.0
+    assert convert.even_scale((0.01, 0.0100001, 0.0099999)) == pytest.approx(0.01)
+    assert convert.even_scale((2.0, 2.0, 1.0)) is None                  # squashed: stays on the node
+    assert convert.even_scale((-1.0, 1.0, 1.0)) is None                 # mirrored: stays on the node
+    assert convert.even_scale((0.0, 0.0, 0.0)) is None
+
+
+@pytest.mark.skipif(find_blender() is None, reason="needs Blender")
+def test_fbx_for_unreal_leaves_no_size_on_a_node_and_the_picture_as_it_was(tmp_path):
+    """The real script in the real Blender, on a scene built by tests/blender_unreal_scene.py."""
+    done = subprocess.run([str(find_blender()), "--background", "--factory-startup", "--python-exit-code", "1",
+                           "--python", str(REPO / "tests" / "blender_unreal_scene.py"), "--", str(REPO / "scripts"), str(tmp_path)],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=600)
+    assert done.returncode == 0, done.stdout[-2000:] + done.stderr[-2000:]
+    result = json.loads(next(line for line in done.stdout.splitlines() if line.startswith("RESULT::"))[len("RESULT::"):])
+    unfolded = ["Flat", "Slider"]                       # a squash and a keyed size cannot be folded into the shape
+    scene = result["scene"]
+    assert scene["kept"] == scene["sized"] == unfolded and scene["unit"] == 0.01
+    assert scene["travel_m"] == 6.0 and scene["grown_gap_cm"] < 0.01          # the walk grew with the walker
+    # nested: nodes hang two deep, where Blender cannot bake the turn. straight: saved with no GLB between
+    for name, turn_on_nodes in (("nested", True), ("flat", False), ("nested straight", True), ("flat straight", False)):
+        made = result[name]
+        assert made["sized"] == unfolded and made["unit"] == 1.0 and made["armature"] is True, (name, made)
+        assert made["twin_turned"] is turn_on_nodes, (name, made)
+        assert made["picture_gap_mm"] < 0.05, (name, made)
+    assert "UNREAL:: these keep a size of their own" in done.stdout and "(FBX for Unreal)" in done.stdout
 
 
 def test_parts_are_laid_out_in_a_centred_row_with_a_gap():
