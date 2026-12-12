@@ -306,7 +306,8 @@ read FBX. An OBJ is several files, and the box hands over one, so the download i
 - the `.obj` (the shape) and its `.mtl` (which picture goes where);
 - the pictures the `.mtl` names: colour, bumps, and the shine as two grey pictures, the way
   FBX gets them (`map_Pr` is roughness, `map_Pm` is metal);
-- the OBJ's licence record.
+- the OBJ's licence record. This copy names its files without the folders they sat in on
+  your machine, so the zip does not carry your user name to whoever gets it.
 
 Unzip it anywhere and keep the files together: the `.mtl` names each picture by its file
 name alone. Pictures are PNG or JPEG. Any other kind (some models carry WEBP, which OBJ

@@ -149,18 +149,24 @@ def test_an_obj_comes_as_one_zip_of_everything_it_needs(tmp_path, monkeypatch):
         named = convert.mtl_pictures(packed.read(f"{stem}.mtl").decode())
         assert named == ["Coat.png", "Shine_roughness.png", "Dents.jpg"] and set(named) < set(packed.namelist())   # found wherever it is unzipped
         assert all("/" not in name and "\\" not in name for name in packed.namelist())      # flat: no folders, no paths
-        for name in loose:                                   # each as it lies in the folder
+        for name in loose - {f"{stem}.provenance.json"}:     # each as it lies in the folder
             assert packed.read(name) == (made.parent / name).read_bytes()
         inside = json.loads(packed.read(f"{stem}.provenance.json"))
+        assert str(tmp_path) not in packed.read(f"{stem}.provenance.json").decode()     # where it sat on this machine stays here
         packed_obj = packed.getinfo(f"{stem}.obj")
         assert packed_obj.compress_size < packed_obj.file_size                  # the shape is text: it packs well
         assert packed.getinfo("Coat.png").compress_size == packed.getinfo("Coat.png").file_size   # a picture is packed already
     # the loose files stay, and the zip has a licence record of its own beside it
     assert {p.name for p in made.parent.iterdir()} == loose | {made.name, f"{stem}_obj.provenance.json"}
     beside = json.loads(made.with_suffix(".provenance.json").read_text())
-    for record, file in ((inside, made.with_name(f"{stem}.obj")), (beside, made)):
+    on_disk = json.loads(made.with_name(f"{stem}.provenance.json").read_text())
+    for record, file in ((on_disk, made.with_name(f"{stem}.obj")), (beside, made)):
         assert record["operation"] == "export" and record["license"]["name"] == "Apache-2.0"
         assert record["output"]["path"] == str(file) and record["input"]["path"] == str((tmp_path / "a" / "a.glb").resolve())
+    # the copy that travels in the zip names its files without their folders, and is the same record otherwise
+    assert inside["output"]["path"] == f"{stem}.obj" and inside["input"]["path"] == "a.glb"
+    assert inside == tj.for_handing_over(on_disk) and inside["license"] == on_disk["license"]
+    assert inside["output"]["sha256"] == on_disk["output"]["sha256"] and inside["input"]["sha256"] == on_disk["input"]["sha256"]
     import hashlib
 
     assert beside["output"]["sha256"] == hashlib.sha256(made.read_bytes()).hexdigest()
@@ -266,3 +272,12 @@ def test_a_right_view_is_the_left_one_mirrored_beside_it(tmp_path):
     with Image.open(tmp_path / job.result["picture"]) as right:
         assert right.getpixel((3, 0)) == (255, 0, 0)          # what was on the left is on the right
     assert tj.mirrored_name(Path("a/b.png")).name == "b__mirrored.png"
+
+
+def test_a_record_handed_over_names_files_without_their_folders():
+    record = {"input": {"path": "/Users/someone/output/a/a.glb", "sha256": "ab"}, "license": {"name": "MIT", "url": "https://x.test/a/b"},
+              "component_records": [{"output": {"path": "C:\\Users\\someone\\b.glb"}}, "plain"], "path": 3}
+    assert tj.for_handing_over(record) == {
+        "input": {"path": "a.glb", "sha256": "ab"}, "license": {"name": "MIT", "url": "https://x.test/a/b"},
+        "component_records": [{"output": {"path": "b.glb"}}, "plain"], "path": 3}
+    assert record["input"]["path"] == "/Users/someone/output/a/a.glb"            # the record it was given is not changed

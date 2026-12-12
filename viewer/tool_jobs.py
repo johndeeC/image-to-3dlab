@@ -10,6 +10,7 @@ Every file made carries its source's licence record, with what was done to it.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 import subprocess
@@ -184,13 +185,28 @@ def zip_name(made: Path) -> Path:
     return made.with_name(f"{made.stem}{ZIPPED[made.suffix.lower()]}.zip")
 
 
+def for_handing_over(record: Any) -> Any:
+    """A licence record as it goes to someone else: each `path` cut to its file name. Which
+    folder a file sat in on this machine, the user's name with it, is nobody else's to read. The
+    licences and the checksums are as they were."""
+    if isinstance(record, dict):
+        return {key: re.split(r"[\\/]", value)[-1] if key == "path" and isinstance(value, str) else for_handing_over(value)
+                for key, value in record.items()}
+    return [for_handing_over(value) for value in record] if isinstance(record, list) else record
+
+
 def zip_beside(made: Path) -> Path:
     """One zip of `made` and every file beside it (an OBJ's .mtl, its pictures, its licence
     record), flat: no folders inside, so the .mtl finds its pictures wherever it is unzipped.
-    The files stay where they are. Pictures go in as they are; they are packed already."""
+    The licence record goes in without this machine's folders (for_handing_over). The files stay
+    where they are. Pictures go in as they are; they are packed already."""
     target = zip_name(made)
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as packed:
         for file in sorted(p for p in made.parent.iterdir() if p.is_file() and p != target):
+            if file.name.endswith(".provenance.json"):       # the record travels; this machine's folders do not
+                record = for_handing_over(json.loads(file.read_text(encoding="utf-8")))
+                packed.writestr(file.name, json.dumps(record, indent=2, sort_keys=True) + "\n", zipfile.ZIP_DEFLATED)
+                continue
             packed.write(file, file.name, zipfile.ZIP_STORED if file.suffix.lower() in PICTURES else zipfile.ZIP_DEFLATED)
     return target
 
