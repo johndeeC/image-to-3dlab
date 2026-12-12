@@ -299,6 +299,17 @@ neither overwrites the other.
 Both keep every frame of a move as it is. Left to thin them, Blender's FBX writer lets the
 bones drift a few millimetres from the source between the frames it keeps.
 
+Both carry the model's pictures inside the file: colour, bumps and shine. A GLB keeps shine
+(roughness and metallic) as the green and blue of one picture. Blender's FBX writer only
+follows a picture wired straight into the shader, so it used to leave both out. `split_shine`
+makes a grey PNG of each, an exact copy, made once however many materials share the picture,
+and wires it straight in. A strength the GLB sets on top is worked into the copy. A material
+with numbers and no picture keeps its numbers, and a picture with no pixels to read is left as
+it was and named in the job's log (`SHINE:: ...`). In the file they are linked where Blender
+links them (`ShininessExponent` and `ReflectionFactor`). That is checked by reading the file
+back into Blender; whether another tool picks them up on import is not tested here. The two
+PNGs add their size to the file: about 2.5 MB for a 2048-pixel pair.
+
 A move is saved at the frame rate it was keyed at, read from the key times of every track in
 the file (`clip_fps`): the slowest rate that puts every key on a whole frame. The first track
 alone is not enough; it is often a still one with two keys.

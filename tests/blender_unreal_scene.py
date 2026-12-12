@@ -1,13 +1,15 @@
 """Runs inside Blender for tests/test_blender_convert_and_combine.py: builds a small scene with
-everything Save as can meet, makes an FBX for Unreal from it with the real script, and prints
-what came out as one `RESULT::{json}` line.
+everything Save as can meet, makes an FBX from it with the real script (for Unreal, and plain),
+and prints what came out as one `RESULT::{json}` line.
 
     blender --background --factory-startup --python tests/blender_unreal_scene.py -- SCRIPTS_DIR WORK_DIR
 
 The scene: a walking three-bone skeleton with a size, a place and a turn of its own; a skinned
 body with a size and an offset; a hat riding a bone; a crate with a shape key (under two sized
 empties when nested); a squashed box; a box whose place and size are keyed; two boxes sharing
-one shape at two sizes.
+one shape at two sizes. Their materials keep roughness and metallic the way a GLB does, as the
+green and blue of one picture: two share a picture, one has it at half strength with a flat
+blue, one has numbers and no picture, and one (when asked for) a picture with no pixels.
 """
 
 from __future__ import annotations
@@ -26,6 +28,8 @@ from io_scene_fbx import parse_fbx
 
 FRAMES = (1, 5, 10, 15, 20)                  # the keyed ones, and two between: where thinned keys show
 BONES = ("root", "mid", "tip")
+SOCKETS = ("Roughness", "Metallic")
+SHINE = {}                                   # material -> socket -> the bytes its picture should hold, bottom row first
 
 
 def box(name, size=(1.0, 1.0, 1.0), rings=1):
@@ -36,12 +40,47 @@ def box(name, size=(1.0, 1.0, 1.0), rings=1):
     faces += [(4 * k + i, 4 * k + (i + 1) % 4, 4 * k + 4 + (i + 1) % 4, 4 * k + 4 + i) for k in range(rings) for i in range(4)]
     data = bpy.data.meshes.new(name)
     data.from_pydata(verts, [], faces)
+    data.uv_layers.new()
     obj = bpy.data.objects.new(name, data)
     bpy.context.scene.collection.objects.link(obj)
     return obj
 
 
-def build(nested):
+def picture(name, width, height, green, blue):
+    """A picture kept as numbers, not colour: its green and blue worked out from each pixel's place."""
+    image = bpy.data.images.new(name, width, height, alpha=False, is_data=True)
+    places = [(x, y) for y in range(height) for x in range(width)]
+    image.pixels.foreach_set([c for x, y in places for c in (0.5, green(x, y) / 255, blue(x, y) / 255, 1.0)])
+    image.pack()
+    return image, [green(x, y) for x, y in places], [blue(x, y) for x, y in places]
+
+
+def shiny(obj, name, image=None, rough=1.0):
+    """A material on `obj`, wired the way Blender's GLB reader wires one: one picture, its green
+    feeding roughness (`rough` times as strong) and its blue metallic. No picture: two numbers."""
+    material = bpy.data.materials.new(name)
+    if material.node_tree is None:
+        material.use_nodes = True
+    tree = material.node_tree
+    shader = next(n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+    obj.data.materials.append(material)
+    if image is None:
+        shader.inputs["Roughness"].default_value, shader.inputs["Metallic"].default_value = 0.3, 0.9
+        return
+    held, split = tree.nodes.new("ShaderNodeTexImage"), tree.nodes.new("ShaderNodeSeparateColor")
+    held.image = image
+    tree.links.new(held.outputs["Color"], split.inputs[0])
+    tree.links.new(split.outputs["Blue"], shader.inputs["Metallic"])
+    if rough == 1.0:
+        tree.links.new(split.outputs["Green"], shader.inputs["Roughness"])
+    else:
+        times = tree.nodes.new("ShaderNodeMath")
+        times.operation, times.inputs[1].default_value = "MULTIPLY", rough
+        tree.links.new(split.outputs["Green"], times.inputs[0])
+        tree.links.new(times.outputs[0], shader.inputs["Roughness"])
+
+
+def build(nested, lost=False):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     scene = bpy.context.scene
     scene.render.fps, scene.frame_start, scene.frame_end = 30, FRAMES[0], FRAMES[-1]
@@ -113,6 +152,18 @@ def build(nested):
     other = bpy.data.objects.new("TwinB", twin.data)
     scene.collection.objects.link(other)
     other.location, other.scale = (2, 4, 0), (3, 3, 3)
+    shared, green, blue = picture("Shared", 8, 4, lambda x, y: 16 * x + 2 * y, lambda x, y: 255 - 30 * y - x)
+    shiny(body, "Steel", shared)
+    shiny(crate, "Brass", shared)
+    SHINE["Steel"] = SHINE["Brass"] = dict(zip(SOCKETS, (green, blue), strict=True))
+    halved, green, blue = picture("Halved", 4, 4, lambda x, y: 40 * x + 20 * y, lambda x, y: 0)
+    shiny(hat, "Felt", halved, rough=0.5)
+    SHINE["Felt"] = dict(zip(SOCKETS, ([g // 2 for g in green], blue), strict=True))
+    shiny(flat, "Paint")
+    if lost:                                     # a GLB cannot be written with it, so only where there is none between
+        gone = bpy.data.images.new("Gone", 4, 4)
+        gone.source, gone.filepath = "FILE", "//gone.png"
+        shiny(slider, "Lost", gone)
     bpy.context.view_layer.update()
 
 
@@ -155,6 +206,27 @@ def read(path):
     return measure()
 
 
+def shine():
+    """What each material of the open scene has on its two shine sockets: a number, or a picture
+    and how far its pixels are, in 255ths, from the ones it should hold."""
+    out = {}
+    for material in bpy.data.materials:
+        shader = next(n for n in material.node_tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled")
+        for socket in SOCKETS:
+            fed = shader.inputs[socket]
+            image = fed.links[0].from_node.image if fed.is_linked and fed.links[0].from_node.bl_idname == "ShaderNodeTexImage" else None
+            if not fed.is_linked:
+                out[f"{material.name} {socket}"] = round(fed.default_value, 4)
+            elif image is None or not image.size[0]:
+                out[f"{material.name} {socket}"] = "not a picture"
+            else:
+                got = [round(v * 255) for v in image.pixels[:][0::image.channels]]
+                want = SHINE[material.name][socket]
+                out[f"{material.name} {socket}"] = {"gap": max(abs(a - b) for a, b in zip(got, want, strict=True)),
+                                                    "numbers": image.colorspace_settings.name == "Non-Color"}
+    return out
+
+
 def in_the_scene():
     """Sized in place: everything 100 times bigger, and only what cannot be folded keeps a size."""
     build(nested=True)
@@ -171,7 +243,7 @@ def in_the_scene():
 def straight_out(nested):
     """The scene as built, saved as FBX for Unreal with no GLB between, so every node still hangs
     where it was put (a GLB re-hangs what hangs on a skinned mesh)."""
-    build(nested)
+    build(nested, lost=True)
     source = measure()
     fbx = Path(WORK) / f"straight{nested:d}.fbx"
     convert.save_scene(bpy, fbx, unreal=True)
@@ -192,19 +264,23 @@ def through_the_script(nested, unreal=True):
 
 
 def facts(fbx, source):
-    """What the FBX says of itself, and how far its picture is from `source`."""
+    """What the FBX says of itself, and how far its picture and its shine are from `source`."""
     root, _ = parse_fbx.parse(fbx)
     scales, turned = {}, {}
-    for model in (e for e in next(e for e in root.elems if e.id == b"Objects").elems if e.id == b"Model"):
+    objects = next(e for e in root.elems if e.id == b"Objects").elems
+    inside = sorted(e.props[1].split(b"\x00")[0].decode() for e in objects
+                    if e.id == b"Video" and any(c.id == b"Content" and c.props and len(c.props[0]) for c in e.elems))
+    for model in (e for e in objects if e.id == b"Model"):
         name = model.props[1].split(b"\x00")[0].decode()
         found = {p.props[0]: list(p.props[4:]) for block in model.elems if block.id == b"Properties70" for p in block.elems}
         scales[name] = found.get(b"Lcl Scaling", [1.0, 1.0, 1.0])
         turned[name] = b"Lcl Rotation" in found
     settings = next(e for e in root.elems if e.id == b"GlobalSettings")
     unit = next(p.props[4] for block in settings.elems for p in block.elems if p.props[0] == b"UnitScaleFactor")
+    gap = worst(source, read(fbx)) * 1000            # and leaves the FBX open, for shine() to look at
     return {"sized": sorted(n for n, s in scales.items() if max(abs(v - 1.0) for v in s) > 1e-4), "nodes": len(scales),
             "unit": unit, "armature": "Armature" in scales, "twin_turned": turned["TwinA"],
-            "picture_gap_mm": worst(source, read(fbx)) * 1000}
+            "picture_gap_mm": gap, "shine": shine(), "shine_pictures": [n for n in inside if n.endswith(("_roughness", "_metallic"))]}
 
 
 if __name__ == "__main__":

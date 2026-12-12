@@ -207,6 +207,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Save as **FBX** keeps every frame of a move, as FBX for Unreal already did. Blender was left to
   thin them, and between the frames it kept the bones sat a few millimetres off the model (up to
   6.5 mm on a walk). A file with a move is a few percent bigger; one without is the same.
+- Save as **FBX** and **FBX for Unreal** now carry the shine picture: how rough and how metal
+  each part of a model is. It was left out, so the file had the colour and the bumps but every
+  part shone the same. It goes in as two grey pictures, exact copies of the model's own, and
+  the file grows by them: 2.5 MB on a 7.6 MB knight, 0.2 MB on a low-detail one. A model with
+  no shine picture is the same size as before.
 - A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
   every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by

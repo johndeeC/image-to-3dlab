@@ -6,6 +6,9 @@ The type follows OUT's extension. FBX keeps a rig and its moves, with the textur
 into the file; OBJ is shape and texture only (an .mtl and the pictures beside it); USDZ is
 for Apple's Quick Look and Reality Composer. The canvas's Save as box runs this.
 
+A GLB keeps roughness and metallic as two channels of one picture, which Blender's FBX writer
+does not follow. So for FBX each gets a grey picture of its own first, an exact copy.
+
 A move keeps its own frame rate: Blender starts at 24 frames a second and would otherwise
 re-time a 30-a-second move onto 24. And the little spheres Blender draws bones with on import
 are left out, so they do not end up in the saved file as an extra mesh.
@@ -26,6 +29,7 @@ import json
 import math
 import struct
 import sys
+import zlib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -42,6 +46,9 @@ GLB_MAGIC, JSON_CHUNK, BIN_CHUNK = 0x46546C67, 0x4E4F534A, 0x004E4942
 FLOAT = 5126                    # glTF's number for 32-bit floats, the only type key times come in
 RATES = range(1, 241)           # frames a second a move may be keyed at
 ON_FRAME = 0.01                 # how near a whole frame a key must fall to count as on it
+SHINE = {"Roughness": "roughness", "Metallic": "metallic"}     # the shader's two shine sockets, and what a picture for each is called
+CHANNELS = {"Red": 0, "Green": 1, "Blue": 2}
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 
 
 def key_times(glb: bytes) -> list[list[float]]:
@@ -250,6 +257,95 @@ def size_for_unreal(bpy, factor: float = CM) -> list[str]:
     return kept
 
 
+def grey_rows(pixels, width: int, height: int, channel: int, strength: float = 1.0):
+    """One channel of a picture as bytes, [height, width] with the top row first, made `strength`
+    times as bright. `pixels` is a picture the way Blender hands it over: floats, a pixel's
+    channels in turn, the bottom row first."""
+    import numpy as np
+
+    grid = np.asarray(pixels, dtype=np.float32).reshape(height, width, -1)
+    grey = grid[::-1, :, min(channel, grid.shape[2] - 1)] * strength
+    return np.rint(np.clip(grey, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def grey_png(rows) -> bytes:
+    """An 8-bit grey PNG of `rows` (bytes, [height, width], top row first), nothing lost. Each
+    row is stored as its change from the row above, which packs smaller."""
+    import numpy as np
+
+    height, width = rows.shape
+    change = np.diff(rows, axis=0, prepend=np.zeros((1, width), np.uint8))
+    lines = np.concatenate([np.full((height, 1), 2, np.uint8), change], axis=1).tobytes()     # 2: PNG's name for that
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    head = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)       # 8 bits a pixel, grey
+    return PNG_MAGIC + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(lines, 9)) + chunk(b"IEND", b"")
+
+
+def shine_source(socket):
+    """Where a shine socket gets its values when they are one channel of a shared picture, the
+    way Blender's GLB reader wires it: (the picture's node, which channel, how strong). None
+    when it is fed any other way: a plain number, or a picture of its own."""
+    strength, link = 1.0, socket.links[0] if socket.is_linked else None
+    if link and link.from_node.bl_idname == "ShaderNodeMath" and link.from_node.operation == "MULTIPLY":     # a GLB's strength
+        fed = [s for s in link.from_node.inputs[:2] if s.is_linked]
+        if len(fed) != 1:
+            return None
+        strength = next(s.default_value for s in link.from_node.inputs[:2] if not s.is_linked)
+        link = fed[0].links[0]
+    if link is None or link.from_node.bl_idname != "ShaderNodeSeparateColor" or link.from_node.mode != "RGB":
+        return None
+    feed = link.from_node.inputs[0]
+    node = feed.links[0].from_node if feed.is_linked else None
+    if node is None or node.bl_idname != "ShaderNodeTexImage" or node.image is None or link.from_socket.name not in CHANNELS:
+        return None
+    return node, CHANNELS[link.from_socket.name], strength
+
+
+def split_shine(bpy) -> list[str]:
+    """Give roughness and metallic a grey picture each, wired straight into the shader. A GLB
+    keeps the two in one picture (green and blue), and Blender's FBX writer only follows a
+    picture wired straight in, so both were left out of the file. Each grey picture is an exact
+    copy of its channel, made once however many materials share it, and packed in the scene
+    as a PNG for the writer to put in the file. A number with no picture is left alone, and so
+    is one flat value across a picture: that is still a picture. Returns the materials whose
+    picture has no pixels to copy."""
+    import numpy as np
+
+    made: dict[tuple, Any] = {}
+    unread = []
+    for material in bpy.data.materials:
+        tree = material.node_tree
+        for shader in [n for n in tree.nodes if n.bl_idname == "ShaderNodeBsdfPrincipled"] if tree else []:
+            for socket_name, word in SHINE.items():
+                found = shine_source(shader.inputs[socket_name])
+                if found is None:
+                    continue
+                node, channel, strength = found
+                image = node.image
+                width, height = image.size
+                if not width or not height:
+                    unread.append(material.name)
+                    continue
+                if (image.name, channel, strength) not in made:
+                    pixels = np.empty(width * height * image.channels, dtype=np.float32)
+                    image.pixels.foreach_get(pixels)
+                    data = grey_png(grey_rows(pixels, width, height, channel, strength))
+                    picture = bpy.data.images.new(f"{image.name}_{word}", width, height, alpha=False, is_data=True)
+                    picture.pack(data=data, data_len=len(data))
+                    picture.source, picture.filepath = "FILE", f"//{bpy.path.clean_name(picture.name)}.png"
+                    picture.colorspace_settings.name = "Non-Color"
+                    made[image.name, channel, strength] = picture
+                own = tree.nodes.new("ShaderNodeTexImage")
+                own.image, own.interpolation, own.extension = made[image.name, channel, strength], node.interpolation, node.extension
+                if node.inputs["Vector"].is_linked:             # laid on the model the way the shared picture is
+                    tree.links.new(node.inputs["Vector"].links[0].from_socket, own.inputs["Vector"])
+                tree.links.new(own.outputs["Color"], shader.inputs[socket_name])
+    return sorted(set(unread))
+
+
 def name_armature(bpy) -> None:
     """Call the skeleton exactly "Armature": Unreal drops a top node of that name, and keeps any
     other as an extra bone above the root."""
@@ -274,6 +370,9 @@ def save_scene(bpy, destination: Path, unreal: bool = False) -> None:
         nodes = {o.name: (o.type, o.parent.name if o.parent else None) for o in bpy.data.objects}
         options = export_options(kind, unreal, bake_turn=turn_bakes(nodes))
     if kind == ".fbx":
+        unread = split_shine(bpy)
+        if unread:
+            print(f"SHINE:: no pixels to read in the shine picture of: {', '.join(unread)}")
         bpy.ops.export_scene.fbx(filepath=str(destination), **options)
     elif kind == ".obj":
         bpy.ops.wm.obj_export(filepath=str(destination), **options)

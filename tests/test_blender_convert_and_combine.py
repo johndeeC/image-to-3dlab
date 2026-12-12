@@ -3,13 +3,16 @@ that run without Blender, and one run of FBX for Unreal in the real Blender wher
 
 from __future__ import annotations
 
+import io
 import json
 import struct
 import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PIL import Image
 
 from image_to_3dlab.blender import find_blender
 
@@ -110,6 +113,41 @@ def test_fbx_for_unreal_leaves_no_size_on_a_node_and_the_picture_as_it_was(tmp_p
     assert "UNREAL:: these keep a size of their own" in done.stdout and "(FBX for Unreal)" in done.stdout
     # plain FBX keeps every frame too: thinned, this scene's slow lean sat 0.15 mm off between its keys
     assert result["plain"]["picture_gap_mm"] < 0.05 and result["plain"]["unit"] == 1.0 and "(FBX)" in done.stdout, result["plain"]
+    # roughness and metallic, kept as the green and blue of one picture, each reach the FBX as a grey picture of their own
+    for name in ("nested", "flat", "nested straight", "flat straight", "plain"):
+        shine, inside = result[name]["shine"], result[name]["shine_pictures"]
+        for material in ("Steel", "Brass", "Felt"):     # two that share a picture; one at half strength, its blue flat
+            for socket in ("Roughness", "Metallic"):
+                assert shine[f"{material} {socket}"] == {"gap": 0, "numbers": True}, (name, material, socket, shine)
+        assert [n.rsplit("_", 1)[1] for n in inside] == ["metallic", "roughness"] * 2, (name, inside)     # the shared one made once
+        assert (shine["Paint Roughness"], shine["Paint Metallic"]) == pytest.approx((0.3, 0.9), abs=1e-3)   # numbers stay numbers
+        if name.endswith("straight"):                   # a picture with no pixels is left as it was, and said
+            assert isinstance(shine["Lost Roughness"], float) and isinstance(shine["Lost Metallic"], float), (name, shine)
+    assert "SHINE:: no pixels to read in the shine picture of: Lost" in done.stdout
+
+
+def test_a_grey_picture_is_one_channel_top_row_first_as_bytes():
+    # Blender hands pixels over as floats, bottom row first: here 2 wide, 3 high, green = 10 * row + column
+    pixels = [c for row in range(3) for column in range(2) for c in (0.9, (10 * row + column) / 255, 0.2, 1.0)]
+    assert convert.grey_rows(pixels, 2, 3, 1).tolist() == [[20, 21], [10, 11], [0, 1]]
+    assert convert.grey_rows(pixels, 2, 3, 2).tolist() == [[51, 51]] * 3
+    assert convert.grey_rows(pixels, 2, 3, 1, strength=2.0).tolist() == [[40, 42], [20, 22], [0, 2]]
+    assert convert.grey_rows(pixels, 2, 3, 0, strength=4.0).tolist() == [[255, 255]] * 3              # never past white
+    assert convert.grey_rows([0.25, 0.5, 0.75, 1.0], 2, 2, 2).tolist() == [[191, 255], [64, 128]]       # one number a pixel
+    assert convert.grey_rows(pixels, 2, 3, 1).dtype == np.uint8
+
+
+@pytest.mark.parametrize("width, height", [(1, 1), (5, 3), (64, 48)])
+def test_a_grey_png_reads_back_as_the_bytes_it_was_made_from(width, height):
+    rows = np.random.default_rng(width).integers(0, 256, (height, width), dtype=np.uint8)
+    rows[0, 0], rows[-1, -1] = 0, 255
+    with Image.open(io.BytesIO(convert.grey_png(rows))) as picture:
+        assert (picture.mode, picture.size) == ("L", (width, height))
+        assert np.array_equal(np.asarray(picture), rows)
+
+
+def test_a_flat_grey_png_is_small():
+    assert len(convert.grey_png(np.full((512, 512), 77, np.uint8))) < 1000
 
 
 def test_parts_are_laid_out_in_a_centred_row_with_a_gap():
