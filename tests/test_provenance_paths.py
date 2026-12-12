@@ -131,6 +131,16 @@ def test_a_bare_name_can_be_looked_for_beside_the_record(tmp_path):
     assert p.resolve_path("exports/knight__export__1/knight.fbx", root, beside=tmp_path) == folder / "knight.fbx"
 
 
+def test_an_old_full_path_whose_file_moved_is_looked_for_beside_the_record(tmp_path):
+    """SF3D's record names the place its model was first written; the studio then moves both."""
+    root = _out(tmp_path)
+    folder = root / "exports" / "knight__export__1"
+    stale = root / "exports" / "knight__export__1" / "conditional" / "knight.fbx"
+    assert p.resolve_path(str(stale), root, beside=folder) == folder / "knight.fbx"
+    assert p.resolve_path("exports/knight__export__1/conditional/knight.fbx", root, beside=folder) == folder / "knight.fbx"
+    assert p.resolve_path(str(stale), root) == stale, "nothing to go on: the place it was named"
+
+
 def test_a_record_cannot_point_out_of_the_output_folder_with_dots(tmp_path):
     root = _out(tmp_path)
     (tmp_path / "secret.txt").write_text("x")

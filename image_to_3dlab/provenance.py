@@ -110,7 +110,7 @@ def resolve_path(value: str | os.PathLike[str], output_root: str | os.PathLike[s
     parts = _parts(text)
     if is_full_path(text):
         named = Path(os.path.expanduser(text))
-        if not _from_another_system(text) and (_inside(str(named), str(root)) is not None or named.exists()):
+        if not _from_another_system(text) and named.exists():
             return named
     else:
         if ".." in parts:        # a record never climbs out of the output folder
@@ -181,7 +181,7 @@ def copy_record(source: Path, target: Path, *, output_root: str | os.PathLike[st
         record = None
     clean = portable_record(record, output_root)
     if isinstance(record, dict) and clean != record:
-        target.write_text(record_text(clean), encoding="utf-8")   # not a provenance record: a copy of one, as it was stamped
+        target.write_text(record_text(clean), encoding="utf-8")   # a copy: stamped when it was made, so not stamped again
     else:
         target.write_bytes(data)
     return target
