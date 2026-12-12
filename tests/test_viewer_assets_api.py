@@ -123,6 +123,18 @@ def test_newest_activity_first(output):
     assert names[-1] == "orc"                 # 500
 
 
+def test_a_saved_obj_its_pictures_and_its_zip_are_not_library_assets(output):
+    """Save as OBJ leaves pictures in exports/. They are parts of a saved file, not pictures made here."""
+    before = aa.list_assets(output, with_runs=True)
+    stem = "a-chunky-knight__export__20261212-101500"
+    # the last picture is named as a Library picture would be, were it under images/
+    for name in (f"{stem}.obj", f"{stem}.mtl", "Image_0.png", "detail_normal.jpg", "Image_1_roughness.png", f"{stem}.png",
+                 f"{stem}.provenance.json", f"{stem}_obj.zip", f"{stem}_obj.provenance.json"):
+        _write(output / "exports" / stem / name, name, 9000)
+    assert aa.list_assets(output, with_runs=True) == before
+    assert "exports" not in json.dumps(aa.assets_payload(output))
+
+
 def test_every_path_stays_inside_output(output):
     for asset in aa.list_assets(output):
         for key in ("picture", "model", "finished", "rigged"):
