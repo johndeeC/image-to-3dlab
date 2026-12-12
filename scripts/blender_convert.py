@@ -15,8 +15,8 @@ play at the right size. Pick it if the model goes into Unreal. Blender counts in
 Unreal in centimetres. A plain FBX bridges that with a x100 on its top node, which Unreal puts
 into the skeleton but not into a move's keys, so the move plays 100 times too small. This one
 writes centimetres into the shapes, the bones and the keys themselves, leaves every node at
-size 1, and turns the model to face the way Unreal's own characters do. The plain FBX is left
-as it always was, for everything else that reads one.
+size 1, and turns the model to face the way Unreal's own characters do. The plain FBX keeps
+its x100, for everything else that reads one. Both keep every frame of a move.
 """
 
 from __future__ import annotations
@@ -126,17 +126,19 @@ def kind_name(kind: str, unreal: bool = False) -> str:
 
 
 def export_options(kind: str, unreal: bool = False, *, bake_turn: bool = True) -> dict[str, Any]:
-    """What Blender's writer for `kind` is asked for. For Unreal: centimetres with no size left
-    on a node, turned to face Unreal's way (the turn baked into the shapes when `bake_turn`,
-    else left on the top nodes), and every frame of a move kept as it is."""
+    """What Blender's writer for `kind` is asked for. Either FBX keeps every frame of a move as
+    it is: left to thin them, Blender lets the bones drift from the source by millimetres. For
+    Unreal: centimetres with no size left on a node, turned to face Unreal's way (the turn baked
+    into the shapes when `bake_turn`, else left on the top nodes)."""
     if kind == ".obj":
         return {"path_mode": "COPY", "export_materials": True}
     if kind == ".usdz":
         return {"export_textures": True}
-    options: dict[str, Any] = {"path_mode": "COPY", "embed_textures": True, "add_leaf_bones": False, "bake_anim": True}
+    options: dict[str, Any] = {"path_mode": "COPY", "embed_textures": True, "add_leaf_bones": False, "bake_anim": True,
+                               "bake_anim_simplify_factor": 0.0}
     if unreal:
         options |= {"apply_scale_options": "FBX_SCALE_NONE", "apply_unit_scale": True, "bake_space_transform": bake_turn,
-                    "axis_forward": "Z", "axis_up": "Y", "bake_anim_simplify_factor": 0.0}
+                    "axis_forward": "Z", "axis_up": "Y"}
     return options
 
 

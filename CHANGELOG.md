@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Canvas: **Save as** has a fourth file type, **FBX for Unreal**. It is sized and turned for
   Unreal Engine, so moves play at the right size; a plain FBX's move plays 100 times too small
   there and the character sinks to its waist. Pick it if the model goes into Unreal. The file
-  still ends in `.fbx`, with `_unreal` in its name. Plain **FBX** is unchanged. Agents set the
+  still ends in `.fbx`, with `_unreal` in its name. Plain **FBX** is still there. Agents set the
   box's `format` to `fbx_unreal`; on the command line it is `--unreal` after the FBX's name.
 - **Helper machine**: a second computer on your Wi-Fi that does jobs for this studio. The first
   job it does is drawing a picture with FLUX.2 [klein]. On Setup & Status, switch on **Listen
@@ -204,6 +204,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Save as reads a move's frame rate from all of its tracks, not only the first. Where the first
   was a still one with two keys, a 30-a-second move read as 2 a second and was saved that way.
   Moves made here were not hit; a model brought in from Blender could be.
+- Save as **FBX** keeps every frame of a move, as FBX for Unreal already did. Blender was left to
+  thin them, and between the frames it kept the bones sat a few millimetres off the model (up to
+  6.5 mm on a walk). A file with a move is a few percent bigger; one without is the same.
 - A picture's record now names what really drew it. It said "stable-diffusion.cpp (Metal)" on
   every machine, an NVIDIA or AMD box included; those now say CUDA, or ROCm or Vulkan.
 - Sound: a try that came out quiet is now turned up to the same level as the others (never by

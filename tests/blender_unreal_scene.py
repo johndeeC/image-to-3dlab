@@ -24,7 +24,7 @@ sys.path.insert(0, SCRIPTS)
 import blender_convert as convert
 from io_scene_fbx import parse_fbx
 
-FRAMES = (1, 10, 20)
+FRAMES = (1, 5, 10, 15, 20)                  # the keyed ones, and two between: where thinned keys show
 BONES = ("root", "mid", "tip")
 
 
@@ -77,6 +77,10 @@ def build(nested):
         arm.pose.bones["mid"].rotation_mode = "XYZ"
         arm.pose.bones["mid"].rotation_euler = (bend, 0, 0)
         arm.pose.bones["mid"].keyframe_insert("rotation_euler", frame=frame)
+    for frame, lean in ((1, 1.0), (20, 1.03)):   # a slow lean: steps small enough for Blender's FBX writer to thin
+        arm.pose.bones["tip"].rotation_mode = "XYZ"
+        arm.pose.bones["tip"].rotation_euler = (lean, 0, 0)
+        arm.pose.bones["tip"].keyframe_insert("rotation_euler", frame=frame)
     crate = box("Crate")
     crate.location, crate.rotation_euler, crate.scale = (0.3, 0, 0), (0, 0.5, 0), (2, 2, 2)
     crate.shape_key_add(name="Basis")
@@ -114,7 +118,7 @@ def build(nested):
 
 def measure():
     """Every mesh's points as they are drawn (skinned, shape keys on) and every bone's head, in
-    the world, at three frames."""
+    the world, at five frames."""
     scene, out = bpy.context.scene, {}
     for frame in FRAMES:
         scene.frame_set(frame)
@@ -174,15 +178,15 @@ def straight_out(nested):
     return facts(str(fbx), source)
 
 
-def through_the_script(nested):
-    """The real script, GLB in and FBX for Unreal out, then the FBX read back beside the GLB."""
+def through_the_script(nested, unreal=True):
+    """The real script, GLB in and FBX out (for Unreal, or plain), then the FBX read back beside the GLB."""
     build(nested)
-    glb, fbx = str(Path(WORK) / f"scene{nested:d}.glb"), str(Path(WORK) / f"scene{nested:d}.fbx")
+    glb, fbx = str(Path(WORK) / f"scene{nested:d}.glb"), str(Path(WORK) / f"scene{nested:d}{unreal:d}.fbx")
     bpy.ops.export_scene.gltf(filepath=glb, export_format="GLB", export_animations=True, export_animation_mode="SCENE",
                               export_optimize_animation_size=True)        # a still channel keeps two keys: the crate's comes first
     source = read(glb)
     bpy.ops.wm.read_factory_settings(use_empty=True)
-    sys.argv = ["blender", "--", glb, fbx, "--unreal"]
+    sys.argv = ["blender", "--", glb, fbx, *(["--unreal"] if unreal else [])]
     assert convert.main() == 0
     return {"fps": bpy.context.scene.render.fps, "first_track_keys": len(convert.key_times(Path(glb).read_bytes())[0])} | facts(fbx, source)
 
@@ -205,4 +209,5 @@ def facts(fbx, source):
 
 if __name__ == "__main__":
     print("RESULT::" + json.dumps({"scene": in_the_scene(), "nested": through_the_script(True), "flat": through_the_script(False),
-                                   "nested straight": straight_out(True), "flat straight": straight_out(False)}))
+                                   "nested straight": straight_out(True), "flat straight": straight_out(False),
+                                   "plain": through_the_script(False, unreal=False)}))

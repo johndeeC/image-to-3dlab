@@ -38,16 +38,17 @@ def test_fbx_for_unreal_is_asked_for_after_out_and_only_goes_with_fbx():
     assert [convert.kind_name(k) for k in (".fbx", ".obj", ".usdz")] == ["FBX", "OBJ", "USDZ"]
 
 
-def test_plain_fbx_obj_and_usdz_ask_blender_for_what_they_always_have():
-    assert convert.export_options(".fbx") == {"path_mode": "COPY", "embed_textures": True,
-                                              "add_leaf_bones": False, "bake_anim": True}
+def test_fbx_keeps_every_frame_and_obj_and_usdz_ask_for_what_they_always_have():
+    # 0.0: Blender's own 1.0 drops keys it can guess back, and the bones drift from the source by millimetres
+    assert convert.export_options(".fbx") == {"path_mode": "COPY", "embed_textures": True, "add_leaf_bones": False,
+                                              "bake_anim": True, "bake_anim_simplify_factor": 0.0}
     assert convert.export_options(".obj") == {"path_mode": "COPY", "export_materials": True}
     assert convert.export_options(".usdz") == {"export_textures": True}
 
 
-def test_fbx_for_unreal_is_plain_fbx_plus_centimetres_a_turn_and_every_frame():
+def test_fbx_for_unreal_is_plain_fbx_plus_centimetres_and_a_turn():
     extra = {"apply_scale_options": "FBX_SCALE_NONE", "apply_unit_scale": True, "bake_space_transform": True,
-             "axis_forward": "Z", "axis_up": "Y", "bake_anim_simplify_factor": 0.0}
+             "axis_forward": "Z", "axis_up": "Y"}
     assert convert.export_options(".fbx", unreal=True) == convert.export_options(".fbx") | extra
     assert convert.CM == 100.0
     # the turn stays on the nodes when Blender's writer cannot be trusted to bake it; all else is the same
@@ -107,6 +108,8 @@ def test_fbx_for_unreal_leaves_no_size_on_a_node_and_the_picture_as_it_was(tmp_p
     for name in ("nested", "flat"):                     # the GLB's first track is a still one with two keys: it read as 2
         assert result[name]["first_track_keys"] == 2 and result[name]["fps"] == 30, (name, result[name])
     assert "UNREAL:: these keep a size of their own" in done.stdout and "(FBX for Unreal)" in done.stdout
+    # plain FBX keeps every frame too: thinned, this scene's slow lean sat 0.15 mm off between its keys
+    assert result["plain"]["picture_gap_mm"] < 0.05 and result["plain"]["unit"] == 1.0 and "(FBX)" in done.stdout, result["plain"]
 
 
 def test_parts_are_laid_out_in_a_centred_row_with_a_gap():

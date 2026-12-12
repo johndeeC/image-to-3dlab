@@ -286,15 +286,18 @@ source's licence record with what was done to it. Repaint is a generate route of
 `.fbx`; the Unreal one has `_unreal` in its name, and each save gets a folder of its own, so
 neither overwrites the other.
 
-- **FBX** is Blender's usual one, and is left as it always was. Blender counts in metres and
-  FBX in centimetres, and this file bridges that with a ×100 on its top node.
+- **FBX** is Blender's usual one. Blender counts in metres and FBX in centimetres, and this
+  file bridges that with a ×100 on its top node.
 - **FBX for Unreal** is sized and turned for Unreal Engine, so moves play at the right size.
   Pick it if the model goes into Unreal. Unreal puts that ×100 into the skeleton but not into
   a move's keys, so a plain FBX's move plays 100 times too small and the character sinks to
   its waist. This one has no ×100 to trip on: the centimetres are in the shapes, the bones
   and the keys, every node is left at size 1, and the model is turned to face the way
-  Unreal's own characters do. Every frame of a move is kept as it is. The skeleton is named
-  `Armature`, the one name Unreal drops rather than keeps as an extra bone.
+  Unreal's own characters do. The skeleton is named `Armature`, the one name Unreal drops
+  rather than keeps as an extra bone.
+
+Both keep every frame of a move as it is. Left to thin them, Blender's FBX writer lets the
+bones drift a few millimetres from the source between the frames it keeps.
 
 A move is saved at the frame rate it was keyed at, read from the key times of every track in
 the file (`clip_fps`): the slowest rate that puts every key on a whole frame. The first track
