@@ -234,10 +234,11 @@ tuning checklist. Manual fitting and visual weight/deformation review remain req
 
 ## Project upkeep
 
-Numbers about the project itself, not about any asset.
+Numbers about the project itself, and housekeeping for a whole output folder: not about any one asset.
 
 | Script | What it does |
 |---|---|
+| `clean_record_paths.py` | Take this machine's folders out of the licence records already in an output folder. |
 | `discord_release_card.py` | Post a GitHub release to Discord as a tidy card instead of a bare link. |
 | `discord_pr_card.py` | Post a GitHub pull request to Discord as a tidy card, like the release cards. |
 | `repo_traffic.py` | Save a repo's GitHub traffic and its one-line install counts into one CSV, a row per day. |
