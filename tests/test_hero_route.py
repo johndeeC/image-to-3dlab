@@ -20,6 +20,26 @@ def test_a_run_record_is_found_under_either_name(tmp_path):
     assert hero_route.run_record_path(model).name == "body.provenance.json", "the new name wins"
 
 
+def test_the_bodys_record_is_kept_under_its_own_name_without_this_machines_folders(tmp_path):
+    import json
+
+    from image_to_3dlab import provenance
+
+    root = tmp_path / "output"
+    (root / "knight").mkdir(parents=True)
+    (tmp_path / "hero").mkdir()
+    old = {"license": {"name": "MIT"}, "backend": "pixal3d",
+           "output": {"path": str(root / "knight" / "knight.glb"), "sha256": "ab" * 32}}
+    for name in ("knight.json", "knight.provenance.json"):
+        (root / "knight" / name).write_text(json.dumps(old))          # a record from before the rule
+        kept = hero_route.keep_body_record(root / "knight" / name, tmp_path / "hero" / "body_raw.glb", output_root=root)
+        assert kept.name == "body_raw" + name.removeprefix("knight"), "a new run's name stays new, an old one's old"
+        assert str(tmp_path) not in kept.read_text()
+        saved = json.loads(kept.read_text())
+        assert saved["output"] == {"path": "knight/knight.glb", "sha256": "ab" * 32} and saved["license"] == old["license"]
+        assert provenance.resolve_path(saved["output"]["path"], root) == root / "knight" / "knight.glb"
+
+
 def test_missing_parts_names_only_what_is_absent(tmp_path):
     present = tmp_path / "here"
     present.write_text("x")

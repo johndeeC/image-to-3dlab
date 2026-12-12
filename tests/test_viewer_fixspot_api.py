@@ -135,3 +135,27 @@ def test_keep_preserves_provenance_for_repeated_finish(tmp_path):
         rel = kept["file"]
     assert original.read_bytes() == before
     assert json.loads(original.with_suffix(".provenance.json").read_text()) == source
+
+
+def test_a_kept_fix_writes_no_folder_of_this_machine(tmp_path):
+    import json
+
+    from image_to_3dlab import provenance
+
+    output, rel = _finished(tmp_path)
+    original = output / rel
+    old = {"license": {"name": "Original terms"}, "input": {"path": str(tmp_path / "Downloads" / "ball.png")},
+           "output": {"path": str(output / "ball" / "ball.glb"), "classification": "commercial-clear"}}
+    original.with_suffix(".provenance.json").write_text(json.dumps(old))       # records from before the rule
+    (original.parent / "input" / "source.json").write_text(json.dumps(old))
+    _s, preview = fx.preview_response(output, {"from": rel, "spots": [SPOT]})
+    status, kept = fx.keep_response(output, {"from": rel, "preview": preview["preview"], "spots": [SPOT]})
+    assert status == 200, kept
+    kept_path = output / kept["file"]
+    for written in sorted(kept_path.parent.rglob("*.json")):
+        assert str(tmp_path) not in written.read_text(), written.name
+    record = json.loads(kept_path.with_suffix(".provenance.json").read_text())
+    assert record["input"]["path"] == rel and record["output"]["path"] == kept["file"]
+    assert record["source_record"]["output"]["path"] == "ball/ball.glb" and record["license"] == {"name": "Original terms"}
+    assert json.loads((kept_path.parent / "input" / "source.json").read_text())["input"]["path"] == "ball.png"
+    assert provenance.resolve_path(record["input"]["path"], output) == original

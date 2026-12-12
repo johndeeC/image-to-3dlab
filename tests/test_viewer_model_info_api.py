@@ -125,6 +125,21 @@ def test_the_licence_record_travels_with_the_roblox_copy(output):
     assert (output / made["folder"] / "model.provenance.json").read_text() == '{"licence": "ours"}'
 
 
+def test_the_roblox_copy_of_an_old_record_leaves_this_machines_folders_behind(output):
+    """The Roblox folder is handed to someone else: a record from before the rule is cleaned on the way."""
+    import json
+
+    (output / "knight__run" / "chest.glb").write_bytes(_sized_glb(0.3))
+    old = {"license": {"name": "MIT"}, "input": {"path": "/Users/someone/Downloads/chest.png"},
+           "output": {"path": str(output / "knight__run" / "chest.glb"), "sha256": "ab" * 32}}
+    (output / "knight__run" / "chest.provenance.json").write_text(json.dumps(old))
+    made = mi.roblox_export(output, "knight__run/chest.glb")
+    text = (output / made["folder"] / "model.provenance.json").read_text()
+    assert str(output) not in text and "/Users/someone" not in text
+    assert json.loads(text) == {"license": {"name": "MIT"}, "input": {"path": "chest.png"},
+                                "output": {"path": "knight__run/chest.glb", "sha256": "ab" * 32}}
+
+
 def test_exporting_the_roblox_copy_again_is_refused(output):
     (output / "knight__run" / "chest.glb").write_bytes(_sized_glb(0.3))
     made = mi.roblox_export(output, "knight__run/chest.glb")

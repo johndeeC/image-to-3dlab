@@ -170,6 +170,15 @@ def run_record_path(model: Path) -> Path | None:
     return None
 
 
+def keep_body_record(record: Path, body_raw: Path, output_root: Path | None = None) -> Path:
+    """Copy the body's run record beside `body_raw`, under the name it came with: a new run's
+    record is .provenance.json, an old one's .json. An old one holds full paths; the copy does not."""
+    from image_to_3dlab.provenance import copy_record
+
+    suffix = ".provenance.json" if record.name.endswith(".provenance.json") else ".json"
+    return copy_record(record, body_raw.with_suffix(suffix), output_root=output_root)
+
+
 def missing_parts(parts: dict[str, Path]) -> list[str]:
     """The named parts whose file is not on disk: checked before 20 minutes of work, not after."""
     return [name for name, path in parts.items() if not Path(path).exists()]
@@ -361,9 +370,7 @@ def main() -> int:
         if args.body_dump and args.body_dump.is_file():
             shutil.copy(args.body_dump, body_raw.with_suffix(".post.bin"))
         if args.body_record and args.body_record.is_file():
-            # Keep the name it came with: a new run's record is .provenance.json, an old one's .json.
-            suffix = ".provenance.json" if args.body_record.name.endswith(".provenance.json") else ".json"
-            shutil.copy(args.body_record, body_raw.with_suffix(suffix))
+            keep_body_record(args.body_record, body_raw)
         shutil.copy(args.body, body_raw)
         run.say(f"body: using {args.body}")
     if run.step("body: Pixal3D", body_raw):
@@ -508,8 +515,9 @@ def main() -> int:
     set_glb_generator(final)
     record = {
         "schema_version": 1, "route": "hero", "created_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "input": {"picture": str(args.picture), "sha256": sha256_file(picture),
-                  "back": str(args.back) if args.back else None},
+        # full paths here: write_provenance names them from the output folder
+        "input": {"picture": str(args.picture.absolute()), "sha256": sha256_file(picture),
+                  "back": str(args.back.absolute()) if args.back else None},
         "output": {"path": str(final), "sha256": sha256_file(final)},
         "license": sub_runs[0].get("license"),
         "components": [c for s in sub_runs for c in s.get("components", [])] + LICENCES,
@@ -524,7 +532,7 @@ def main() -> int:
         shutil.copy(final, args.result)
         write_provenance(
             args.result.with_suffix(".provenance.json"),
-            {**record, "output": {"path": str(args.result), "sha256": sha256_file(args.result)}})
+            {**record, "output": {"path": str(args.result.absolute()), "sha256": sha256_file(args.result)}})
     run.say(f"done: {final} ({final.stat().st_size / 1e6:.1f} MB); check sheet {out / 'check_sheet.jpg'}")
     for note in run.unsure:
         run.say(f"  to check: {note}")

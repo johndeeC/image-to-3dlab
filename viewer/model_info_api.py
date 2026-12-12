@@ -9,7 +9,6 @@ so it is only allowed when the request comes from that machine too.
 from __future__ import annotations
 
 import ipaddress
-import shutil
 import struct
 import subprocess
 import sys
@@ -25,6 +24,7 @@ from image_to_3dlab import roblox_export as rx
 from image_to_3dlab.glb_stats import file_stats
 from image_to_3dlab.host import os_family
 from image_to_3dlab.processes import group_popen_kwargs
+from image_to_3dlab.provenance import copy_record
 
 
 def resolve(output: Path, relative: str) -> Path:
@@ -70,10 +70,11 @@ def roblox_export(output: Path, relative: str, *, kind: str | None = None,
     except (KeyError, IndexError, struct.error, OSError) as exc:
         # A damaged or unusual file, or a full disk: say so, not "is the studio running?".
         raise ValueError(f"{path.name} couldn't be exported: it may be damaged ({exc.__class__.__name__})") from exc
-    # The licence record travels with the file (repo rule), so the Roblox copy carries it too.
+    # The licence record travels with the file (repo rule), so the Roblox copy carries it too:
+    # without this machine's folders, which an old record still holds.
     record = path.with_suffix(".provenance.json")
     if record.is_file():
-        shutil.copyfile(record, folder / "model.provenance.json")
+        copy_record(record, folder / "model.provenance.json", output_root=output)
     root = output.resolve()
     return {
         "folder": folder.relative_to(root).as_posix(),
