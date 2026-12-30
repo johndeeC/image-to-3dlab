@@ -4,7 +4,7 @@ Run (headless): blender --background --python-exit-code 1 --factory-startup --py
 
 The type follows OUT's extension. FBX keeps a rig and its moves, with the textures packed
 into the file; OBJ is shape and pictures only; USDZ is for Apple's Quick Look and Reality
-Composer. The canvas's Save as box runs this.
+Composer, and keeps a rig and its move too. The canvas's Save as box runs this.
 
 An OBJ is several files: OUT.obj, OUT.mtl, and the pictures the .mtl names, written beside it
 as PNG or JPEG (any other kind is written again as PNG). Keep them in one folder. The .mtl
@@ -159,13 +159,26 @@ def export_options(kind: str, unreal: bool = False, *, bake_turn: bool = True) -
     return options
 
 
-def usd_options(known: set[str]) -> dict[str, Any]:
+def usd_options(known: set[str], moving: bool = False) -> dict[str, Any]:
     """Ask Blender's USD writer to put the pictures in the file, in the words this Blender knows.
     Blender 5 dropped `export_textures` for `export_textures_mode`; asked for the old one, it
-    stops before writing anything."""
+    stops before writing anything. `moving`: the scene has a move, so ask for it too. Left
+    unasked, the writer keeps the first pose only."""
+    options: dict[str, Any] = {}
     if "export_textures_mode" in known:
-        return {"export_textures_mode": "NEW"}
-    return {"export_textures": True} if "export_textures" in known else {}
+        options["export_textures_mode"] = "NEW"
+    elif "export_textures" in known:
+        options["export_textures"] = True
+    if moving and "export_animation" in known:
+        options["export_animation"] = True
+    return options
+
+
+def move_span(ranges: Sequence[Sequence[float]]) -> tuple[int, int] | None:
+    """The frames every move fits in, first to last, from each move's own (first, last). None
+    when nothing moves: no move, or one that is a single pose."""
+    spans = [(math.floor(first), math.ceil(last)) for first, last in ranges if last > first]
+    return (min(first for first, _ in spans), max(last for _, last in spans)) if spans else None
 
 
 def only_known(options: dict[str, Any], known: set[str]) -> dict[str, Any]:
@@ -505,8 +518,13 @@ def save_scene(bpy, destination: Path, unreal: bool = False) -> None:
             raise SystemExit(f"{mtl.name} names pictures that were not written: {', '.join(missing)}")
         print(f"PICTURES:: {len(wanted)} beside {destination.name}: {', '.join(wanted) or 'none'}")
     else:
+        # The USD writer saves the scene's own frames, which a GLB read in leaves at 1 to 250:
+        # set them to the move's, or its first frame is cut off and it ends on a long stillness.
+        span = move_span([tuple(action.frame_range) for action in bpy.data.actions])
+        if span:
+            bpy.context.scene.frame_start, bpy.context.scene.frame_end = span
         known = set(bpy.ops.wm.usd_export.get_rna_type().properties.keys())
-        bpy.ops.wm.usd_export(filepath=str(destination), **usd_options(known))
+        bpy.ops.wm.usd_export(filepath=str(destination), **usd_options(known, moving=span is not None))
 
 
 def main() -> int:

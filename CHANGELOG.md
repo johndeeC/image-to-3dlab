@@ -207,6 +207,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a backup first.
 
 ### Fixed
+- **Save as USDZ now keeps the move.** It used to save a rigged, moving model as one still
+  pose: Blender's USD export leaves animation off unless asked. FBX was not affected.
 - Save as FBX keeps a move's own speed and frames. A 30-a-second move was re-timed onto 24, and
   the small spheres Blender draws bones with were saved into the file as an extra mesh.
   (They are left out of OBJ and USDZ too.)
