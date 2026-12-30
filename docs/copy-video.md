@@ -153,12 +153,18 @@ starts it, once you have said yes. `copy_video_status` follows it. On a canvas t
 
 ## How well it follows
 
-Checked by eye on 2026-12-30, on three runs beside their videos:
+Checked by eye on 2026-12-30, on four runs beside their videos:
 
 - Meta's own sample, a hopping kangaroo: the legs, body and tail keep time with the video.
 - Our knight copying a video of a raised arm: the arm goes up, holds and comes down with it,
   armour, cape and pictures intact. He stood in an A-pose and the video began with arms down,
   so a near miss in the starting pose can still work. A far one is untried.
-- FROMVIDEO
+- The same kangaroo **from the video alone**, twice: body, head and tail followed both times, but
+  a limb stretched both times. In the first start frame a hind foot touched the tail and was built
+  joined to it; from 1.2 s in, that was clean, but the front paws were tucked against the leg and
+  joined there instead. A 3D engine cannot see a gap that is not in the picture.
+
+So a good model you already have gives the best result. From a video alone, pick a start where
+every limb stands clear, as in an A-pose; seen from the side, limbs often overlap.
 
 Not tried: a real filmed video with a busy background, or a subject that turns right round.
