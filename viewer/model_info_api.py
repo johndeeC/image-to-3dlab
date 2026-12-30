@@ -24,7 +24,7 @@ from image_to_3dlab import roblox_export as rx
 from image_to_3dlab.glb_stats import file_stats
 from image_to_3dlab.host import os_family
 from image_to_3dlab.processes import group_popen_kwargs
-from image_to_3dlab.provenance import copy_record
+from image_to_3dlab.provenance import copy_record, read_model_record, record_use_limit
 
 
 def resolve(output: Path, relative: str) -> Path:
@@ -45,7 +45,14 @@ def model_info(output: Path, relative: str) -> dict[str, Any]:
         "path": str(path),
         "folder": str(path.parent),
         "stats": file_stats(path) if path.suffix.lower() == ".glb" else None,
+        # what the file's licence lets you do with it, when it sets a limit (a model made to copy a video)
+        "use_limit": use_limit_of(path),
     }
+
+
+def use_limit_of(path: Path) -> str | None:
+    """The limit on using a model, in its record's own words; None when its licence sets none."""
+    return record_use_limit(read_model_record(path))
 
 
 # A prop with no real-world size gets its longest side this long in studs unless the person picks
@@ -86,6 +93,8 @@ def roblox_export(output: Path, relative: str, *, kind: str | None = None,
         "size_studs": result.size_studs,
         "triangles": result.triangles,
         "maps": sorted(result.maps),
+        # the copy carries the same record, so the same limit: said here, where the file is handed over
+        "use_limit": use_limit_of(path),
     }
 
 

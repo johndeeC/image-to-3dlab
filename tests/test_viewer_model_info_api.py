@@ -125,6 +125,29 @@ def test_the_licence_record_travels_with_the_roblox_copy(output):
     assert (output / made["folder"] / "model.provenance.json").read_text() == '{"licence": "ours"}'
 
 
+def test_a_research_only_model_says_its_limit_in_its_info_and_on_its_roblox_copy(output):
+    """A model made to copy a video may not be sold or used in a game that makes money: the
+    stats panel and the Roblox export both say so, in the record's own words."""
+    import json
+
+    from image_to_3dlab import provenance
+
+    record = {"license": {"name": "FAIR", "use_limit": provenance.ACTIONMESH_USE_LIMIT}, "classification": "research-only"}
+    (output / "knight__run" / "chest.glb").write_bytes(_sized_glb(0.3))
+    (output / "knight__run" / "chest.provenance.json").write_text(json.dumps(record))
+    assert mi.model_info(output, "knight__run/chest.glb")["use_limit"] == provenance.ACTIONMESH_USE_LIMIT
+    made = mi.roblox_export(output, "knight__run/chest.glb")
+    assert made["use_limit"] == provenance.ACTIONMESH_USE_LIMIT
+    copied = json.loads((output / made["folder"] / "model.provenance.json").read_text())
+    assert copied["classification"] == "research-only" and provenance.record_use_limit(copied) == made["use_limit"]
+    # a model with no such limit says nothing
+    (output / "knight__run" / "free.glb").write_bytes(_sized_glb(0.3))
+    (output / "knight__run" / "free.provenance.json").write_text(json.dumps(
+        {"license": {"name": "MIT"}, "output": {"classification": "commercial-clear"}}))
+    assert mi.model_info(output, "knight__run/free.glb")["use_limit"] is None
+    assert mi.roblox_export(output, "knight__run/free.glb")["use_limit"] is None
+
+
 def test_the_roblox_copy_of_an_old_record_leaves_this_machines_folders_behind(output):
     """The Roblox folder is handed to someone else: a record from before the rule is cleaned on the way."""
     import json

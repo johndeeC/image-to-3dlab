@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- A **research-only** licence class that sticks. A model animated by Copy a video is recorded
+  research-only, and so is anything made from it: saved as another file type, put together
+  with other models, a move played on it, a Roblox copy. Mixing it with a freer model never
+  softens it. The Library, the model's info and the Roblox export now say the limit in words.
 - Canvas: **Save as** has a fourth file type, **FBX for Unreal**. It is sized and turned for
   Unreal Engine, so moves play at the right size; a plain FBX's move plays 100 times too small
   there and the character sinks to its waist. Pick it if the model goes into Unreal. The file

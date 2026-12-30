@@ -294,6 +294,37 @@ class LicenseProfile:
     models: tuple[str, ...]
 
 
+# The strictest class: the model may only be used for non-commercial research, and so may what it
+# makes. Nothing made from such a file is ever recorded under a softer class (`mixed_class`).
+RESEARCH_ONLY = "research-only"
+USE_LIMIT = ("Research and learning use only, never for money. {whose} licence does not let you sell this, "
+             "or use it in a game you make money from.")
+
+
+def use_limit(classification: Any, whose: str = "Its") -> str | None:
+    """What a person is told about a file of this class, in plain words. None when the class
+    sets no such limit. The studio, the agent tools and the command line all say this."""
+    return USE_LIMIT.format(whose=whose) if classification == RESEARCH_ONLY else None
+
+
+def mixed_class(classes: Any) -> str:
+    """The class of something made from several sources. Research-only anywhere makes the whole
+    research-only: a limit on what a model makes does not wash out by mixing. Otherwise the rule
+    there always was: all the same class keeps it, anything else (or nothing known) is unverified."""
+    found = {item or "unverified" for item in classes}
+    if RESEARCH_ONLY in found:
+        return RESEARCH_ONLY
+    return found.pop() if len(found) == 1 else "unverified"
+
+
+def limit_words(licences: Any, classification: Any) -> str | None:
+    """The use limit a joined licence carries: the first source's own words, else the class's."""
+    if classification != RESEARCH_ONLY:
+        return None
+    own = next((item["use_limit"] for item in licences if isinstance(item, dict) and item.get("use_limit")), None)
+    return own or use_limit(classification)
+
+
 # Qwen confirmed on 2026-09-21 that outputs are not part of the licensed Materials, so the
 # pictures belong to whoever made them. The model runs on the user's own machine and its
 # weights are never redistributed by us. The statement is cited so the record stands alone.
@@ -406,6 +437,38 @@ DINOV3_TERMS = (
     ("The DINOv3 License bans military, nuclear, espionage, gun and illegal-weapon uses, and "
      "use that breaks sanctions or export rules."),
     "Anyone who hands out the encoder weights must include the DINOv3 License.",
+)
+
+# ActionMesh V2 (Meta) makes a 3D model copy the movement in a video. Its weights, and the code
+# that runs them, are under the FAIR Noncommercial Research License v1 (text dated 18 Aug 2025,
+# read 2026-12-30 at facebookresearch/ActionMeshV2 commit faa3d3c). Unlike every other model
+# here, the licence limits what the model MAKES, not only running it (clause 1.b.i), so a
+# character animated with it is research-only too, and so is anything made from that file.
+# The Apple port we run (vanch007/mlx-actionmesh-v2) labels its code MIT, but it is a port of
+# Meta's code, and clause 1.b.ii puts derivative works under the same licence: we treat the code
+# as FAIR too, never copy it into this repository, and clone it at install.
+ACTIONMESH_LICENSE_URL = ("https://github.com/facebookresearch/ActionMeshV2/blob/"
+                          "faa3d3c092b989f65af71afe911b18751c54abd8/LICENSE.txt")
+ACTIONMESH_USE_LIMIT = USE_LIMIT.format(whose="Meta's")
+ACTIONMESH_OUTPUT_LIMIT = (
+    "The limit covers what the model makes, not only running it. Clause 1.b.i: \"You will not use the "
+    "Research Materials or any outputs or results of the Research Materials in connection with any "
+    "commercial uses or for any uses other than Noncommercial Research Uses\"."
+)
+ACTIONMESH_DERIVED_RULE = (
+    "Anything made from the moving model (saved as another file type, put together with other "
+    "models, added to a kit) carries the same limit."
+)
+ACTIONMESH_OTHER_TERMS = (
+    "Research you publish that used it must say so (clause 1.b.iii).",
+    ("The weights and the code may only be passed on under this same licence, with a copy of it "
+     "(clause 1.b.ii)."),
+    "Meta's FAIR Acceptable Use Policy applies (clause 1.b.iv).",
+)
+ACTIONMESH_BUNDLED = (
+    "The download also holds two models with freer licences of their own, which change nothing "
+    "above: DINOv2-large (Meta, Apache-2.0) reads the video and the TripoSG shape reader "
+    "(VAST-AI, MIT) reads the model."
 )
 
 LICENSES = {
@@ -529,6 +592,16 @@ LICENSES = {
                 "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp",
                 "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised"),
     ),
+    # A video and a 3D model to that model moving: Meta ActionMesh V2, run by its Apple port.
+    "actionmesh-v2": LicenseProfile(
+        classification=RESEARCH_ONLY,
+        folder="research_only",
+        license_name="FAIR Noncommercial Research License v1 (Meta)",
+        license_url=ACTIONMESH_LICENSE_URL,
+        conditions=(ACTIONMESH_USE_LIMIT, ACTIONMESH_OUTPUT_LIMIT, ACTIONMESH_DERIVED_RULE,
+                    *ACTIONMESH_OTHER_TERMS, ACTIONMESH_BUNDLED),
+        models=("facebook/ActionMeshV2", "vanch007/ActionMeshV2-MLX-bf16"),
+    ),
 }
 
 
@@ -571,13 +644,15 @@ def validate_run_policy(
             f"{backend} is {profile.classification}; commercial_intent does not allow it"
         )
     # research-only is stricter than conditional and is not covered by allow_conditional.
-    # Running a non-commercial model is refused for anything but a private showcase,
-    # whatever the manifest says. (Its outputs are the user's; running it is the limit.)
-    if profile.classification == "research-only" and not allow_research_only:
+    # A non-commercial model is refused for anything but a private showcase, whatever the
+    # manifest says. The limit is on what it makes as well as on running it (ActionMesh V2's
+    # licence, clause 1.b.i, says so in terms): the record carries it, and `mixed_class`
+    # keeps it on everything made from that file.
+    if profile.classification == RESEARCH_ONLY and not allow_research_only:
         raise ValueError(
             f"{backend} is research-only; license_policy.allow_research_only is false"
         )
-    if profile.classification == "research-only" and not (
+    if profile.classification == RESEARCH_ONLY and not (
         use_case == "showcase" and distribution == "private"
     ):
         raise ValueError(
@@ -909,6 +984,16 @@ def _output_class(record: dict[str, Any]) -> str | None:
     return (output.get("classification") if isinstance(output, dict) else None) or record.get("classification")
 
 
+def record_use_limit(record: Any) -> str | None:
+    """What to tell a person about the file a record sits beside: the record's own words when its
+    licence has them, else the words for its class. None when there is no limit to tell."""
+    if not isinstance(record, dict):
+        return None
+    licence = record.get("license")
+    own = licence.get("use_limit") if isinstance(licence, dict) else None
+    return own or use_limit(_output_class(record))
+
+
 def write_derived_sidecar(
     source: Path, output: Path, *, operation: str,
     source_record: dict[str, Any] | None = None,
@@ -926,6 +1011,7 @@ def write_derived_sidecar(
     # a picture's record keeps its output as a plain path: only a structured one carries a class
     classification = _output_class(origin) or "unverified"
     records = [origin, *component_records]
+    unchecked = False
     if component_records:
         licences = [r.get("license") or unknown for r in records]
         conditions = []
@@ -936,8 +1022,12 @@ def write_derived_sidecar(
         licence = {"name": " + ".join(str(item.get("name", "Unverified")) if isinstance(item, dict)
                                        else str(item) for item in licences), "conditions": conditions}
         classes = {_output_class(r) or "unverified" for r in records}
-        classification = classes.pop() if len(classes) == 1 else "unverified"
-    if classification == "unverified":
+        classification = mixed_class(classes)
+        words = limit_words(licences, classification)
+        if words:
+            licence["use_limit"] = words
+        unchecked = "unverified" in classes
+    if classification == "unverified" or unchecked:
         licence = {**licence, "verified": False} if isinstance(licence, dict) else {"name": licence, "verified": False}
     record = {
         "schema_version": 1, "operation": operation,

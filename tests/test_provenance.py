@@ -104,8 +104,8 @@ def test_qwen_outputs_are_yours_and_the_statement_is_cited():
     assert "inherits the restriction" not in conditions
 
 
-# No shipped model is research-only today (Qwen moved to conditional on 2026-10-07), but the
-# gate stays for the next non-commercial model; these tests give it a stand-in profile.
+# The gate for a non-commercial model, tried on a stand-in profile. One shipped model is
+# research-only: ActionMesh V2, whose own tests are in tests/test_research_only.py.
 @pytest.fixture
 def research_model(monkeypatch):
     import dataclasses

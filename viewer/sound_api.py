@@ -64,7 +64,12 @@ if str(REPO) not in sys.path:
 
 from image_to_3dlab import processes, sound_post, weight_gate
 from image_to_3dlab.host import venv_python
-from image_to_3dlab.provenance import LICENSES, write_provenance
+from image_to_3dlab.provenance import (
+    LICENSES,
+    limit_words,
+    mixed_class,
+    write_provenance,
+)
 
 OUTPUT_ROOT = REPO / "output" / "sounds"
 TRIES_FOLDER = ".tries"          # not kept yet; never listed, never served as plain files
@@ -355,8 +360,10 @@ def combined_licence(layers: list[dict[str, Any]]) -> dict[str, Any]:
                     conditions.append(term)
         merged = {"name": " + ".join(str(item.get("name", "Unverified")) for item in licences),
                   "conditions": conditions}
-        classes = {item.get("classification") or "unverified" for item in licences}
-        classification = classes.pop() if len(classes) == 1 else "unverified"
+        classification = mixed_class(item.get("classification") for item in licences)
+        words = limit_words(licences, classification)
+        if words:
+            merged["use_limit"] = words
     merged["classification"] = classification
     if classification == "unverified":
         merged["verified"] = False

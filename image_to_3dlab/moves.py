@@ -43,7 +43,7 @@ from urllib.parse import urlparse
 
 import numpy as np
 
-from image_to_3dlab.provenance import write_provenance
+from image_to_3dlab.provenance import limit_words, mixed_class, write_provenance
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
@@ -132,7 +132,8 @@ def combined_licence(licences: Any) -> dict[str, Any]:
     """One licence for a move from every licence its record lists, by the rule sounds use
     (`sound_api.combined_licence`): one keeps its own; several join their names with " + " and
     pool their conditions; and when they are not all the same class, or any names none, the
-    result is unverified. A move with no licence listed is unverified too."""
+    result is unverified (research-only anywhere keeps the whole research-only:
+    `provenance.mixed_class`). A move with no licence listed is unverified too."""
     listed = [item if isinstance(item, dict) else _UNKNOWN
               for item in (licences if isinstance(licences, list) else [])] or [_UNKNOWN]
     if len(listed) == 1:
@@ -146,8 +147,10 @@ def combined_licence(licences: Any) -> dict[str, Any]:
                     conditions.append(term)
         merged = {"name": " + ".join(str(item.get("name", "Unverified")) for item in listed),
                   "conditions": conditions}
-        classes = {item.get("classification") or "unverified" for item in listed}
-        classification = classes.pop() if len(classes) == 1 else "unverified"
+        classification = mixed_class(item.get("classification") for item in listed)
+        words = limit_words(listed, classification)
+        if words:
+            merged["use_limit"] = words
     merged["classification"] = classification
     if classification == "unverified":
         merged["verified"] = False
@@ -168,14 +171,14 @@ def character_record(record: dict[str, Any] | None, move_licence: dict[str, Any]
 
     A move whose licence names no class (the ready-made ones) changes nothing here: it is listed
     beside the model's licence, as before. One that names a class is mixed in by the repo's rule:
-    the same class as the model stays, anything else is unverified and the licence says so.
+    the same class as the model stays, anything else is unverified and the licence says so
+    (research-only on either side stays research-only: `provenance.mixed_class`).
     """
     out = copy.deepcopy(record) if isinstance(record, dict) else {}
     move_class = move_licence.get("classification") if isinstance(move_licence, dict) else "unverified"
     if not move_class:
         return out
-    classes = {out.get("classification") or "unverified", move_class}
-    out["classification"] = classes.pop() if len(classes) == 1 else "unverified"
+    out["classification"] = mixed_class([out.get("classification"), move_class])
     if out["classification"] == "unverified":
         licence = out.get("license")
         if isinstance(licence, dict):

@@ -31,6 +31,8 @@ from typing import Any
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))  # rig_check, for whether a rig fits the moves
+if str(SCRIPTS.parent) not in sys.path:
+    sys.path.insert(0, str(SCRIPTS.parent))  # image_to_3dlab, for what a record's licence lets you do
 
 FINISH_RUN = re.compile(r"^[A-Za-z0-9_-]{1,80}__finish__\d{8}-\d{6}(?:-\d+)?$")
 RIG_RUN = re.compile(r"^[A-Za-z0-9_-]{1,80}__rig__\d{8}-\d{6}(?:-\d+)?$")
@@ -297,15 +299,26 @@ def _rigs(output: Path) -> list[dict[str, Any]]:
                 record = json.loads(rigged.with_suffix(".provenance.json").read_text(encoding="utf-8"))
                 input_sha = (record.get("input") or {}).get("sha256")
             except (OSError, ValueError, AttributeError):
-                input_sha = None
+                record, input_sha = None, None
             clips = []
             for clip in sorted(run.glob(f"{base}_*.glb")):
                 name = clip.stem.removeprefix(f"{base}_")
                 if clip == rigged or name == "rigged" or _is_second_take(name):
                     continue
                 clips.append({"name": name, "file": clip})
-            found.append({"stem": base, "file": rigged, "input_sha": input_sha, "clips": clips})
+            found.append({"stem": base, "file": rigged, "input_sha": input_sha, "clips": clips, **_rig_said(record)})
     return found
+
+
+def _rig_said(record: Any) -> dict[str, Any]:
+    """What a rig's own record says that the Library passes on: whether Copy a video made it (then
+    it moves by loose joints, and ready-made moves are not offered), and the limit on using it,
+    in the record's own words, when its licence sets one (provenance.record_use_limit)."""
+    from image_to_3dlab.provenance import record_use_limit
+
+    rig = record.get("rig") if isinstance(record, dict) else None
+    return {"copied_video": isinstance(rig, dict) and rig.get("kind") == "copied-video",
+            "use_limit": record_use_limit(record)}
 
 
 def _prop_sets(output: Path) -> list[dict[str, Any]]:
@@ -497,6 +510,8 @@ def list_assets(output: Path, with_runs: bool = False) -> list[dict[str, Any]]:
             "pixel_match": fin["pixel_match"] if fin else None,
             "rigged": rel(rig["file"]) if rig else None,
             **(hashes.rig_facts(rig["file"]) if rig else {"fits_moves": None, "facing": None}),
+            # a model Copy a video animated, and what its licence lets you do with it (None: no limit)
+            "copied_video": bool(rig and rig["copied_video"]), "use_limit": rig["use_limit"] if rig else None,
             "clips": [{"name": c["name"], "file": rel(c["file"])} for c in clips],
             "props": [{"name": p["name"], "file": rel(p["file"])} for p in (prop_set["props"] if prop_set else [])],
             "timings": {step: seconds for f in files if (rel(f) in step_times)
