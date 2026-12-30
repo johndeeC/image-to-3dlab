@@ -8,6 +8,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Copy a video**: give it a 3D model and a video, and the model comes back moving the way
+  the subject in the video moves, with its shape and paint untouched. Two ways in. On a model
+  you have: under **Rig**, open **Copy a video**, pick an MP4, MOV or WEBM, and the part to
+  copy (1.5 to 10 seconds); the model should be standing like the first frame. From a video
+  alone: in Create, **Copy a video** builds the model from the video's first frame, so it
+  starts in the right pose, then copies the video. The studio says how long it should take
+  before it starts, and refuses a video it cannot follow in seconds, in words. **Research and
+  learning use only, never for money: Meta's licence does not let you sell what it makes, or
+  use it in a game you make money from.** The result is a new version in the Library and Save
+  as takes it. It moves by many loose joints, not a skeleton, so ready-made moves cannot be
+  played on it. Needs the Copy a video engine (Meta ActionMesh V2, 5.35 GB) from Setup; Apple
+  Silicon only. **Not run on our machine yet**: built and tested with a stand-in, so the
+  timings are the port author's. See `docs/copy-video.md`.
 - Canvas: two new boxes. **Video** holds an uploaded video and hands on its first frame, cut
   out, as a picture. **Copy a video** takes a model or a game-ready model and makes it move;
   with no video of its own it copies the Video box at the start of its line, so

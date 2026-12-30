@@ -8,6 +8,8 @@ import { mountBrush, brushForm, brushStage, closeBrushStage } from './brush.js';
 import { moveLists, firstMove, moveListsHtml, moveImportHtml, moveLicence, moveFileProblem, moveImportFields,
   moveMakerHtml, moveMakerProblem, moveMakerRequest, moveMakerProgress, moveSeconds, madeMove } from './moves.js';
 
+import { copyVideoHtml, copiedVideoHtml, wireCopyVideo } from './copy-video.js';
+
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const fileName = (path) => path?.split('/').pop() ?? '';
 
@@ -90,8 +92,11 @@ export function stepBody(stepId, asset, ctx) {
       <p class="ask">Is this a humanoid: two arms, two legs, standing upright?</p>
       <div class="row"><button class="primary" data-run="rigged" data-humanoid="yes">Yes, rig it</button>
       <button class="ghost" data-run="rigged" data-humanoid="no" data-tip="Four-legged and other creatures can be rigged but not animated with the preset moves, and the rig may be wonky.">No, rig it anyway</button></div>`;
-    return asset.rigged ? redoBox('Re-rig', 'Makes a new rig from the model. It shows up as a new version; the current rig and its moves are kept.', body) : body;
+    // Copy a video sits beside Rig: it also makes the model move, from a video instead of a skeleton
+    return (asset.rigged ? redoBox('Re-rig', 'Makes a new rig from the model. It shows up as a new version; the current rig and its moves are kept.', body) : body)
+      + copyVideoHtml(ctx.copyVideo, asset);
   }
+  if (stepId === 'animated' && asset.copied_video) return copiedVideoHtml(asset, ctx.copyVideo);
   if (stepId === 'animated' && asset.fits_moves === false) {
     return `<p class="hint">Rigged. Preset moves are for humanoids only for now: four-legged and other creatures can be rigged,
       not animated, and the rig may be wonky. Download it to animate in Blender.</p>`;
@@ -399,6 +404,7 @@ export function wireStep(card, stepId, asset, ctx) {
   });
   wireMoveImport(card, ctx);
   wireMoveMaker(card, ctx);
+  wireCopyVideo(card, asset, ctx);
   const speed = k('speed'), spread = k('spread'), engine = k('engine');
   if (speed) speed.oninput = () => { card.querySelector('[data-o="speed"]').textContent = `${Number(speed.value).toFixed(2)}×`; };
   if (spread) spread.oninput = () => { card.querySelector('[data-o="spread"]').textContent = `${spread.value}°`; };

@@ -31,6 +31,7 @@ import { canEditLayers } from './layers.js';
 import { mountFootsteps } from './footsteps-pane.js';
 import { clipName } from './moves.js';
 import { hereWords, pairedHelpers, lostHelperButtons } from './helpers.js';
+import { openFromVideo } from './copy-video.js';
 
 const $ = (id) => document.getElementById(id);
 const LOGO = './studio/mark.svg';
@@ -91,6 +92,7 @@ let assets = [];
 let filter = 'all', query = '', showHidden = false, limit = 30;
 let stageFilter = 'all', engineFilter = 'all', starredOnly = false, sortBy = 'newest';
 let current = null;
+let copyVideo = null;   // what Copy a video allows and says (viewer/actionmesh_api.py); null on a server without it
 let engines = [], presets = [], yourMoves = [], moveImport = null, moveMaker = null, recipes = null, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', busy = false, playNext = null;
 let libraryReady = false;
 let libraryLoadToken = 0;
@@ -269,7 +271,7 @@ function summaries(asset) {
     picture: asset.picture ? 'Done' : 'No picture kept (model uploaded or older run)',
     model: asset.model ? engineOf(asset.model) : asset.finished ? 'Made outside the app' : '',
     finished: asset.kind === 'prop set' ? `${asset.props.length} props cut out, each with detail levels` : faces ? `${faces.replace('k', ',000')} triangles` : /_full\.glb$/.test(fileName(asset.finished)) ? 'Full detail · every triangle, for renders' : /_hero\.glb$/.test(fileName(asset.finished)) ? 'Hero · sharper face, built on its own' : 'Done',
-    rigged: 'Auto-rig',
+    rigged: asset.copied_video ? 'Loose joints, from a video' : 'Auto-rig',
     animated: asset.clips.map((c) => clipName(c.name)).join(', '),
   };
   if (asset.pixel_match && asset.kind !== 'prop set') out.finished += ` · Pixel Match: ${asset.pixel_match}`;
@@ -516,6 +518,7 @@ const ctx = {
   get yourMoves() { return yourMoves; },
   get moveImport() { return moveImport; },
   get moveMaker() { return moveMaker; },
+  get copyVideo() { return copyVideo; },
   get blenderReady() { return blenderReady; },
   get frontBack() { return frontBack; },
   get pictureEngines() { return pictureEngines; },
@@ -764,6 +767,7 @@ async function loadTools() {
   helpers = pairedHelpers(catalog?.helpers);   // Create's "Run on"; empty until a helper is paired
   here = hereWords(catalog?.host?.id);
   readMoves(animate);
+  copyVideo = await fetch('/api/copy-video/defaults').then((r) => (r.ok ? r.json() : null)).catch(() => null);
   recipes = await fetch('/api/recipes').then((r) => r.json()).catch(() => null);
 }
 
@@ -864,6 +868,8 @@ function openCreateSheet(prefill = null) {
   closeSheet($('stage'));
   createHandle = openCreate({ stage: $('stage'), recipes, engines, presets, frontBack, pictureEngines, helpers, here, prefill,
     onSourceChange: () => { libraryInputId = null; renderLibrary(); },
+    // "Copy a video": the model is built from the video's own first frame (copy-video.js)
+    onFromVideo: copyVideo ? () => { closeSheet($('stage')); openFromVideo({ stage: $('stage'), tool: copyVideo, engines, onStart: (plan) => startChain(plan) }); } : null,
     onStart: (plan) => startChain(prefill?.kit ? { ...plan, kit: prefill.kit } : plan) });
 }
 

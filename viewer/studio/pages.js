@@ -148,6 +148,7 @@ const CREDITS = [
   ['Qwen-Image', 'Qwen, run by stable-diffusion.cpp', 'https://huggingface.co/Qwen/Qwen-Image-2.1', 'Qwen licence'],
   ['SkinTokens', 'VAST-AI (auto-rig)', 'https://github.com/VAST-AI-Research/SkinTokens', 'MIT'],
   ['Kimodo', 'NVIDIA (the preset moves)', 'https://github.com/nv-tlabs/kimodo', 'Apache-2.0 code, NVIDIA Open Model License'],
+  ['ActionMesh V2', 'Meta, on vanch007’s MLX port (Copy a video)', 'https://github.com/facebookresearch/ActionMeshV2', 'FAIR Noncommercial Research License: research and learning use only'],
   ['MLX, rembg, TinyCLIP, three.js', 'and the people behind them', 'https://github.com/ml-explore/mlx', 'MIT'],
 ];
 

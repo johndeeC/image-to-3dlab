@@ -107,7 +107,7 @@ export function detailStates(details) {
 }
 
 /** Show the Create sheet over the viewer. `onStart(plan)` runs it. */
-export function openCreate({ stage, recipes, engines, presets, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', prefill = null, onStart, onSourceChange = null }) {
+export function openCreate({ stage, recipes, engines, presets, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', prefill = null, onStart, onSourceChange = null, onFromVideo = null }) {
   const sheet = document.createElement('div');
   sheet.className = 'sheet';
   stage.appendChild(sheet);
@@ -185,7 +185,7 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
       : `<div class="drop" data-drop tabindex="0" role="button">${sourceDropContent()}</div>`;
     sheet.innerHTML = `<form class="sheet-card" novalidate>
       <div class="sheet-top"><h2>What should we <span>make?</span></h2><button type="button" class="ghost" data-close>Cancel</button></div>
-      <div class="quick">${quick.map(([w, h, t]) => `<button type="button" class="qs${w === state.want && h === state.have ? ' on' : ''}" data-w="${w}" data-h="${h}">${t}</button>`).join('')}</div>
+      <div class="quick">${quick.map(([w, h, t]) => `<button type="button" class="qs${w === state.want && h === state.have ? ' on' : ''}" data-w="${w}" data-h="${h}">${t}</button>`).join('')}${onFromVideo ? '<button type="button" class="qs" data-from-video>Copy a video</button>' : ''}</div>
       <div class="q"><span class="qn">1</span><b>Start from</b>${tipKey ? `<button type="button" class="tipsbtn" data-tips aria-expanded="${state.tips}">Tips for best results</button>` : ''}</div>
       ${tipKey && state.tips ? `<div class="tipsbox"><b>${esc(recipes?.goals?.[tipKey]?.label || '')}</b><ul>${(recipes?.goals?.[tipKey]?.tips || []).map((t) => `<li>${t}</li>`).join('')}</ul><p class="meta"><a href="${FULL_GUIDE}" target="_blank" rel="noopener">The full step-by-step guide</a></p></div>` : ''}
       <div class="seg haves">${Object.entries(HAVES).map(([k, v]) => `<button type="button" aria-pressed="${k === state.have}" data-have="${k}">${v}</button>`).join('')}</div>
@@ -254,7 +254,8 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
     sheet.querySelectorAll('[data-have]').forEach((b) => b.onclick = () => { state.have = b.dataset.have; setFile(null); state.stop = null; render(); });
     sheet.querySelectorAll('[data-want]').forEach((b) => b.onclick = () => { state.want = b.dataset.want; state.stop = null; render(); });
     sheet.querySelectorAll('[data-stop]').forEach((b) => b.onclick = () => { state.stop = state.stop === b.dataset.stop ? null : b.dataset.stop; render(); });
-    sheet.querySelectorAll('.qs').forEach((b) => b.onclick = () => { state.want = b.dataset.w; state.have = b.dataset.h; setFile(null); state.stop = null; render(); });
+    q('[data-from-video]')?.addEventListener('click', () => onFromVideo());
+    sheet.querySelectorAll('.qs[data-w]').forEach((b) => b.onclick = () => { state.want = b.dataset.w; state.have = b.dataset.h; setFile(null); state.stop = null; render(); });
     q('[data-tips]')?.addEventListener('click', () => { state.tips = !state.tips; render(); });
     // the tips' "picture guide" link opens here, over Create, instead of on GitHub
     q('.tipsbox')?.addEventListener('click', (e) => {
@@ -439,6 +440,8 @@ export function planForm(plan, made = {}) {
   if (plan.finishSettings) form.append('finish_settings', JSON.stringify(plan.finishSettings));
   if (plan.moveSettings) form.append('move_settings', JSON.stringify(plan.moveSettings));
   if (plan.rigSettings) form.append('rig_settings', JSON.stringify(plan.rigSettings));
+  if (plan.videoSettings) form.append('video_settings', JSON.stringify(plan.videoSettings));   // "From a video" (copy-video.js)
+  if (plan.copySettings) form.append('copy_settings', JSON.stringify(plan.copySettings));
   if (plan.backSettings) form.append('back_settings', JSON.stringify(plan.backSettings));
   form.append('made', JSON.stringify(made));
   if (plan.file) form.append('file', plan.file);

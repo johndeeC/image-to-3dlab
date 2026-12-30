@@ -1,0 +1,247 @@
+// Copy a video: make a 3D model move the way the subject in a video moves (viewer/actionmesh_api.py).
+// Two ways in. On a model you have: a folded form under the Rig step. From a video alone: a
+// sheet that builds the model from the video's first frame, then copies the video onto it.
+// The words, the limits and the licence line all come from the server (`/api/copy-video/defaults`),
+// so the studio, the agent tools and the command line say the same thing.
+// The top half has no DOM, so Node tests import this exact file.
+
+import { followJob } from './jobs.js';
+
+const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/** The steps "From a video" runs: the first frame becomes the picture, the engine you chose
+ *  builds the model from it, Finish makes it game-ready, then it copies the video. */
+export const FROM_VIDEO_STEPS = ['frame', 'model', 'finished', 'copied'];
+
+/** Why this video cannot be sent, in words, or '' when it can. `tool` is the server's answer. */
+export function videoFileProblem(file, tool) {
+  if (!file) return `Pick a video first: ${(tool?.kinds || ['MP4', 'MOV', 'WEBM']).join(', ')}.`;
+  if (!/\.(mp4|mov|webm)$/i.test(file.name || '')) return 'Pick an MP4, MOV or WEBM video.';
+  const most = tool?.limits?.upload_mb;
+  if (most && file.size > most * 1024 * 1024) return `That video is over ${most} MB. Cut it shorter first.`;
+  return '';
+}
+
+/** A number box's value: '' stays unset, anything else is sent for the server to judge. */
+const number = (raw) => (raw === '' || raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw));
+
+/** The part of the video asked for: {video, start?, seconds?, seed?}. Blank boxes are left out,
+ *  so the server picks the usual length and a fresh seed. */
+export function partRequest({ video, start, seconds, seed }) {
+  const body = { video };
+  if (number(start) != null) body.start = number(start);
+  if (number(seconds) != null) body.seconds = number(seconds);
+  if (number(seed) != null) body.seed = Math.trunc(number(seed));
+  return body;
+}
+
+/** What "Copy a video" on a model you have sends. */
+export function copyVideoRequest(asked, model) {
+  return { model, ...partRequest(asked) };
+}
+
+/** The model a copy starts from: the finished one when there is one, else the raw one. */
+export function copyVideoModel(asset) {
+  return asset?.finished || asset?.model || null;
+}
+
+/** The plan "From a video" hands the studio's run: Create's own kind of plan, so it shows and
+ *  resumes like any other run. */
+export function fromVideoPlan({ video, name, start, seconds, seed, engine, want = 'character' }) {
+  const part = partRequest({ video, start, seconds, seed });
+  return {
+    have: 'video', want, steps: [...FROM_VIDEO_STEPS], engine,
+    description: name || 'From a video',
+    videoSettings: { video, ...(part.start != null ? { start: part.start } : {}) },
+    copySettings: part,
+    finishSettings: want === 'character' ? { height_m: 1.8 } : { upright: true },
+  };
+}
+
+/** The line under the video once the server has looked at it: the part and how long it takes. */
+export function partWords(plan) {
+  if (!plan) return '';
+  const from = Number(plan.start) ? ` from ${Number(plan.start)} s` : '';
+  return `Copies ${Number(plan.seconds)} s${from} of a ${Number(plan.video?.seconds ?? plan.seconds)} s video. ${plan.estimate}`;
+}
+
+/** A job update as the form says it. */
+export function copyVideoProgress(update) {
+  const words = update?.event?.message || 'Working…';
+  return update?.percent != null ? `${words} · ${Math.round(update.percent)}%` : words;
+}
+
+/** The licence line: what you may do with what this makes. Shown before the button and beside
+ *  the result, in the server's words. */
+export function useLimitHtml(words) {
+  return words ? `<p class="hint use-limit" role="note"><b>${esc(words)}</b></p>` : '';
+}
+
+/** The fields both forms share: the video, the part of it, the seed. `p` prefixes the data keys. */
+function partFields(tool) {
+  const l = tool.limits;
+  return `<label class="field"><span>Video</span><input type="file" data-cv="file" accept="${esc(tool.accept)}">
+      <small class="hint">${esc(tool.kinds.join(', '))}, up to ${esc(l.upload_mb)} MB. Show all of one subject, the whole way through.</small></label>
+    <div class="row">
+      <label class="field"><span>Start (s)</span><input type="number" data-cv="start" min="0" step="0.1" placeholder="0"></label>
+      <label class="field"><span>Length (s)</span><input type="number" data-cv="seconds" min="${esc(l.min_seconds)}" max="${esc(l.max_seconds)}" step="0.1" placeholder="${esc(l.default_seconds)}"></label>
+    </div>
+    <small class="hint">Which part to copy: ${esc(l.min_seconds)} to ${esc(l.max_seconds)} seconds.</small>
+    <details class="adv"><summary>Advanced</summary>
+      <label class="field"><span>Seed</span><input type="number" data-cv="seed" min="0" max="${esc(l.max_seed)}" step="1" placeholder="A new try each time">
+        <small class="hint">The same seed gives the same result.</small></label></details>
+    <p class="hint" data-cv="say" role="status"></p>`;
+}
+
+/** What a form says in place of its fields when it cannot run here: the wrong machine, or the
+ *  engine not installed. Nothing is ever downloaded from here. */
+function cannotRun(tool) {
+  if (tool.not_here) return `<p class="hint" role="status">${esc(tool.not_here)}</p>`;
+  if (!tool.installed) return `<p class="hint" role="status">${esc(tool.not_installed)}</p><a class="ghost" href="./setup.html">Open Setup</a>`;
+  return '';
+}
+
+/** "Copy a video", folded under the Rig step of an asset that has a model. '' when the page was
+ *  not told about the tool, or there is no model to animate. */
+export function copyVideoHtml(tool, asset) {
+  if (!tool?.limits || !copyVideoModel(asset) || asset.kind === 'prop set') return '';
+  const blocked = cannotRun(tool);
+  return `<details class="adv redo" data-cv="form"><summary>${esc(tool.name)}</summary><div class="move-form">
+      <p class="hint">${esc(tool.hint)} ${esc(tool.model_hint)}</p>
+      ${blocked || `${partFields(tool)}
+      ${useLimitHtml(tool.use_limit)}
+      <div class="row"><button type="button" class="ghost" data-cv="go">Copy the video</button><button type="button" class="ghost" data-cv="cancel" hidden>Cancel</button></div>`}
+    </div></details>`;
+}
+
+/** The Animate step of a model that copies a video: what it is, and what you may do with it. */
+export function copiedVideoHtml(asset, tool) {
+  const move = asset.clips?.[0]?.name?.replace(/-/g, ' ');
+  return `<p class="hint">This model copies a video${move ? `: “${esc(move)}”` : ''}. ${esc(tool?.not_a_skeleton
+    || 'It moves by many loose joints, not a skeleton: ready-made moves cannot be played on it. Save as takes it.')}</p>
+    ${useLimitHtml(asset.use_limit || tool?.use_limit)}`;
+}
+
+/** The "From a video" sheet's form. */
+export function fromVideoHtml(tool, engines = []) {
+  const blocked = tool?.limits ? cannotRun(tool) : '<p class="hint">Copy a video is not available here.</p>';
+  const none = !blocked && !engines.length ? '<p class="hint">No 3D engine is installed yet. <a href="./setup.html">Install one in Setup</a>.</p>' : '';
+  return `<form class="sheet-card" novalidate>
+      <div class="sheet-top"><h2>From a <span>video</span></h2><button type="button" class="ghost" data-cv="close">Cancel</button></div>
+      <p class="hint">${esc(tool?.from_video_hint || '')}</p>
+      ${blocked || none || `${partFields(tool)}
+      <label class="field"><span>3D engine</span><select data-cv="engine">${engines.map((e) => `<option value="${esc(e.id)}">${esc(e.label)}</option>`).join('')}</select>
+        <small class="hint">Builds the model from the first frame.</small></label>
+      <label class="field"><span>It is</span><select data-cv="want"><option value="character">A character</option><option value="prop">A prop</option></select></label>
+      ${useLimitHtml(tool.use_limit)}
+      <p class="error" data-cv="error" hidden></p>
+      <button type="submit" class="primary" data-cv="go">Make it and copy the video</button>`}
+    </form>`;
+}
+
+// ------------------------------------------------------------------ the page (DOM from here on)
+
+async function postJson(fetchImpl, url, body) {
+  const response = await fetchImpl(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `${response.status} ${response.statusText}`);
+  return payload;
+}
+
+/** Wire the shared fields. A picked video is sent and looked at straight away, so a video that
+ *  cannot be used is refused now, in words, and a good one shows the part and the estimate
+ *  before anything runs. Returns { ready(): the checked request or null, forget() }. */
+export function wirePart(root, tool, { model = null, fetchImpl = fetch } = {}) {
+  const at = (key) => root.querySelector(`[data-cv="${key}"]`);
+  const say = (text) => { at('say').textContent = text; };
+  let kept = null, checked = null, turn = 0;
+  const asked = () => ({ video: kept?.video, start: at('start').value, seconds: at('seconds').value, seed: at('seed').value });
+  const check = async () => {
+    checked = null;
+    if (!kept) return;
+    const mine = ++turn;
+    try {
+      const plan = await postJson(fetchImpl, '/api/copy-video/check', model ? copyVideoRequest(asked(), model) : partRequest(asked()));
+      if (mine !== turn) return;   // a newer look is on its way
+      checked = plan;
+      say(partWords(plan));
+    } catch (error) { if (mine === turn) say(error.message); }
+  };
+  at('file').onchange = async () => {
+    kept = checked = null;
+    const file = at('file').files?.[0];
+    const problem = videoFileProblem(file, tool);
+    if (problem) { say(problem); return; }
+    say('Looking at the video…');
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const response = await fetchImpl('/api/copy-video/upload', { method: 'POST', body });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || `${response.status} ${response.statusText}`);
+      kept = payload;
+      await check();
+    } catch (error) { say(error.message); }
+  };
+  at('start').onchange = at('seconds').onchange = check;
+  return {
+    say,
+    name: () => at('file').files?.[0]?.name?.replace(/\.[^.]+$/, '') || '',
+    ready: () => {
+      if (!kept) { say(videoFileProblem(at('file').files?.[0], tool) || 'Still looking at the video…'); return null; }
+      return checked ? asked() : null;   // not checked: the line already says why
+    },
+  };
+}
+
+/** "Copy a video" under the Rig step: send it, show how it is going, then open the new version. */
+export function wireCopyVideo(card, asset, ctx, { fetchImpl = fetch, follow = followJob } = {}) {
+  const form = card.querySelector('[data-cv="form"]');
+  const go = form?.querySelector('[data-cv="go"]');
+  if (!go) return;   // not told about it, or it cannot run here: the form is only words
+  const model = copyVideoModel(asset), cancel = form.querySelector('[data-cv="cancel"]');
+  const part = wirePart(form, ctx.copyVideo, { model, fetchImpl });
+  const failed = (text) => { part.say(String(text || '').replace(/^./, (c) => c.toUpperCase())); go.disabled = false; cancel.hidden = true; };
+  go.onclick = async () => {
+    const asked = part.ready();
+    if (!asked) return;
+    go.disabled = true;
+    part.say('Starting…');
+    ctx.onBusy?.(true);
+    try {
+      const start = await postJson(fetchImpl, '/api/copy-video', copyVideoRequest(asked, model));
+      cancel.hidden = false;
+      cancel.onclick = () => { cancel.hidden = true; fetchImpl(`/api/animate/${start.job_id}/cancel`, { method: 'POST' }).catch(() => {}); };
+      const final = await follow(start.status_url, { onUpdate: (update) => part.say(copyVideoProgress(update)) }).done;
+      ctx.onBusy?.(false);
+      if (final.status === 'done') { await ctx.onDone?.('animated', { preset: final.made?.clip }); return; }
+      failed(final.status === 'cancelled' ? 'Cancelled.' : final.last_event?.message || 'It stopped without saying why.');
+    } catch (error) {
+      ctx.onBusy?.(false);
+      failed(error.message);
+    }
+  };
+}
+
+/** Open the "From a video" sheet on `stage`. `onStart(plan)` gets a plan for the studio's own run. */
+export function openFromVideo({ stage, tool, engines, onStart, fetchImpl = fetch }) {
+  const sheet = document.createElement('div');
+  sheet.className = 'sheet';
+  sheet.innerHTML = fromVideoHtml(tool, engines);
+  stage.appendChild(sheet);
+  const close = () => sheet.remove();
+  sheet.onSheetClose = () => {};
+  const at = (key) => sheet.querySelector(`[data-cv="${key}"]`);
+  at('close').onclick = close;
+  sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+  if (!at('go')) return sheet;
+  const part = wirePart(sheet, tool, { fetchImpl });
+  sheet.querySelector('form').onsubmit = (event) => {
+    event.preventDefault();
+    const asked = part.ready();
+    if (!asked) return;
+    close();
+    onStart(fromVideoPlan({ ...asked, name: part.name(), engine: at('engine').value, want: at('want').value }));
+  };
+  return sheet;
+}
