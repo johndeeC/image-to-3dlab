@@ -6,6 +6,10 @@ const PLACES = ['library', 'create', 'sound', 'canvas', 'making', 'file', 'activ
 // the places that show one thing, named in the address
 const WITH_ID = { asset: /^[0-9a-f]{12}$/, kit: /^[\w-]{1,80}$/, canvas: /^[\w-]{1,80}$/ };
 
+/** What each place is called on the browser tab. An asset, a kit and an opened file use their own name. */
+export const PLACE_NAMES = { library: 'Library', create: 'Create', sound: 'Sound', canvas: 'Canvas', activity: 'Activity', news: 'News',
+  guide: 'How to use', about: 'About', report: 'Report a bug', making: 'Create', asset: 'Library', kit: 'Kit', file: 'Open a file' };
+
 /** What an address asks for: {place, id}, or null when it names nothing we know. */
 export function parseRoute(hash) {
   const text = String(hash || '').replace(/^#/, '');

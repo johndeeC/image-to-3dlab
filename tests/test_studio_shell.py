@@ -188,6 +188,23 @@ def test_a_run_says_the_same_thing_everywhere_it_shows():
 
 
 @needs_node
+def test_the_browser_tab_names_the_place_you_are_on():
+    """Leaving an asset used to leave its name on the tab."""
+    places = ["library", "create", "sound", "canvas", "activity", "news", "guide", "about", "report"]
+    out = _run("run-words.js", f"""const run = {json.dumps(RUN)}, over = {{ ...run, finished: true, done: ['picture', 'model', 'finished'] }}, now = 68000;
+      {_log(f"{{ places: {json.dumps(places)}.map((p) => m.pageTitle(p)), asset: m.pageTitle('asset', {{ name: 'Barrel', run }}, now), kit: m.pageTitle('kit', {{ name: 'Knight kit' }}), "
+            "file: m.pageTitle('file', { name: 'chair.glb' }), going: m.pageTitle('sound', { run }, now), ended: m.pageTitle('sound', { run: over }, now), "
+            "own: m.pageTitle('making', { run: over }, now) }")}""")
+    assert out["places"] == [f"{name} · AssetFurnace" for name in
+                             ("Library", "Create", "Sound", "Canvas", "Activity", "News", "How to use", "About", "Report a bug")]
+    assert [out["asset"], out["kit"], out["file"]] == [f"{name} · AssetFurnace" for name in ("Barrel", "Knight kit", "chair.glb")]
+    assert out["going"].startswith("1:07 ")                       # a run that is going can be read from another tab
+    assert out["ended"] == "Sound · AssetFurnace" and out["own"].startswith("Done")
+    app = (REPO / "viewer" / "studio" / "app.js").read_text(encoding="utf-8")
+    assert "document.title = pageTitle(next" in app.split("function showPlace(next) {")[1].split("\n}")[0]   # every place goes through here
+
+
+@needs_node
 def test_a_runs_page_offers_cancel_while_it_goes_and_a_way_on_when_it_stops():
     out = _run("run-panel.js", f"""const run = {json.dumps(RUN)}, failed = {{ ...run, failed: true, why: '<b>No memory</b>' }}, stopped = {{ ...run, cancelled: true, why: 'You stopped it.' }};
       {_log("{ going: m.runFoot(run), failed: m.runFoot(failed, { again: true }), kept: m.runFoot(failed, { kept: {} }), stopped: m.runFoot(stopped, { kept: {} }), "

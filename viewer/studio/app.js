@@ -10,7 +10,7 @@ import { esc, icon } from './html.js';
 import { familyCard, propCards, makingCard, kitCard, emptyLibrary, filtersOn, versionItems } from './gallery.js';
 import { stripSteps, openingStep, stepView, nextAfter, downloadFor, fileSummary, startedFrom } from './step-view.js';
 import { runStrip, runBody, runFoot } from './run-panel.js';
-import { clock, runLine, runState, tabTitle } from './run-words.js';
+import { clock, runLine, runState, tabTitle, pageTitle } from './run-words.js';
 import { createStudioViewer } from './viewer.js';
 import { readyEngines, readableLog, copyDetails, logScroll } from './jobs.js';
 import { stepBody, wireStep, wireBrush, wireVersions } from './steps.js';
@@ -83,6 +83,7 @@ function showPlace(next) {
   document.querySelectorAll('.rail [data-go]').forEach((item) => {
     if (item.dataset.go === railItem(next)) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
   });
+  document.title = pageTitle(next, { run: making });   // an asset, a kit and a file put their name on it next
   viewer.setActive(host === 'assetPlace');
   if (next === 'library') $('libScroll').scrollTop = libraryScroll;
   [helpMenu, filterMenu, versionMenu, moreMenu, infoMenu].forEach((menu) => menu.close());
@@ -568,7 +569,7 @@ function renderHead(asset) {
   $('gearBtn').hidden = ['prop set', 'prop'].includes(asset.kind);
   $('kitBtn').hidden = !kitsWith(kits, asset.id).length;
   $('moreBtn').hidden = false;
-  document.title = `${asset.name} · AssetFurnace`;
+  document.title = pageTitle('asset', { name: asset.name });
 }
 
 function plainHead(text, meta) {
@@ -762,6 +763,7 @@ function drawKit() {
   const kit = kits.find((k) => k.id === kitPane.id);
   if (!kit) { go('library', null, { replace: true }); return; }   // deleted
   kitPane.render(kit, assets, kitQueue.length);
+  document.title = pageTitle('kit', { name: kit.name, run: making });
 }
 
 function openItsKit() {
@@ -953,8 +955,8 @@ function drawProgress() {
 function drawRunCard() {
   const card = $('runCard');
   card.hidden = !making;
-  if (place !== 'asset') document.title = tabTitle(making);
   if (!making) return;
+  if (place !== 'asset') document.title = tabTitle(making);
   const line = runLine(making);
   card.className = `run-card${line.state === 'failed' ? ' bad' : line.state === 'finished' || line.state === 'cancelled' ? ' ok' : ''}`;
   card.setAttribute('href', making.finished && making.result ? routeHash('asset', making.result.id) : '#making');
@@ -1034,6 +1036,7 @@ function showOpened() {
   showPlace('file');
   current = null;
   plainHead(file.name, model ? 'Opened from your computer. Not in your Library.' : '');
+  document.title = pageTitle('file', { name: file.name, run: making });
   setDownload(null);
   $('panel').dataset.step = 'file';
   $('strip').innerHTML = '';

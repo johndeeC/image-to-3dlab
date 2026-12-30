@@ -216,7 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Kits** are a page with a row for each member. **Setup** has one row for each part, named by
     what it does, with one button.
   - **Light and dark**: follows your computer, or pick one in the Help menu.
-  - Every place has its own address, so Back, bookmarks and links work. Old links still open.
+  - Every place has its own address and browser tab name, so Back, bookmarks and links work. Old
+    links still open.
   - Works on a phone, by keyboard alone, and with reduced motion switched on.
 - Engines have the same names on every screen: what it does, then which one it is ("Best detail ·
   Pixal3D").

@@ -2,6 +2,7 @@
 // title, its page and its place in the Library. No DOM here, so Node tests import this file.
 
 import { STEP_LABELS, stoppedLine } from './plan.js';
+import { PLACE_NAMES } from './router.js';
 
 /** "0:07", "12:40", "1:02:03". */
 export function clock(ms) {
@@ -37,6 +38,13 @@ export function tabTitle(run, now = Date.now()) {
   if (!run) return 'AssetFurnace';
   const { going, step, time } = runLine(run, now);
   return going ? `${time} ${step} · AssetFurnace` : `${step} · AssetFurnace`;
+}
+
+/** The browser tab for the place on screen. `name` is what it shows (an asset, a kit, a file). A run
+ *  that is going takes the tab on every place but an asset's page; one that ended only on its own. */
+export function pageTitle(place, { name = '', run = null } = {}, now = Date.now()) {
+  if (run && place !== 'asset' && (place === 'making' || runLine(run, now).going)) return tabTitle(run, now);
+  return `${name || PLACE_NAMES[place]} · AssetFurnace`;
 }
 
 /** Each step of a run with where it stands: 'done', 'now', 'stopped' or 'later'. */
