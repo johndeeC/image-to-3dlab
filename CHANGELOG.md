@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with no video of its own it copies the Video box at the start of its line, so
   Video → 3D model → Finish → Copy a video runs with nothing else to set. The check says when
   there is no video to copy, and says the licence limit before anything runs.
+- Agents: `add_video`, `copy_video` and `copy_video_status`, and the `video` and `copyvideo`
+  box types. `copy_video` starts nothing until `confirm=true`: first it says the estimate and
+  what the licence allows. `list_assets` and `model_info` say `use_limit` on a model that has one.
 - A **research-only** licence class that sticks. A model animated by Copy a video is recorded
   research-only, and so is anything made from it: saved as another file type, put together
   with other models, a move played on it, a Roblox copy. Mixing it with a freer model never

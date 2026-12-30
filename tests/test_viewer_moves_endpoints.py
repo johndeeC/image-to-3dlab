@@ -207,7 +207,7 @@ def test_other_heavy_jobs_wait_while_a_move_is_made(studio, monkeypatch):
     monkeypatch.setattr(autorig_api, "ANIMATE_JOBS", manager)
     job = moves_api.create_job(ASK, manager=manager)
     try:
-        assert generate_api.busy_reason("generate") == "an auto-rig, an animation or the move maker is running; " \
+        assert generate_api.busy_reason("generate") == "an auto-rig, an animation, the move maker or Copy a video is running; " \
                                                       "wait for it to finish"
         assert generate_api.busy_reason("sound") is not None and generate_api.busy_reason("animate") is None
     finally:

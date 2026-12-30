@@ -32,6 +32,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 # Sibling import must also work when tests load this file directly via importlib.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import actionmesh_api
 import activity_api
 import backend_catalog
 import bug_report_api
@@ -1607,7 +1608,7 @@ BUSY_WORDS = {
     "setup": "setup is running", "generate": "a generation is running",
     "image": "a picture is being made", "finish": "a model is being finished",
     "props": "a prop sheet is baking", "rebind": "a rig rebind is running",
-    "animate": "an auto-rig, an animation or the move maker is running",
+    "animate": "an auto-rig, an animation, the move maker or Copy a video is running",
     "skin": "a skin is being made", "sound": "a sound is being made",
 }
 
@@ -2885,11 +2886,15 @@ class Handler(SimpleHTTPRequestHandler):
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= graph_api.MODEL_UPLOAD_LIMIT + 64 * 1024:
-                    self._refuse(413, "That file is empty or too large (pictures up to 50 MB, models up to 300 MB).")
+                    self._refuse(413, "That file is empty or too large (pictures up to 50 MB, videos up to 200 MB, "
+                                      "models up to 300 MB).")
                     return
                 form = parse_multipart(self.headers.get("Content-Type", ""), self.rfile.read(length))
                 upload = form.get("file") or {}
                 name, data = upload.get("filename") or "", upload.get("data") or b""
+                if Path(name).suffix.lower() in actionmesh_api.video_frames.VIDEO_SUFFIXES:
+                    self._send_json(200, {"file": actionmesh_api.keep_video_upload(OUTPUT_ROOT, name, data)["video"]})
+                    return
                 keep = graph_api.keep_model_upload if Path(name).suffix.lower() == ".glb" else graph_api.keep_upload
                 self._send_json(200, {"file": keep(OUTPUT_ROOT, name, data)})
             except ValueError as exc:
@@ -3146,6 +3151,15 @@ class Handler(SimpleHTTPRequestHandler):
         if parts == ["api", "moves"]:
             self._create_move_job()
             return
+        if parts == ["api", "copy-video"]:
+            self._copy_video("start")
+            return
+        if parts == ["api", "copy-video", "check"]:
+            self._copy_video("check")
+            return
+        if parts == ["api", "copy-video", "upload"]:
+            self._copy_video("upload")
+            return
         if len(parts) == 4 and parts[:2] == ["api", "animate"] and parts[3] == "cancel":
             job = ANIMATE_JOBS.get(parts[2])
             if job is None:
@@ -3215,7 +3229,7 @@ class Handler(SimpleHTTPRequestHandler):
         if parts == ["api", "image", "fix"]:
             self._create_redraw_job("fix")
             return
-        if len(parts) == 3 and parts[:2] == ["api", "tool"] and parts[2] in {"cutout", "remesh", "unwrap", "export", "combine", "mirror"}:
+        if len(parts) == 3 and parts[:2] == ["api", "tool"] and parts[2] in {"cutout", "remesh", "unwrap", "export", "combine", "mirror", "frame"}:
             self._start_tool(parts[2])
             return
         if len(parts) == 4 and parts[:2] == ["api", "tool"] and parts[3] == "cancel":
@@ -3387,8 +3401,10 @@ class Handler(SimpleHTTPRequestHandler):
             body = json.loads(self.rfile.read(length)) if 0 < length <= 65536 else {}
             if not isinstance(body, dict):
                 raise ValueError("send a JSON object")
-            blender = find_blender() if kind not in ("cutout", "mirror") else None
+            blender = find_blender() if kind not in ("cutout", "mirror", "frame") else None
             work = {
+                # the first frame of a video, cut out: what a Video box hands on (viewer/actionmesh_api.py)
+                "frame": lambda: actionmesh_api.frame_work(OUTPUT_ROOT, str(body.get("video", "")), body.get("start", 0)),
                 "cutout": lambda: tool_jobs.cutout_work(OUTPUT_ROOT, str(body.get("picture", ""))),
                 "mirror": lambda: tool_jobs.mirror_work(OUTPUT_ROOT, str(body.get("picture", ""))),
                 "remesh": lambda: tool_jobs.remesh_work(OUTPUT_ROOT, str(body.get("model", "")),
@@ -4340,6 +4356,9 @@ class Handler(SimpleHTTPRequestHandler):
         if parts == ["api", "moves", "defaults"]:
             self._send_json(200, moves_api.defaults_payload())
             return
+        if parts == ["api", "copy-video", "defaults"]:
+            self._send_json(200, actionmesh_api.defaults_payload())
+            return
         if parts == ["api", "sound", "kept"]:
             self._send_json(200, {"base": "/output/", "sounds": sound_api.kept_sounds(OUTPUT_ROOT)})
             return
@@ -4446,6 +4465,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return
             if parts[3] == "status":
                 self._send_json(200, moves_api.status_payload(job) if job.kind == moves_api.JOB_KIND
+                                else actionmesh_api.status_payload(job) if job.kind == actionmesh_api.JOB_KIND
                                 else animate_status_payload(job))
                 return
         if parts == ["api", "props", "tools"]:
@@ -4818,6 +4838,69 @@ class Handler(SimpleHTTPRequestHandler):
             "events_url": f"/api/animate/{job.id}/events",
             "status_url": f"/api/animate/{job.id}/status",
         })
+
+    def _copy_video(self, action: str) -> None:
+        """Copy a video (viewer/actionmesh_api.py). `upload`: a video in field `file`, kept once it
+        passes every check. `check`: {video, model?, start?, seconds?} answers the part that would
+        be copied, how long it should take and the licence words, and starts nothing. `start`:
+        {model, video, start?, seconds?, seed?} copies it. It is an Animate job: status, events
+        and cancel are the Animate ones (`/api/animate/<id>/...`). Never downloads: with the
+        engine missing it answers 503 and points at Setup."""
+        if action == "upload":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = 0
+            limit = actionmesh_api.video_frames.UPLOAD_LIMIT
+            if not upload_length_ok(length, limit + 64 * 1024):
+                self._refuse(413, f"That video is empty or over {limit // (1024 * 1024)} MB.")
+                return
+            try:
+                upload = parse_multipart(self.headers.get("Content-Type", ""), self.rfile.read(length)).get("file") or {}
+                kept = actionmesh_api.keep_video_upload(OUTPUT_ROOT, upload.get("filename") or "", upload.get("data") or b"")
+            except ValueError as exc:
+                self._send_json(422, {"error": str(exc)})
+                return
+            self._send_json(200, kept)
+            return
+        try:
+            payload = self._small_json(16 * 1024)
+        except ValueError as exc:
+            self._send_json(400, {"error": f"could not read the request: {exc}"})
+            return
+        try:
+            engine = actionmesh_api.pick_engine(str(payload.get("engine") or "") or None)
+            if action == "check":
+                self._send_json(200, actionmesh_api.plan(OUTPUT_ROOT, payload, engine))
+                return
+            actionmesh_api.clean_request(payload, engine)   # a bad request is refused before "busy" or "not set up"
+        except ValueError as exc:
+            self._send_json(422, {"error": str(exc)})
+            return
+        if not actionmesh_api.supported():
+            self._send_json(409, {"error": actionmesh_api.APPLE_ONLY})
+            return
+        try:
+            actionmesh_api.check_ready(engine)
+        except actionmesh_api.MissingEngine as exc:
+            self._send_json(503, {"error": str(exc), "needs_setup": True, "missing": exc.missing,
+                                  "setup_id": engine.setup_id, "download_size": engine.size,
+                                  "use_limit": actionmesh_api.USE_LIMIT})
+            return
+        waiting = busy_reason("animate")
+        if waiting:
+            self._send_json(409, {"error": waiting})
+            return
+        by_agent = usage_api.source_of(self.headers.get(usage_api.CLIENT_HEADER)) == usage_api.AGENT
+        try:
+            job = actionmesh_api.start(payload, engine, manager=ANIMATE_JOBS, output=OUTPUT_ROOT, by_agent=by_agent)
+        except ValueError as exc:
+            self._send_json(422, {"error": str(exc)})
+            return
+        except RuntimeError as exc:
+            self._send_json(409, {"error": f"{exc}; wait for it to finish"})
+            return
+        self._send_json(202, actionmesh_api.started_payload(job))
 
     def _create_animate_play(self) -> None:
         """Play a move on a rigged model: JSON {model, preset, arm_spread, speed}. `preset` is a

@@ -175,7 +175,7 @@ def test_the_server_registers_every_tool():
                      "save_canvas", "check_canvas", "run_canvas", "canvas_status", "cancel_canvas_run",
                      "make_sound", "sound_status", "make_variations", "footsteps",
                      "split_sound", "make_layered_sound", "list_voices", "make_voice", "join_voice_lines",
-                     "make_music"}
+                     "make_music", "add_video", "copy_video", "copy_video_status"}
 
 
 # --------------------------------------------------------------------------- create

@@ -26,7 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from image_to_3dlab import __version__, host
+from image_to_3dlab import __version__, host, provenance
 from image_to_3dlab.agent_plan import (
     FINISH_DETAILS,
     compose_prompt,
@@ -68,6 +68,7 @@ STUDIO_ONLY = {
     "api/tool/export": "a canvas box (Save as); agents add it with edit_canvas",
     "api/tool/combine": "a canvas box (Put together); agents add it with edit_canvas",
     "api/tool/mirror": "part of a canvas's Four views box (the right view is the left one mirrored)",
+    "api/tool/frame": "a canvas box (Video): its first frame, cut out; agents add it with edit_canvas",
     "api/tool/*/cancel": "stops a canvas tool step; agents use cancel_canvas_run",
     "api/graphs/upload": "a person drops a picture on a Picture box; agents give image_path to create",
     "api/graphs/*/delete": "deleting a canvas is the user's call, made in the studio",
@@ -107,6 +108,7 @@ USED = {"api/chains", "api/chains/*/cancel", "api/setup/*/download", "api/reveal
         "api/sound", "api/sound/*/keep", "api/sound/*/cancel", "api/sounds/*/set", "api/footsteps",
         "api/sound/layers/split", "api/sound/layers/add", "api/sound/layers/save",
         "api/animate/moves/import", "api/moves", "api/animate/*/cancel",
+        "api/copy-video", "api/copy-video/check", "api/copy-video/upload",
         "api/voice", "api/voice/join", "api/music"}
 
 
@@ -241,6 +243,8 @@ def asset_summary(asset: dict[str, Any]) -> dict[str, Any]:
         "skins": [{"id": k["id"], "name": k["name"], "file": f"output/{k['file']}"}
                   for k in asset.get("skins", [])] or None,
         "prompt": asset.get("prompt"),
+        # what its licence lets the user do with it, when it sets a limit (a model made to copy a video): say it
+        **({"use_limit": asset["use_limit"]} if asset.get("use_limit") else {}),
     }
 
 
@@ -1037,6 +1041,109 @@ def move_status(studio: Studio, *, job_id: str, wait_seconds: int = 0, cancel: b
     elif job.get("status") == "done":
         out["next"] = 'Play one on a rigged character: continue_asset(asset_id, up_to="animated", move=<its id>).'
         out["tell_user"] = MOVE_LICENCE_NOTE
+    return {k: v for k, v in out.items() if v is not None}
+
+
+# --------------------------------------------------------------------------- copy a video
+VIDEO_KINDS = (".mp4", ".mov", ".webm")
+COPY_VIDEO_LIMIT = provenance.ACTIONMESH_USE_LIMIT
+COPY_VIDEO_NOTE = (COPY_VIDEO_LIMIT + " That covers the moving model and anything made from it (saved as FBX or "
+                   "USDZ, put together with other models, added to a kit), not only running the engine. Tell the user.")
+COPY_VIDEO_SETUP = ('Copy a video is not installed. install_backend("copy-video") names what it fetches (5.35 GB) '
+                    "and its licence, and asks the user first; start nothing without their yes.")
+
+
+def add_video(studio: Studio, *, video_path: str, start: float | None = None,
+              seconds: float | None = None) -> dict[str, Any]:
+    """Bring a video on this machine into the studio and say whether Copy a video can use it:
+    how long it is, the part that would be copied and about how long that takes. Starts nothing."""
+    upload = _upload(video_path, VIDEO_KINDS)
+    if upload is None:
+        raise StudioError("Give video_path: an MP4, MOV or WEBM on this machine.")
+    kept = studio.post("api/copy-video/upload", files={"file": upload})
+    ask = {"video": kept["video"], **({"start": start} if start is not None else {}),
+           **({"seconds": seconds} if seconds is not None else {})}
+    part = studio.post_json("api/copy-video/check", ask)
+    return {"video": kept["video"], "video_seconds": kept.get("seconds"), "size": [kept.get("width"), kept.get("height")],
+            "start": part["start"], "seconds": part["seconds"], "frames": part["frames"], "estimate": part["estimate"],
+            "tell_user": COPY_VIDEO_NOTE,
+            "next": "copy_video(asset_id, video=<this video>) copies it onto a model the user has, which must be "
+                    "standing like the first frame. Or put it in a canvas `video` box (box_types): a 3D model built "
+                    "from that box starts in the right pose."}
+
+
+def copy_video(studio: Studio, *, asset_id: str, video: str | None = None, video_path: str | None = None,
+               start: float | None = None, seconds: float | None = None, seed: int | None = None,
+               use: str = "finished", confirm: bool = False) -> dict[str, Any]:
+    """Make an asset's 3D model move the way the subject in a video moves. Without `confirm` it
+    says what would run, how long it should take and what the licence allows, and starts nothing.
+    Never downloads the engine."""
+    asset = find_asset(studio, asset_id)
+    if use not in ("finished", "model"):
+        raise StudioError('use is "finished" (the game-ready model) or "model" (the raw one).')
+    model = asset.get(use) or (asset.get("model") if use == "finished" else None)
+    if not model:
+        raise StudioError("That asset has no 3D model yet. continue_asset makes one.")
+    if video_path and not video:
+        video = add_video(studio, video_path=video_path, start=start, seconds=seconds)["video"]
+    if not video:
+        raise StudioError("Give video_path (a video on this machine) or video (what add_video answered).")
+    body: dict[str, Any] = {"model": model, "video": video}
+    for key, value in (("start", start), ("seconds", seconds), ("seed", seed)):
+        if value is not None:
+            body[key] = value
+    part = studio.post_json("api/copy-video/check", body)
+    told = {"model": f"output/{model}", "video": video, "start": part["start"], "seconds": part["seconds"],
+            "frames": part["frames"], "estimate": part["estimate"], "tell_user": COPY_VIDEO_NOTE,
+            "model_must": part.get("model_hint")}
+    if not confirm:
+        return told | {"to_start": "Nothing has run. Tell the user the estimate and what the licence allows, check "
+                                   "the model stands like the video's first frame, and call again with confirm=true "
+                                   "only after they say yes."}
+    try:
+        started = studio.post_json("api/copy-video", body)
+    except StudioError as exc:
+        if "not set up yet" in str(exc):
+            raise StudioError(f"{exc} {COPY_VIDEO_SETUP}") from exc
+        raise
+    return told | {"job_id": started["job_id"], "seed": started.get("seed"),
+                   "next": "copy_video_status(job_id, wait_seconds=50) until done. It lands in the Library as a new "
+                           "version of this asset."}
+
+
+def copy_video_status(studio: Studio, *, job_id: str, wait_seconds: int = 0, cancel: bool = False,
+                      sleep: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """A copy_video job: where it is and what it made, waiting up to `wait_seconds` for it to end.
+    `cancel` stops it; a stopped copy leaves nothing behind."""
+    if not re.fullmatch(r"[0-9a-f]{32}", str(job_id)):
+        raise StudioError("job_id is the 32-character id copy_video gave you.")
+    if studio.get(f"api/animate/{job_id}/status").get("kind") != "copy-video":
+        raise StudioError("That job is not a copy_video job. run_status follows a rig or an animation.")
+    if cancel:
+        studio.post_json(f"api/animate/{job_id}/cancel", {})
+    deadline = time.monotonic() + max(0, min(int(wait_seconds), 50))
+    while True:
+        job = studio.get(f"api/animate/{job_id}/status")
+        if job.get("status") in {"done", "error", "cancelled"} or time.monotonic() >= deadline:
+            break
+        sleep(5)
+    event, made = job.get("last_event") or {}, job.get("made") or {}
+    out: dict[str, Any] = {"job_id": job_id, "status": job.get("status"), "message": event.get("message"),
+                           "percent": event.get("overall_pct"), "seconds": job.get("seconds"), "seed": job.get("seed")}
+    if job.get("status") == "error":
+        out["error"] = event.get("message")
+        if event.get("needs_setup"):
+            out["next"] = COPY_VIDEO_SETUP
+    elif job.get("status") == "done":
+        out["made"] = {"file": f"output/{made.get('path')}", "move": made.get("clip"), "seconds": made.get("seconds"),
+                       "joints": made.get("joints")}
+        asset = next((a for a in studio.get("api/assets")["assets"] if a.get("rigged") == made.get("rigged")), None)
+        if asset:
+            out["asset_id"] = asset["id"]
+        out["note"] = event.get("note")
+        out["tell_user"] = COPY_VIDEO_NOTE
+        out["next"] = ("preview(asset_id, move=<the move>) shows it. It moves by many loose joints, not a skeleton: "
+                       "ready-made moves cannot be played on it. A canvas Save as box takes the file for FBX or USDZ.")
     return {k: v for k, v in out.items() if v is not None}
 
 
@@ -1891,6 +1998,9 @@ then back; build_skin then repaints the same model (same mesh, so the rig and mo
 Moves: list_moves shows the ready-made ones and the user's own. import_move brings in a Kimodo clip
 the user has, with the licence the user states; never state a licence for them. make_move makes a new one
 from a description ("a person waves with the right hand"), then move_status; it lands in the user's own moves.
+Copy a video: add_video then copy_video(asset_id, video) makes a model move the way the subject in a video moves;
+the model must be standing like the video's first frame. What it makes is for research and learning use only,
+never for money (Meta's licence): say so before starting, and start only on the user's yes.
 Never download model weights without the user's explicit yes (install_backend asks first).
 If status shows usage_counts.ask_user, put that question to the user; if they say yes, record it with
 usage_counts(user_said_yes=true). Never answer it for them. Only the user can turn sharing on or off, on the
@@ -1976,6 +2086,43 @@ def build_server(studio: Studio | None = None):
         here is commercial-conditional, because its text reader is Meta Llama 3. cancel=true stops the job; moves
         it already made are kept."""
         return safe(lambda: move_status(studio, job_id=job_id, wait_seconds=wait_seconds, cancel=cancel))
+
+    @server.tool(name="add_video", structured_output=False)
+    def tool_add_video(video_path: str, start: float | None = None, seconds: float | None = None):
+        """Bring a video on this machine into the studio, for "Copy a video": making a 3D model move the way the
+        subject in the video moves. video_path: an MP4, MOV or WEBM, up to 200 MB, showing all of one subject the
+        whole way through. start, seconds: the part to copy (seconds is 1.5 to 10; left out, 4 or what the video
+        has). Answers the video's place in the studio, the part, and about how long copying it takes; it is refused
+        here, in words, if it is too short or is not a video. Starts nothing. The answer's `video` goes to
+        copy_video, or into a canvas `video` box. Research and learning use only, never for money: Meta's licence
+        does not let the user sell what Copy a video makes, or use it in a game they make money from. Tell them."""
+        return safe(lambda: add_video(studio, video_path=video_path, start=start, seconds=seconds))
+
+    @server.tool(name="copy_video", structured_output=False)
+    def tool_copy_video(asset_id: str, video: str | None = None, video_path: str | None = None,
+                        start: float | None = None, seconds: float | None = None, seed: int | None = None,
+                        use: str = "finished", confirm: bool = False):
+        """Copy a video: make an asset's 3D model move the way the subject in a video moves (Meta ActionMesh V2,
+        on this Mac). asset_id: an asset with a finished or raw 3D model and no rig; the model must be standing like
+        the subject in the first frame of the part copied. video: what add_video answered, or video_path: a video
+        on this machine. start, seconds (1.5 to 10), seed: optional. use: "finished" (default) or "model".
+        Without confirm it answers the part, the estimate and what the licence allows, and starts nothing.
+        Research and learning use only, never for money. Meta's licence does not let you sell this, or use it in a
+        game you make money from; that covers the moving model and everything made from it. Tell the user, and call
+        again with confirm=true only after they say yes. Needs the "copy-video" engine (list_engines); if it is
+        missing this says so and downloads nothing: install_backend("copy-video") asks the user first. Then
+        copy_video_status(job_id). It lands as a new version of the asset. Not a skeleton: ready-made moves cannot
+        be played on the result. To build the model from the video's own first frame instead, use a canvas:
+        video -> model -> finish -> copyvideo (box_types)."""
+        return safe(lambda: copy_video(studio, asset_id=asset_id, video=video, video_path=video_path, start=start,
+                                       seconds=seconds, seed=seed, use=use, confirm=confirm))
+
+    @server.tool(name="copy_video_status", structured_output=False)
+    def tool_copy_video_status(job_id: str, wait_seconds: int = 0, cancel: bool = False):
+        """Status of a copy_video job; waits up to wait_seconds (max 50) for it to end. When done it answers the
+        moving model's file, its asset_id and what to tell the user about its licence: research and learning use
+        only, never for money. cancel=true stops the job."""
+        return safe(lambda: copy_video_status(studio, job_id=job_id, wait_seconds=wait_seconds, cancel=cancel))
 
     @server.tool(name="options", structured_output=False)
     def tool_options():
