@@ -7,8 +7,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { fitDistance } from './canvas-view.js';
+import { esc, icon } from './html.js';
 
-const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PICTURE = /\.(png|jpe?g|webp)$/i;
 const FOV = 35;
 
@@ -21,12 +21,12 @@ export function openPeek(container, { file, url, title, actions = [], ask = null
   const box = document.createElement('div');
   box.className = 'canvas-peek';
   box.innerHTML = `<div class="peek-card" role="dialog" aria-label="${esc(title)}">
-      <div class="row"><b>${esc(title)}</b><button type="button" class="ghost small" data-peek-close>Close</button></div>
+      <header><h2>${esc(title)}</h2><button type="button" class="plain icon" data-peek-close aria-label="Close">${icon('close')}</button></header>
       <div class="peek-stage">${PICTURE.test(file) ? `<img src="${esc(url(file))}" alt="${esc(title)}">` : '<p class="hint">Loading the 3D model…</p>'}</div>
       ${ask ? `<form class="row peek-ask"><input type="text" maxlength="300" placeholder="${esc(ask.placeholder)}" aria-label="What is wrong with it">
-        <button type="submit" class="primary small" title="${esc(ask.hint)}">${esc(ask.label)}</button></form>` : ''}
+        <button type="submit" class="primary" title="${esc(ask.hint)}">${esc(ask.label)}</button></form>` : ''}
       ${note ? `<small class="hint">${esc(note)}</small>` : ''}
-      <div class="row end">${actions.map(([label, hint], i) => `<button type="button" class="${i === 0 && !ask ? 'primary' : 'ghost'} small" data-peek-act="${i}" title="${esc(hint)}">${esc(label)}</button>`).join('')}</div>
+      <div class="row end">${actions.map(([label, hint], i) => `<button type="button" class="${i === 0 && !ask ? 'primary' : 'ghost'}" data-peek-act="${i}" title="${esc(hint)}">${esc(label)}</button>`).join('')}</div>
     </div>`;
   container.appendChild(box);
   let stop = () => {};
@@ -89,7 +89,7 @@ function showModel(stage, href) {
     controls.target.set(0, 0, 0);
     stage.replaceChildren(renderer.domElement);
     tick();
-  }, undefined, () => { if (alive) stage.innerHTML = '<p class="bad">This model could not be opened.</p>'; });
+  }, undefined, () => { if (alive) stage.innerHTML = '<p class="error">This model could not be opened.</p>'; });
   controls.addEventListener('start', () => { controls.autoRotate = false; });
 
   return () => {

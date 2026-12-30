@@ -1,8 +1,9 @@
 // Skins: new paint on a finished Pixal3D model, same mesh underneath (viewer/skins_api.py).
-// One card under the steps: pick a skin to view, or make one. The person approves the new
+// One part of the Finish step: pick a skin to view, or make one. The person approves the new
 // front picture, then the back, before anything is painted; asking again takes a correction.
 
 import { plainError, readableLog } from './jobs.js';
+import { ask } from './menus.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const POLL_MS = 2000;
@@ -91,7 +92,7 @@ export function largePair(skin) {
   const attempt = side ? latestTry(skin, side) : null;
   if (!attempt || attempt.ready === false || skinBusy(skin)) return null;
   return { original: skin.base?.[side], fresh: attempt.picture, version: attempt.number,
-           caption: `${skin.name}: the ${SIDE_WORDS[side]} picture, try ${attempt.number}. Approve it in Steps, or ask again.` };
+           caption: `${skin.name}: the ${SIDE_WORDS[side]} picture, try ${attempt.number}. Say yes to it beside the picture, or ask again.` };
 }
 
 /** The whole card: viewing skins, the ones in the making, and starting a new one. */
@@ -100,11 +101,11 @@ export function skinCardHtml(asset, drafts, viewing, url) {
   const picker = skins.length ? `<label class="field">Show<select data-skin-pick>
       <option value="">Original paint</option>
       ${skins.map((s) => `<option value="${esc(s.id)}" ${viewing === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
-    </select></label>${viewing ? '<button type="button" class="linkish" data-skin-delete>Delete this skin</button>' : ''}
+    </select></label>${viewing ? '<button type="button" class="ghost small" data-skin-delete>Delete this skin</button>' : ''}
     <button type="button" class="ghost" data-skin-all data-tip="One GLB with the original paint and every skin, switchable in Blender, three.js and other viewers.">Download with every skin</button>` : '';
   const working = drafts.map((d) => `<div class="skin-draft" data-draft="${esc(d.id)}">${draftHtml(d, url)}</div>`).join('');
   const count = skins.length ? `${skins.length} skin${skins.length > 1 ? 's' : ''} · same model, new paint` : 'Same model, new paint';
-  return `<li class="step skins" data-step="skins"><header><span class="dot">◐</span><span style="min-width:0"><h3>Skins</h3><div class="sum">${count}</div></span></header>
+  return `<section class="extra skins" data-step="skins"><header><h3>Skins</h3><p class="hint">${count}</p></header>
     <div class="body">${picker}${working}
       <details class="adv"${!skins.length && !drafts.length ? ' open' : ''}><summary>New skin</summary>
         <p class="hint">Say what to change. You approve the new front picture, then the back, before anything is painted. The model's rig and moves still fit.</p>
@@ -112,7 +113,7 @@ export function skinCardHtml(asset, drafts, viewing, url) {
         <label class="field">Name (optional, for the skin list and game engines)<input type="text" data-k="name" maxlength="60" placeholder="Gold skirt"></label>
         <button class="primary" data-skin-new>Draw the new picture</button>
       </details>
-    </div></li>`;
+    </div></section>`;
 }
 
 async function call(path, body) {
@@ -153,7 +154,7 @@ export async function mountSkins(list, asset, ctx) {
     e.target.disabled = false;
   });
   card.querySelector('[data-skin-delete]')?.addEventListener('click', async (e) => {
-    if (!confirm('Delete this skin from your disk? This cannot be undone.')) return;
+    if (!await ask({ title: 'Delete this skin?', text: 'It is removed from your disk. This cannot be undone.', yes: 'Delete', no: 'Keep it', danger: true })) return;
     e.target.disabled = true;
     try { await call(`/api/skins/${ctx.viewing()}/discard`, {}); ctx.onDone?.(null); } catch (error) { note(error.message); e.target.disabled = false; }
   });
@@ -182,7 +183,7 @@ export async function mountSkins(list, asset, ctx) {
       act(e.target, `/api/skins/${id}/try`, { side: e.target.dataset.skinRedo, instruction: box.querySelector('[data-k="redo"]')?.value.trim() || undefined }));
     box.querySelector('[data-skin-build]')?.addEventListener('click', (e) => act(e.target, `/api/skins/${id}/build`, {}));
     box.querySelector('[data-skin-discard]')?.addEventListener('click', async (e) => {
-      if (!confirm('Discard this skin and its pictures? This cannot be undone.')) return;
+      if (!await ask({ title: 'Discard this skin?', text: 'Its pictures go too. This cannot be undone.', yes: 'Discard', no: 'Keep it', danger: true })) return;
       e.target.disabled = true;
       try { await call(`/api/skins/${id}/discard`, {}); box.remove(); } catch (error) { note(error.message); e.target.disabled = false; }
     });

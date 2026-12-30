@@ -172,11 +172,11 @@ def test_a_made_move_shows_in_your_moves_and_says_its_licence_on_hover(tmp_path,
     assert re.findall(r'<h4 class="move-title">([^<]+)</h4>', html) == ["Ready-made moves", "Your moves"]
     chip = re.search(r'<button class="chip" data-preset="waves-hello__[^"]+"[^>]*>([^<]+)</button>', html)
     assert chip and chip[1] == "Waves hello"
-    # the studio's own hover text (`data-tip`, drawn by studio.css), not the browser's `title`
+    # the studio's own hover text (`data-tip`, drawn by base.css), not the browser's `title`
     assert ('data-tip="Licence: NVIDIA Open Model License (move model) + Meta Llama 3 Community License '
             '(text reader)."') in chip[0]
     assert "not checked" not in chip[0].lower()
-    css = (STUDIO / "studio.css").read_text(encoding="utf-8")
+    css = (STUDIO / "base.css").read_text(encoding="utf-8")
     assert "[data-tip]:hover::after" in css and "content: attr(data-tip)" in css
 
 

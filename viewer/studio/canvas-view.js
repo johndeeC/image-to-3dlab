@@ -57,6 +57,22 @@ export function zoomPercent(view) {
   return `${Math.round(view.k * 100)}%`;
 }
 
+/** Two fingers on a touch screen: `before` and `after` are where both were, [{x, y}, {x, y}]. The
+ *  board follows their middle and grows as they spread. */
+export function pinch(view, before, after) {
+  const mid = ([a, b]) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), gap = ([a, b]) => Math.hypot(a.x - b.x, a.y - b.y);
+  const from = mid(before), to = mid(after);
+  return panBy(zoomAt(view, gap(after) / Math.max(1, gap(before)), from.x, from.y), to.x - from.x, to.y - from.y);
+}
+
+/** The view moved just enough that a box ({x, y, w, h} on the board) is inside a w × h screen. */
+export function reveal(view, box, w, h, pad = 24) {
+  const at = boardToScreen(view, box.x, box.y);
+  const shift = (start, size, room) => (start < pad || size > room - pad * 2 ? pad - start : Math.min(0, room - pad - start - size));
+  const dx = shift(at.x, box.w * view.k, w), dy = shift(at.y, box.h * view.k, h);
+  return dx || dy ? panBy(view, dx, dy) : view;
+}
+
 /** What a wheel event means: 'zoom' (pinch, Cmd/Ctrl + wheel, or a mouse wheel's whole notches)
  *  or 'pan' (a two-finger scroll on a trackpad). */
 export function wheelIntent({ deltaX = 0, deltaY = 0, deltaMode = 0, ctrlKey = false, metaKey = false }) {

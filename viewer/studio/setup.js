@@ -1,54 +1,39 @@
-// --- Setup & Status -------------------------------------------------------------------
-// What is installed, what it would cost to install the rest, and the only place a download
-// can be started. Reads GET /api/catalog (viewer/backend_catalog.py).
+// Setup: what is installed, what the rest would cost, and the only place a download can be
+// started. Reads GET /api/catalog (viewer/backend_catalog.py). The words, the order and the
+// questions live in setup-list.js; this file draws them and starts what is agreed to.
 //
-// `AGENTS.md` forbids fetching weights before the user has confirmed which pipeline and
-// which route, so the download button here states the size, the source and the licence
-// and waits for an answer. Nobody should find 50 GB on their disk from a button that said
-// "Run setup".
-//
-// This page is also where the lab's other tools will report themselves as they land, which
-// is why it is "Setup & Status" and not "Install": it is the machine-state page, and the
-// natural home later for account and preferences.
+// Nothing is fetched before the user has said yes to that one thing, with its size, source and
+// licence in front of them (CLAUDE.md, "Weights are never downloaded without an explicit choice").
 
-import { alsoFetchesLines } from '../components/also-fetches.js';
 import { showsCaveat } from '../components/gated-caveat.js';
 import { panelState, runTitle } from '../components/setup-progress.js';
 import { helperCardHtml } from './helpers.js';
+import { esc, icon } from './html.js';
+import { ask, attachMenu } from './menus.js';
+import { cardSize, downloadQuestion, formatBytes, partGone, rebuildQuestion, removeQuestion, setupGroups, setupSummary, setupWords, sizeWords } from './setup-list.js';
+import { savedTheme, setTheme } from './theme.js';
+
+export { cardSize };
 
 const s = (id) => document.getElementById(id);
 
-// `panelFor` is the backend whose download the progress panel shows. It outlives the run
-// so the finished result stays under the card that started it. `panel` is that same backend
-// and `action` is what it was asked to do, so the panel's title can be recomputed from any
-// event without hunting through the catalogue again.
+// `panelFor` is the backend whose run the progress panel shows. It outlives the run, so the
+// result stays under the row that started it. `panel` is that same backend and `action` is what
+// it was asked to do, so the title can be worked out again from any event.
 const state = { catalog: null, source: null, running: null, panelFor: null, panel: null,
-  action: 'download', tab: null, renderToken: 0, hfAccess: {} };
+  action: 'download', tab: null, renderToken: 0, hfAccess: {}, open: new Set() };
 
-/** Put the progress panel right under the card it belongs to. It used to sit below every
- * card, so on a long list the bar was off-screen and a click on Set up looked like it had
- * done nothing (issue #36). */
+/** Put the progress panel right under the row it belongs to: at the end of a long list the bar
+ *  was off-screen, and a click on Set up looked like it had done nothing (issue #36). */
 function placeRunPanel() {
-  const card = state.panelFor
+  const row = state.panelFor
     && s('setup-backends').querySelector(`[data-backend="${CSS.escape(state.panelFor)}"]`);
-  if (card) card.after(s('setup-run'));
+  if (row) row.after(s('setup-run'));
 }
 
-/** The one size on a card header.
-
- *  Measured bytes when this machine has any of the download. The advertised total
- *  when it has none. Another machine's tab stays on the advertised total, because
- *  this disk is not that machine. */
-export function cardSize(backend, { readOnly = false } = {}) {
-  if (!readOnly && (backend.bytes_present || 0) > 0) return backend.human_present;
-  return backend.human_expected;
-}
-
-/** One download row. The name is the file; the link stays the repo it comes from.
-
- *  Two files can share a repo (Qwen's text encoder and its vision projector). The
- *  repo name alone made them look like one download. One size: the bytes measured
- *  when the file is here, otherwise the advertised size. */
+/** One download row. The name is the file; the link stays the repo it comes from. Two files can
+ *  share a repo (Qwen's text encoder and its vision projector), and the repo name alone made
+ *  them look like one download. One size: measured when the file is here, else the advertised. */
 export function weightRow(weight) {
   const name = weight.label || weight.source || '';
   const source = weight.source && weight.source !== name
@@ -59,267 +44,136 @@ export function weightRow(weight) {
     : `<a href="${weight.source_url}" target="_blank" rel="noopener">${name}</a>`;
   const size = weight.present ? (weight.human_present || '') : (weight.human_expected || '');
   const note = weight.note ? `<br><small>${weight.note}</small>` : '';
-  return `${linked}${source} — ${size}${note}`;
+  return `${linked}${source} · ${size}${note}`;
 }
 
-/** Turn a repo path the card mentions into a link the lab can open. */
+/** Turn a repo path the row mentions into a link the lab can open. */
 export function linkRepoPaths(text) {
   const path = 'docs/hunyuan-mlx-recipes.md';
   const link = `<a href="/${path}" target="_blank" rel="noopener">${path}</a>`;
   return String(text).split(path).join(link);
 }
 
-const STATE_META = {
-  ready: { dot: '●', cls: 'ok', text: 'installed' },
-  partial: { dot: '◐', cls: 'warn', text: 'partly downloaded' },
-  missing: { dot: '○', cls: 'off', text: 'not installed' },
-  unsupported: { dot: '–', cls: 'off', text: 'not available on this machine' },
-};
+/** Every row on the page: a name, one line, how it stands, its button, and the rest folded away. */
+function row({ id, name, pill = '', line, meta = '', on = 'off', more = '', open = false }) {
+  const el = document.createElement('article');
+  el.className = 'setup-row';
+  el.dataset.backend = id;
+  el.innerHTML = `<details ${open || state.open.has(id) ? 'open' : ''}><summary><i class="dot ${on}" aria-hidden="true"></i>
+      <span class="who"><b>${esc(name)}${pill ? ` <span class="pill">${esc(pill)}</span>` : ''}</b><span>${line}</span>${meta ? `<span class="meta">${meta}</span>` : ''}</span></summary>
+    <div class="more">${more}</div></details><div class="act"></div>`;
+  el.querySelector('details').addEventListener('toggle', (event) => { state.open[event.target.open ? 'add' : 'delete'](id); });
+  return el;
+}
 
-function backendCard(backend, { readOnly = false } = {}) {
-  // readOnly: a card on another machine's tab. What it is and what it costs, no state
-  // (this disk says nothing about that machine) and no buttons.
-  const meta = readOnly ? { cls: 'off', dot: '·', text: 'on that machine' }
-    : STATE_META[backend.state] || STATE_META.missing;
-  const card = document.createElement('div');
-  card.className = `setup-card ${readOnly ? 'elsewhere' : backend.state}`;
-  card.dataset.backend = backend.id;
+function button(words, className, onclick) {
+  return Object.assign(document.createElement('button'), { type: 'button', textContent: words, className, onclick });
+}
 
-  const size = cardSize(backend, { readOnly });
+const readyMark = () => Object.assign(document.createElement('span'), { className: 'ready', innerHTML: `${icon('check', 's')}Ready` });
 
-  card.innerHTML = `
-    <div class="setup-card-head">
-      <span class="setup-dot ${meta.cls}">${meta.dot}</span>
-      <div class="setup-card-title">
-        <strong>${backend.label}</strong>
-        ${backend.recommended ? '<span class="setup-pill">start here</span>' : ''}
-        <div class="setup-card-state">${meta.text} · ${size}</div>
-      </div>
-      <div class="setup-card-action"></div>
-    </div>
-    <p class="setup-card-best">${backend.best_for}</p>
-    <p class="setup-card-trade">${backend.tradeoff}</p>
-    ${!readOnly && backend.platform_note
-      ? `<p class="setup-card-caveat">${backend.platform_note}</p>` : ''}
-    ${showsCaveat(backend, readOnly ? {} : state.hfAccess)
-      ? `<p class="setup-card-caveat">${backend.caveat}</p>` : ''}
-    <details class="setup-card-detail">
-      <summary>What gets downloaded</summary>
-      <ul>${backend.weights.map((w) => `<li>${weightRow(w)}</li>`).join('')}${(backend.also_fetches || []).map((x) => `
-        <li>
-          <a href="${x.from}" target="_blank" rel="noopener">${x.what}</a>
-          — ${x.size} · ${x.licence}
-        </li>`).join('')}
-      </ul>
-      ${backend.extra_steps.length
-        ? `<p class="setup-card-extra">${backend.extra_steps.map(linkRepoPaths).join('<br>')}</p>` : ''}
-      <p class="setup-card-licence">
-        Licence: ${backend.license.name}.
-        <a href="${backend.license.url}" target="_blank" rel="noopener">Read it here</a>.
-      </p>
-    </details>`;
+const STATE_WORDS = { ready: ['ok', 'Installed'], partial: ['warn', 'Partly downloaded'], missing: ['off', 'Not installed'], unsupported: ['off', 'Not for this machine'] };
 
-  const action = card.querySelector('.setup-card-action');
-  if (readOnly) return card;
-  // Driven by the server's `action`, not inferred from state here. A built tree with
-  // no weights gets Download, which fetches them. Set up is only for a tree that is
-  // not built yet: re-running a finished bootstrap fails on its own patches.
+function backendRow(backend, { readOnly = false, first = false } = {}) {
+  // readOnly: another machine's list. What it is and what it costs, no state (this disk says
+  // nothing about that machine) and no buttons.
+  const [on, how] = readOnly ? ['off', ''] : STATE_WORDS[backend.state] || STATE_WORDS.missing;
+  const words = setupWords(backend);
+  const caveats = [!readOnly && backend.platform_note, showsCaveat(backend, readOnly ? {} : state.hfAccess) && backend.caveat].filter(Boolean);
+  const el = row({
+    id: backend.id, name: words.name, on, pill: backend.recommended ? 'Start here' : '',
+    line: esc(words.line), meta: [words.model !== words.name && words.model, how, sizeWords(backend, { readOnly })].filter(Boolean).map(esc).join(' · '),
+    more: `<p>${esc(backend.best_for)}</p><p>${esc(backend.tradeoff)}</p>
+      ${caveats.map((text) => `<p class="notebox">${text}</p>`).join('')}
+      <h4>What gets downloaded</h4>
+      <ul>${backend.weights.map((w) => `<li>${weightRow(w)}</li>`).join('')}${(backend.also_fetches || []).map((x) => `<li><a href="${x.from}" target="_blank" rel="noopener">${x.what}</a> · ${x.size} · ${x.licence}</li>`).join('')}</ul>
+      ${backend.extra_steps.length ? `<p>${backend.extra_steps.map(linkRepoPaths).join('<br>')}</p>` : ''}
+      <p>Licence: ${backend.license.name}. <a href="${backend.license.url}" target="_blank" rel="noopener">Read it here</a>.</p>`,
+  });
+  if (readOnly) return el;
+  if (caveats.length && backend.state !== 'ready') el.querySelector('.who').insertAdjacentHTML('beforeend', caveats.map((text) => `<span class="caveat">${text}</span>`).join(''));
+  const act = el.querySelector('.act');
+  // Driven by the server's `action`, not worked out from the state here. A built tree with no
+  // weights gets Download, which fetches them. Set up is only for a tree that is not built yet:
+  // running a finished bootstrap again fails on its own patches.
   const LABELS = { build: 'Set up', download: 'Download', resume: 'Resume download' };
-  // A backend that cannot run here gets no button at all. Offering one would spend
-  // gigabytes of someone's bandwidth on a build that fails partway through.
   if (backend.supported_here === false) {
-    // On this machine's own tab, so only an OS exclusion lands here (TRELLIS.2 on Windows);
-    // the platform note under the card says why.
-    action.innerHTML = '<span class="setup-unavailable">not on this OS yet</span>';
+    act.innerHTML = '<span class="meta">Not on this system yet</span>';   // the note in its details says why
   } else if (backend.action === 'none') {
-    action.innerHTML = '<span class="setup-ready">✓ ready</span>';
+    act.append(readyMark());
   } else if (backend.action === 'manual') {
-    // Some routes the viewer cannot install for you: SF3D wants a shell bootstrap, and
-    // the dgrauet Hunyuan shape stage is a deliberate manual clone because it is
-    // Tencent-licensed code rather than just weights. Showing the command is honest; a
-    // button that throws is not.
-    const span = document.createElement('span');
-    span.className = 'setup-manual';
-    span.textContent = 'run ';
-    const code = document.createElement('code');
-    code.textContent = backend.install;
-    span.appendChild(code);
-    action.replaceChildren(span);
+    // Some the studio cannot install for you (the older Hunyuan shape stage is a deliberate
+    // manual clone, because it is Tencent-licensed code): show the command, not a dead button.
+    act.append(Object.assign(document.createElement('span'), { className: 'meta', textContent: 'By hand' }));
+    const how_ = document.createElement('p');
+    how_.append('To install it, run ', Object.assign(document.createElement('code'), { textContent: backend.install }));
+    el.querySelector('.more').prepend(how_);
   } else {
-    const button = document.createElement('button');
-    button.textContent = LABELS[backend.action];
-    button.onclick = () => confirmDownload(backend, button);
-    action.appendChild(button);
+    const go = button(LABELS[backend.action], first ? 'primary' : 'ghost', async () => {
+      if (await ask(downloadQuestion(backend))) startDownload(backend, go);   // the cost, then the question
+    });
+    act.append(go);
   }
-  // A build that lost part of itself -- the venv gone, the marker gone -- otherwise reads
-  // as "needs setup" with nothing to act on, which sends people to the install script
-  // instead of to the directory that is missing.
-  if (backend.build_hint && backend.action === 'build') {
-    const note = document.createElement('p');
-    note.className = 'setup-build-hint';
-    note.textContent = backend.build_hint;
-    action.appendChild(note);
+  // A build that lost part of itself otherwise reads as "not installed" with nothing to act on:
+  // say so on the row, and name the missing piece in its details.
+  if (partGone(backend)) {
+    el.querySelector('.who').insertAdjacentHTML('beforeend', '<span class="caveat">Part of it went missing. Set up puts it back.</span>');
+    el.querySelector('.more').prepend(Object.assign(document.createElement('p'), { className: 'setup-build-hint meta', textContent: backend.build_hint }));
   }
-  // An installed build that predates one of this repo's patches (Pixal3D's 8 steps), or
-  // upstream's old NVIDIA download, which Rebuild swaps for ours (that one downloads).
+  // An installed build older than one of our patches, or upstream's old NVIDIA download, which
+  // Rebuild swaps for ours (that one downloads).
   if (backend.rebuild_reason && backend.supported_here !== false) {
-    const rebuild = document.createElement('button');
-    rebuild.textContent = 'Rebuild';
-    rebuild.title = backend.rebuild_downloads
-      ? `Download the new build (${backend.rebuild_downloads}).`
-      : 'Recompile with this repo\'s latest fixes. Downloads nothing.';
-    rebuild.onclick = () => confirmRebuild(backend, rebuild);
-    action.appendChild(rebuild);
+    const rebuild = button(backend.rebuild_downloads ? 'Update' : 'Rebuild', 'ghost', async () => {
+      if (await ask(rebuildQuestion(backend))) startDownload(backend, rebuild, 'rebuild');
+    });
+    act.append(rebuild);
   }
-  // Reclaiming is about bytes on disk, not about whether the backend works.
-  // Only what Remove would free: files another route shares (the background remover) stay.
+  // Remove is about bytes on disk, not about whether the thing works. Only what it would free:
+  // files another one shares (the background remover) stay.
   if ((backend.bytes_removable ?? backend.bytes_present) > 0) {
-    action.appendChild(removeButton(backend));
+    const remove = button(`Remove, frees ${formatBytes(backend.bytes_removable ?? backend.bytes_present)}`, 'danger small', () => removeFiles(backend, remove));
+    el.querySelector('.more').append(remove);
   }
-  return card;
+  return el;
 }
 
-/** Reclaiming the disk, kept separate from cancelling a download.
- *
- * Cancelling leaves partial files that Hugging Face resumes from, so clearing them
- * automatically would turn a pause into a restart. This is the deliberate version, for
- * when the space is wanted back or a download came down corrupt.
- */
-function removeButton(backend) {
-  const button = document.createElement('button');
-  button.className = 'ghost setup-remove';
-  button.textContent = 'Remove';
-  button.title = `Delete ${formatBytes(backend.bytes_removable ?? backend.bytes_present)} of weights from disk`;
-  button.onclick = async () => {
-    const shared = backend.weights.some((w) => w.path.includes('huggingface'));
-    // Typed confirmation, not a yes/no. Three Remove buttons sit in one column and each
-    // one deletes several gigabytes that take minutes to hours to replace; a misplaced
-    // click plus a reflexive OK is a real way to lose an afternoon. Typing the backend's
-    // id proves both that it was meant and *which* one was meant, which a bare "delete"
-    // would not.
-    // eslint-disable-next-line no-alert -- deliberate, and the strongest gate available.
-    const typed = window.prompt([
-      `Delete ${formatBytes(backend.bytes_removable ?? backend.bytes_present)} of ${backend.label} weights?`,
-      '',
-      ...backend.weights.filter((w) => w.present).map((w) => `  ${w.path}`),
-      '',
-      shared
-        ? 'These live in the shared Hugging Face cache, so other tools on this machine'
-          + ' may be using them.'
-        : 'This cannot be undone from here.',
-      'They can be downloaded again.',
-      '',
-      `Type  ${backend.id}  to confirm:`,
-    ].join('\n'), '');
-    if (typed === null) return;
-    if (typed.trim().toLowerCase() !== backend.id.toLowerCase()) {
-      window.alert(`Not deleted. You typed "${typed}", expected "${backend.id}".`);
-      return;
-    }
-    button.disabled = true;
-    try {
-      const response = await fetch(`/api/setup/${encodeURIComponent(backend.id)}/remove`,
-        { method: 'POST' });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-      s('setup-summary').textContent = `Removed ${payload.freed}.`;
-    } catch (error) {
-      button.disabled = false;
-      window.alert(`Could not remove: ${error.message}`);
-    }
-    load();
-  };
-  return button;
+/** Reclaim the disk. Kept apart from cancelling a download: that leaves partial files to resume
+ *  from, and clearing them would turn a pause into a restart. */
+async function removeFiles(backend, remove) {
+  const typed = await ask(removeQuestion(backend));
+  if (typed === null) return;
+  if (typed.trim().toLowerCase() !== backend.id.toLowerCase()) {
+    await ask({ title: 'Nothing was deleted', text: `You typed "${typed}". It asked for "${backend.id}".`, no: '' });
+    return;
+  }
+  remove.disabled = true;
+  try {
+    const response = await fetch(`/api/setup/${encodeURIComponent(backend.id)}/remove`, { method: 'POST' });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+  } catch (error) {
+    await ask({ title: 'It could not be removed', text: error.message, no: '' });
+  }
+  load();
 }
 
-/** State the cost, then ask. The confirmation is the point of the whole page. */
-function confirmDownload(backend, button) {
-  const remaining = backend.bytes_expected - backend.bytes_present;
-  // A download action fetches, even for the Mac port whose code build does not.
-  // The code build itself still says so: it compiles, and the weights are the next button.
-  const fetching = backend.setup_fetches_weights
-    || backend.action === 'download' || backend.action === 'resume';
-  const body = fetching
-    ? [
-      // NVIDIA TRELLIS.2 compiles first, then downloads; say both, not just the bytes.
-      ...(backend.build_present || backend.action === 'download' || backend.action === 'resume'
-        ? []
-        : ['This builds the code for this machine first, then:', '']),
-      `About ${formatBytes(remaining)} will be downloaded from Hugging Face`,
-      `into ${backend.weights[0].path.replace(/\/[^/]*$/, '/')}`,
-      '',
-      'Some sources need you to be signed in to Hugging Face and to have accepted their',
-      'terms; the log will say so if the download is refused.',
-    ]
-    : [
-      'This builds the Metal port first',
-      'and downloads no weights.',
-      '',
-      `The ${backend.human_expected} of weights are a separate download`,
-      'from this card, once the build has finished.',
-    ];
-  const lines = [
-    `${backend.label}`,
-    '',
-    ...body,
-    ...alsoFetchesLines(backend),
-    '',
-    `Licence: ${backend.license.name}`,
-    backend.caveat ? `\n${backend.caveat}\n` : '',
-    '',
-    fetching ? 'Start the download?' : 'Start the build?',
-  ].filter(Boolean);
-
-  // eslint-disable-next-line no-alert -- a deliberate, blocking confirmation: this is the
-  // one action on the page that spends the user's disk and bandwidth.
-  if (!window.confirm(lines.join('\n'))) return;
-  startDownload(backend, button);
-}
-
-/** Recompile an installed build, or swap in the new download. Either way the question is short. */
-function confirmRebuild(backend, button) {
-  const lines = backend.rebuild_downloads ? [
-    `Update ${backend.label}?`,
-    '',
-    'This replaces the copy you have with our newer build: the new Finish and',
-    '8 sampling steps instead of 12, built for your card. Your models stay.',
-    '',
-    `It downloads ${backend.rebuild_downloads} and takes a minute or two.`,
-  ] : [
-    `Rebuild ${backend.label}?`,
-    '',
-    'This recompiles the copy you already have so it picks up this repo\'s latest fixes',
-    '(for Pixal3D: 8 sampling steps instead of 12, so runs are faster).',
-    '',
-    'It downloads nothing and takes a few minutes.',
-  ];
-  // eslint-disable-next-line no-alert -- same deliberate confirmation as a download
-  if (!window.confirm(lines.join('\n'))) return;
-  startDownload(backend, button, 'rebuild');
-}
-
-function formatBytes(value) {
-  if (value <= 0) return '0 B';
-  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  let size = value;
-  let unit = 0;
-  while (size >= 1024 && unit < units.length - 1) { size /= 1024; unit += 1; }
-  return `${size.toFixed(unit >= 3 ? 1 : 0)} ${units[unit]}`;
+function openRunPanel(backend, action, detail) {
+  s('setup-run').hidden = false;
+  s('setup-run-cancel').hidden = false;
+  s('setup-run-title').textContent = runTitle(backend, action, null);
+  s('setup-run-detail').textContent = detail;
+  s('setup-log').textContent = '';
 }
 
 async function startDownload(backend, button, action = 'download') {
   button.disabled = true;
-  s('setup-run').hidden = false;
-  s('setup-run-cancel').hidden = false;
-  s('setup-run-title').textContent = runTitle(backend, action, null);
-  s('setup-run-detail').textContent = 'starting…';
-  s('setup-log').textContent = '';
+  openRunPanel(backend, action, 'Starting…');
   s('setup-run-bar').style.width = '0%';
   state.panelFor = backend.id;
   state.panel = backend;
   state.action = action;
   placeRunPanel();
-  s('setup-run').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  s('setup-run').scrollIntoView({ block: 'nearest' });
   try {
     const response = await fetch(`/api/setup/${encodeURIComponent(backend.id)}/${action}`, {
       method: 'POST',
@@ -338,11 +192,7 @@ function resume(run) {
   const found = state.catalog.backends.find((b) => b.id === run.backend);
   const backend = found || { label: run.backend };
   const action = run.rebuild ? 'rebuild' : 'download';
-  s('setup-run').hidden = false;
-  s('setup-run-cancel').hidden = false;
-  s('setup-run-title').textContent = runTitle(backend, action, null);
-  s('setup-run-detail').textContent = 'reconnecting…';
-  s('setup-log').textContent = '';
+  openRunPanel(backend, action, 'Picking it back up…');
   state.running = run.backend;
   state.panelFor = run.backend;
   state.panel = backend;
@@ -366,7 +216,7 @@ function applyEvent(event) {
     s('setup-run-bar').style.width = `${event.overall_pct}%`;
   }
   // A compile has no percentage to show; an empty bar for half an hour reads as stuck.
-  s('setup-run-bar').parentElement.classList.toggle('busy',
+  s('setup-run-bar').classList.toggle('busy',
     event.phase === 'building' || event.phase === 'queued');
   // The title follows the run, so a finished setup says so instead of announcing a download
   // that ended ten minutes ago. It is the line the log scrolls away from, and the state it is
@@ -393,219 +243,139 @@ function hereBackends(catalog) {
   return (catalog.views && catalog.views[catalog.host.id]) || catalog.backends;
 }
 
-/* One tab per machine family. This machine's tab opens first and is the only one with
- * buttons; the others say what that machine would get, so a Mac card never sits on an
- * NVIDIA page saying "use the NVIDIA one instead". */
+/** One button per kind of machine. This machine's opens first and is the only one with anything
+ *  to press; the others say what that machine would get. */
 function renderTabs(catalog) {
-  const bar = s('setup-tabs');
   const here = catalog.host.id;
-  if (!state.tab) {
-    state.tab = catalog.platforms.some((p) => p.id === here) ? here : catalog.platforms[0].id;
-  }
-  bar.replaceChildren(...catalog.platforms.map((platform) => {
-    const tab = document.createElement('button');
-    tab.className = 'setup-tab';
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(platform.id === state.tab));
-    tab.textContent = platform.label + (platform.id === here ? ' · this machine' : '');
-    tab.onclick = () => {
+  if (!state.tab) state.tab = catalog.platforms.some((p) => p.id === here) ? here : catalog.platforms[0].id;
+  s('setup-tabs').replaceChildren(...catalog.platforms.map((platform) => {
+    const tab = button(platform.id === here ? 'This machine' : platform.label, '', () => {
       state.tab = platform.id;
       renderTabs(catalog);
-      s('setup-summary').innerHTML = summarise(catalog);
+      s('setup-summary').textContent = setupSummary(catalog, state.tab);
       renderBackends(catalog);
-    };
+    });
+    tab.setAttribute('aria-pressed', String(platform.id === state.tab));
     return tab;
   }));
 }
 
+function group(title, hint, rows) {
+  const el = document.createElement('section');
+  el.className = 'setup-group';
+  el.innerHTML = `<h2>${esc(title)}</h2><p class="hint">${esc(hint)}</p>`;
+  el.append(...rows);
+  return el;
+}
+
 async function renderBackends(catalog) {
-  // Renders can overlap (startup and opening the tab both load). Ask everything first,
-  // then write in one go, and only if no newer render has started since.
+  // Renders can overlap (startup and changing the machine both load). Ask everything first, then
+  // write in one go, and only if no newer render has started since.
   const token = ++state.renderToken;
   const readOnly = state.tab !== catalog.host.id;
-  const blender = readOnly ? null : await blenderCard();
-  const gltfpack = readOnly ? null : await gltfpackCard();
-  const hf = readOnly ? null : await hfCard();
-  const folder = readOnly ? null : await modelsFolderCard();
-  const helper = readOnly ? null : await helperCard();
+  const [blender, gltfpack, hf, folder, helper] = readOnly ? [] : await Promise.all([blenderCard(), gltfpackCard(), hfCard(), modelsFolderCard(), helperCard()]);
   if (token !== state.renderToken) return;
   const host = s('setup-backends');
-  host.after(s('setup-run')); // park it outside the cards before they are rebuilt
-  host.innerHTML = '';
-  const platform = catalog.platforms.find((p) => p.id === state.tab);
-  if (platform && platform.coming) {
-    host.innerHTML = `<div class="setup-card elsewhere"><p class="setup-card-best">
-      <strong>${platform.label} support is coming.</strong> No backend runs on it yet.
-      Watch the releases on GitHub, or open an issue to say you want it.</p></div>`;
+  host.after(s('setup-run')); // park it outside the rows before they are rebuilt
+  const platform = catalog.platforms?.find((p) => p.id === state.tab);
+  if (platform?.coming) {
+    host.innerHTML = `<p class="notebox">Nothing here runs on ${esc(platform.label)} yet.</p>`;
     return;
   }
+  const list = readOnly ? catalog.views[state.tab] : hereBackends(catalog);
+  const fresh = !readOnly && !list.some((b) => b.state === 'ready');
+  const groups = setupGroups(list);
+  // one orange button on a new machine: the first thing to press
+  const next = fresh ? groups.flatMap((g) => g.items).find((b) => b.recommended && b.action !== 'none') : null;
   // a missing Blender goes first: Finish can't run without it, and at the bottom nobody reached it
   const blenderMissing = blender && blender.dataset.found !== '1';
-  if (blenderMissing) host.appendChild(blender);
-  if (folder) host.appendChild(folder);   // before the downloads it decides the place of
-  if (hf) host.appendChild(hf);
-  const list = readOnly ? catalog.views[state.tab] : hereBackends(catalog);
-  for (const backend of list) host.appendChild(backendCard(backend, { readOnly }));
-  if (blender && !blenderMissing) host.appendChild(blender);
-  if (gltfpack) host.appendChild(gltfpack);
-  if (helper) host.appendChild(helper);   // last: an extra, not something a first install needs
+  const parts = [];
+  if (blenderMissing) parts.push(group('Needed first', 'Finish and Rig work through Blender, a free 3D app.', [blender]));
+  if (folder || hf) parts.push(group('Before you download', 'Where the files go, and the sign-in a few of them ask for.', [folder, hf].filter(Boolean)));
+  for (const { id, title, hint, items } of groups) {
+    const rows = items.map((backend) => backendRow(backend, { readOnly, first: backend === next }));
+    if (id === 'tool') rows.push(...[blenderMissing ? null : blender, gltfpack].filter(Boolean));
+    parts.push(group(title, hint, rows));
+  }
+  if (helper) parts.push(group('Another computer', 'Share the work with a second machine on your Wi-Fi.', [helper]));   // last: an extra, not something a first install needs
+  host.replaceChildren(...parts);
   placeRunPanel();
 }
 
-function summarise(catalog) {
-  // Another machine's tab: say so first, or "7 of 7 installed" reads as that machine's.
-  if (state.tab && catalog.platforms && state.tab !== catalog.host.id) {
-    const shown = catalog.platforms.find((p) => p.id === state.tab);
-    return `<strong>Showing what runs on ${shown ? shown.label : state.tab}.</strong> `
-      + `This machine: ${catalog.host.label}. Its own tab has the Set up buttons.`;
-  }
-  const mine = hereBackends(catalog);
-  const ready = mine.filter((b) => b.state === 'ready');
-  const onDisk = mine.reduce((total, b) => total + b.bytes_present, 0);
-  // Said before anything else, because "nothing is installed" and "nothing can be
-  // installed here" look the same in a list of cards, and only one of them is fixable
-  // by clicking a button. Someone on the wrong machine deserves to know on arrival.
-  if (catalog.host && !catalog.host.any_backend_runs_here) {
-    return `<strong>This machine is ${catalog.host.label}.</strong> `
-      + `Every backend here needs ${catalog.host.supported.join(' or ')}, so there is `
-      + `nothing to install yet. Each tab above shows what one of those machines gets.`;
-  }
-  // A route that only needs a top-up (a newer release added a small file) is not
-  // "nothing installed": that read as losing a working setup after an update.
-  const partial = mine.filter((b) => b.state === 'partial');
-  if (!ready.length && partial.length) {
-    return `<strong>Nearly ready.</strong> ${partial.map((b) => b.label).join(', ')} `
-      + `${partial.length === 1 ? 'is' : 'are'} partly downloaded: press `
-      + `<em>Resume download</em> on ${partial.length === 1 ? 'its card' : 'their cards'}.`;
-  }
-  if (!ready.length) {
-    return `<strong>No backend installed yet.</strong> Pick one below. `
-      + `The recommended one is about ${mine[0].human_expected}.`;
-  }
-  return `<strong>${ready.length} of ${mine.length} backends installed</strong>`
-    + ` · ${formatBytes(onDisk)} of model weights on disk`;
+/** A GET that answers null when the studio is older or the call fails: the row then says so. */
+async function told(path) {
+  try {
+    const response = await fetch(path);
+    return response.ok ? await response.json() : null;
+  } catch { return null; }
 }
 
-/* Hugging Face sign-in. Some models are gated (DINOv3 for TRELLIS.2, Stable Fast 3D), and
- * `hf auth login` in a terminal was the one step left between the install command and a
- * working setup. The token goes to the lab, which checks it with Hugging Face and saves it
- * where `hf auth login` would; it is never shown again. */
+/* Hugging Face sign-in. Some models are gated (DINOv3 for TRELLIS.2, Stable Fast 3D). The token
+ * goes to the lab, which checks it with Hugging Face and saves it where `hf auth login` would;
+ * it is never shown again. */
 async function hfCard() {
-  const card = document.createElement('div');
-  card.dataset.backend = 'huggingface';
-  let st = null;
-  try {
-    const response = await fetch('/api/hf/status');
-    if (response.ok) st = await response.json();
-  } catch { /* shown as unknown below */ }
-  const signedIn = Boolean(st && st.signed_in);
-  // The backend cards render after this one and read it to drop gated warnings already met.
+  const st = await told('/api/hf/status');
+  const signedIn = Boolean(st?.signed_in);
+  // The other rows render after this one and read it to drop warnings already met.
   state.hfAccess = Object.fromEntries((st ? st.repos : []).map((r) => [r.repo, r.access]));
-  card.className = `setup-card ${signedIn ? 'ready' : 'missing'}`;
-  const rows = (st ? st.repos : []).map((r) => {
-    const mark = r.access === 'yes' ? '<span class="setup-ready">✓ access</span>'
-      : r.access === 'no'
-        ? `<a href="${r.request_url}" target="_blank" rel="noopener">Request access</a> (approved by hand)`
-        : '<span class="setup-card-state">sign in to check</span>';
-    return `<li><code>${r.repo}</code> for ${r.for}: ${mark}</li>`;
-  }).join('');
-  card.innerHTML = `
-    <div class="setup-card-head">
-      <span class="setup-dot ${signedIn ? 'ok' : 'off'}">${signedIn ? '●' : '○'}</span>
-      <div class="setup-card-title">
-        <strong>Hugging Face sign-in (for gated models)</strong>
-        <div class="setup-card-state">${signedIn ? `signed in as ${st.user}` : 'not signed in'}</div>
-      </div>
-      <div class="setup-card-action"></div>
-    </div>
-    <p class="setup-card-trade">Some models ask you to accept their licence on Hugging Face
-      first. Sign in once here; nothing is downloaded until you press Set up.</p>
-    <ul class="setup-hf-repos">${rows}</ul>`;
-  if (!signedIn) {
-    const form = document.createElement('div');
-    form.className = 'setup-hf-form';
-    const input = document.createElement('input');
-    input.type = 'password';
-    input.placeholder = 'hf_… (a Read token)';
-    input.autocomplete = 'off';
-    const button = document.createElement('button');
-    button.textContent = 'Sign in';
-    const note = document.createElement('p');
-    note.className = 'setup-card-trade';
-    note.innerHTML = 'Make a token at <a href="https://huggingface.co/settings/tokens" '
-      + 'target="_blank" rel="noopener">huggingface.co/settings/tokens</a> (type: Read).';
-    button.onclick = async () => {
-      button.disabled = true;
-      note.textContent = 'checking with Hugging Face…';
-      try {
-        const response = await fetch('/api/hf/sign-in', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: input.value }),
-        });
-        const result = await response.json();
-        input.value = '';
-        if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
-        load();
-      } catch (error) {
-        note.textContent = error.message;
-        button.disabled = false;
-      }
-    };
-    form.append(input, button);
-    card.append(form, note);
-  }
-  return card;
+  const el = row({ id: 'huggingface', name: 'Hugging Face sign-in', on: signedIn ? 'ok' : 'off',
+    line: 'Two models ask you to accept their licence there first.', meta: signedIn ? `Signed in as ${esc(st.user)}` : 'Not signed in',
+    more: `<ul>${(st ? st.repos : []).map((r) => `<li><code>${esc(r.repo)}</code> for ${esc(r.for)}: ${r.access === 'yes' ? 'you have access'
+      : r.access === 'no' ? `<a href="${esc(r.request_url)}" target="_blank" rel="noopener">Ask for access</a> (someone there approves it)` : 'sign in to check'}</li>`).join('')}</ul>` });
+  if (signedIn) { el.querySelector('.act').append(readyMark()); return el; }
+  const form = document.createElement('form');
+  form.className = 'setup-form';
+  form.innerHTML = `<label class="field">Your token<input type="password" placeholder="hf_…" autocomplete="off"></label><button class="ghost">Sign in</button>
+    <p class="hint" aria-live="polite">Make one at <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noopener">huggingface.co/settings/tokens</a>, with the type Read. Signing in downloads nothing.</p>`;
+  const input = form.querySelector('input'), note = form.querySelector('p');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    form.querySelector('button').disabled = true;
+    note.textContent = 'Checking with Hugging Face…';
+    try {
+      const response = await fetch('/api/hf/sign-in', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: input.value }) });
+      const result = await response.json();
+      input.value = '';
+      if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
+      load();
+    } catch (error) {
+      note.textContent = error.message;
+      form.querySelector('button').disabled = false;
+    }
+  };
+  el.querySelector('.more').append(form);
+  el.querySelector('.act').append(button('Sign in', 'ghost', () => { el.querySelector('details').open = true; input.focus(); }));
+  return el;
 }
 
-/* Where models go. Weights run to tens of GB, and a small system drive fills up: pick a
- * folder on any drive before downloading. Models already downloaded stay where they are. */
+/* Where models go. They run to tens of GB, and a small system drive fills up: pick a folder on
+ * any drive before downloading. Models already downloaded stay where they are. */
 async function modelsFolderCard() {
-  const card = document.createElement('div');
-  card.dataset.backend = 'models-folder';
-  let st = null;
-  try {
-    const response = await fetch('/api/models-folder');
-    if (response.ok) st = await response.json();
-  } catch { /* an older studio: no card */ }
-  if (!st) return null;
+  const st = await told('/api/models-folder');
+  if (!st) return null;   // an older studio
   const where = (path) => path || st.default;
-  card.className = 'setup-card ready';
-  card.innerHTML = `
-    <div class="setup-card-head">
-      <span class="setup-dot ok">●</span>
-      <div class="setup-card-title">
-        <strong>Models folder</strong>
-        <div class="setup-card-state" data-where></div>
-      </div>
-    </div>
-    <p class="setup-card-trade">Models are big. To keep them on another drive, pick a folder before you
-      download. Models you already have stay where they are: move them yourself, or download them again.</p>
-    <div class="setup-hf-form"><input type="text" placeholder="/Volumes/Models or D:\\Models (empty: the usual places)">
-      <button>Save</button></div>
-    <p class="setup-card-trade" data-note></p>`;
-  card.querySelector('[data-where]').textContent = `Downloads go to ${where(st.in_use)}`;
-  const input = card.querySelector('input');
+  const el = row({ id: 'models-folder', name: 'Models folder', on: 'ok', line: `Downloads go to ${esc(where(st.in_use))}`,
+    more: `<form class="setup-form"><label class="field">Folder<input type="text" placeholder="/Volumes/Models (empty: the usual places)"></label><button class="ghost">Save</button>
+      <p class="hint" aria-live="polite">Models are big. Pick a folder on another drive before you download. The ones you have stay where they are: move them yourself, or download them again.</p></form>` });
+  const form = el.querySelector('form'), input = form.querySelector('input'), note = form.querySelector('p');
   input.value = st.saved || '';
-  const note = card.querySelector('[data-note]');
   const restart = (path) => { note.textContent = `Restart the studio (stop it, then ./lab) to use ${where(path)}.`; };
   if (st.restart_needed) restart(st.saved);
-  card.querySelector('button').onclick = async (event) => {
-    event.target.disabled = true;
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const save = form.querySelector('button');
+    save.disabled = true;
     try {
-      const response = await fetch('/api/models-folder', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: input.value }),
-      });
+      const response = await fetch('/api/models-folder', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: input.value }) });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
       if (result.restart_needed) restart(result.saved);
       else note.textContent = 'Saved. Nothing changes.';
-    } catch (error) {
-      note.textContent = error.message;
-    }
-    event.target.disabled = false;
+    } catch (error) { note.textContent = error.message; }
+    save.disabled = false;
   };
-  return card;
+  el.querySelector('.act').append(button('Change', 'ghost', () => { el.querySelector('details').open = true; input.focus(); }));
+  return el;
 }
 
 /* Helper machine: a second computer on your Wi-Fi that does jobs for this studio (docs/helper.md).
@@ -613,20 +383,17 @@ async function modelsFolderCard() {
  * nothing listens. "Add a helper" shows the address and a one-time key, once: it is kept only in
  * this card's memory and gone on the next reload. The words are in helpers.js. */
 async function helperCard() {
-  let told = null;
-  try {
-    const response = await fetch('/api/helpers');
-    if (response.ok) told = await response.json();
-  } catch { /* an older studio: no card */ }
-  if (!told) return null;
+  let now = await told('/api/helpers');
+  if (!now) return null;   // an older studio
   const card = document.createElement('div');
+  card.className = 'setup-helper';
   card.dataset.backend = 'helper-machine';
   const labels = Object.fromEntries((state.catalog?.picture_engines || []).map((e) => [e.id, e.label]));
   let added = null, note = '';
   const post = async (path, body = {}) => {
     const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const result = await response.json();
-    if (result.helpers) told = result;   // every answer carries the card's new state, a refusal too
+    if (result.helpers) now = result;   // every answer carries the card's new state, a refusal too
     if (!response.ok) throw new Error(result.error || `HTTP ${response.status}`);
     return result;
   };
@@ -636,8 +403,7 @@ async function helperCard() {
     draw();
   };
   function draw() {
-    card.className = `setup-card ${told.listening ? 'ready' : ''}`;
-    card.innerHTML = helperCardHtml(told, { added, note, labels });
+    card.innerHTML = helperCardHtml(now, { added, note, labels });
     card.querySelector('[data-helper-listen]').onchange = (event) => act(async () => {
       added = null;
       await post('/api/helpers/listen', { on: event.target.checked });
@@ -661,158 +427,89 @@ async function helperCard() {
   return card;
 }
 
-/* Blender is the one requirement the viewer never installs: it is a ~400 MB application
- * people choose for themselves. Finish and the rig tools need it, so its state belongs on
- * the page that owns install state, before anyone clicks Finish and finds out. */
+/* Blender is the one requirement the studio never installs on a Mac: it is an application people
+ * choose for themselves. Finish and Rig need it, so its state belongs here, before anyone presses
+ * Finish and finds out. */
 async function blenderCard() {
-  const card = document.createElement('div');
-  let caps = null;
-  try {
-    const response = await fetch('/api/finish/capabilities');
-    if (response.ok) caps = await response.json();
-  } catch { /* shown as unknown below */ }
-  const found = Boolean(caps && caps.blender && !caps.blender_problem);
-  card.className = `setup-card ${found ? 'ready' : 'missing'}`;
-  card.dataset.backend = 'blender';
-  card.dataset.found = found ? '1' : '';
-  const where = found
-    ? `found · Blender ${caps.blender_version || ''} at <code>${caps.blender}</code>`
-    : 'not found';
-  card.innerHTML = `
-    <div class="setup-card-head">
-      <span class="setup-dot ${found ? 'ok' : 'off'}">${found ? '●' : '○'}</span>
-      <div class="setup-card-title">
-        <strong>Blender ${found ? '(for Finish)' : '· needed for Finish'}</strong>
-        <div class="setup-card-state">${where}</div>
-      </div>
-      <div class="setup-card-action">${found
-        ? '<span class="setup-ready">✓ ready</span>'
-        : '<a href="https://www.blender.org/download/" target="_blank" rel="noopener">Get Blender</a>'}</div>
-    </div>
-    <p class="setup-card-best">Finish (low-poly clean-up and Pixel Match) runs Blender in the background.</p>
-    ${!found && caps && caps.blender_problem && !caps.blender_installable
-      ? `<p class="setup-card-caveat">${caps.blender_problem}</p>` : ''}`;
-  // Linux: install blender.org's LTS build from here, instead of leaving the viewer to
-  // download and unpack it by hand (scripts/bootstrap_blender.py).
-  if (caps && caps.blender_installable) {
-    const action = card.querySelector('.setup-card-action');
-    const button = document.createElement('button');
-    button.textContent = 'Install Blender';
-    const progress = document.createElement('p');
-    progress.className = 'setup-card-trade';
-    progress.textContent = 'Blender 4.2 LTS from blender.org: about 380 MB to download, '
-      + 'about 1 GB unpacked in your home folder (~/blender-lts). No admin rights needed.';
-    button.onclick = async () => {
-      // eslint-disable-next-line no-alert -- same deliberate confirmation as a download
-      if (!window.confirm('Install Blender 4.2 LTS (GPL) from blender.org?\n\n'
-        + 'About 380 MB to download, about 1 GB unpacked into ~/blender-lts.')) return;
-      button.disabled = true;
-      try {
-        const response = await fetch('/api/blender/install', { method: 'POST' });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-        const source = new EventSource(payload.events_url);
-        source.onmessage = (message) => {
-          const event = JSON.parse(message.data);
-          if (event.message) progress.textContent = event.message;
-          if (event.phase === 'setup_done') { source.close(); load(); }
-        };
-      } catch (error) {
-        progress.textContent = `Could not start: ${error.message}`;
-        button.disabled = false;
-      }
-    };
-    action.replaceChildren(button);
-    card.appendChild(progress);
-  }
-  return card;
+  const caps = await told('/api/finish/capabilities');
+  const found = Boolean(caps?.blender && !caps.blender_problem);
+  const el = row({ id: 'blender', name: 'Blender', on: found ? 'ok' : 'off', line: 'Finish and Rig use it in the background.',
+    meta: found ? `Version ${esc(caps.blender_version || '')}` : 'Not found',
+    more: found ? `<p>Found at <code>${esc(caps.blender)}</code></p>` : `<p>${esc(caps?.blender_problem || 'Install it, then open this page again.')}</p>` });
+  el.dataset.found = found ? '1' : '';
+  if (found) el.querySelector('.act').append(readyMark());
+  // Linux: install blender.org's LTS build from here (scripts/bootstrap_blender.py).
+  else if (caps?.blender_installable) installer(el, { path: '/api/blender/install', title: 'Install Blender 4.2 LTS?', what: 'From blender.org, licence GPL. About 380 MB to download, about 1 GB unpacked in your home folder (~/blender-lts). No admin rights needed.' });
+  else el.querySelector('.act').innerHTML = '<a class="ghost" href="https://www.blender.org/download/" target="_blank" rel="noopener">Get Blender</a>';
+  return el;
 }
 
-/* gltfpack shrinks the Props tab's LODs (WebP textures, GPU-ordered meshes). Optional:
- * without it props still split and bake, just bigger. A small MIT tool, so Setup offers
- * it on every machine with a build (scripts/bootstrap_gltfpack.py). */
+/* gltfpack shrinks props' files. Optional: without it props still split and bake, just bigger. A
+ * small MIT tool, so Setup offers it on every machine with a build (scripts/bootstrap_gltfpack.py). */
 async function gltfpackCard() {
-  let tools = null;
-  try {
-    const response = await fetch('/api/props/tools');
-    if (response.ok) tools = await response.json();
-  } catch { /* shown as unknown below */ }
-  const found = Boolean(tools && tools.gltfpack);
-  const card = document.createElement('div');
-  card.className = `setup-card ${found ? 'ready' : 'missing'}`;
-  card.dataset.backend = 'gltfpack';
-  card.innerHTML = `
-    <div class="setup-card-head">
-      <span class="setup-dot ${found ? 'ok' : 'off'}">${found ? '●' : '○'}</span>
-      <div class="setup-card-title">
-        <strong>gltfpack (optional, for Props)</strong>
-        <div class="setup-card-state">${found ? `found at <code>${tools.gltfpack}</code>` : 'not found'}</div>
-      </div>
-      <div class="setup-card-action">${found
-        ? '<span class="setup-ready">✓ ready</span>'
-        : '<a href="https://github.com/zeux/meshoptimizer/releases" target="_blank" rel="noopener">Get gltfpack</a>'}</div>
-    </div>
-    <p class="setup-card-best">Makes the Props tab's files much smaller, ready for web games.
-      Without it, props still work, just bigger.</p>`;
-  if (tools && tools.gltfpack_installable) {
-    const action = card.querySelector('.setup-card-action');
-    const button = document.createElement('button');
-    button.textContent = 'Install gltfpack';
-    const progress = document.createElement('p');
-    progress.className = 'setup-card-trade';
-    progress.textContent = 'gltfpack 1.3 (MIT) from GitHub: under 2 MB, into vendor/gltfpack/ '
-      + 'in this folder. No admin rights needed.';
-    button.onclick = async () => {
-      // eslint-disable-next-line no-alert -- same deliberate confirmation as a download
-      if (!window.confirm('Install gltfpack 1.3 (MIT) from GitHub?\n\n'
-        + 'Under 2 MB, into vendor/gltfpack/ in this folder.')) return;
-      button.disabled = true;
-      try {
-        const response = await fetch('/api/gltfpack/install', { method: 'POST' });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
-        const source = new EventSource(payload.events_url);
-        source.onmessage = (message) => {
-          const event = JSON.parse(message.data);
-          if (event.message) progress.textContent = event.message;
-          if (event.phase === 'setup_done') { source.close(); load(); }
-        };
-      } catch (error) {
-        progress.textContent = `Could not start: ${error.message}`;
-        button.disabled = false;
-      }
-    };
-    action.replaceChildren(button);
-    card.appendChild(progress);
-  }
-  return card;
+  const tools = await told('/api/props/tools');
+  const found = Boolean(tools?.gltfpack);
+  const el = row({ id: 'gltfpack', name: 'Smaller props', on: found ? 'ok' : 'off', line: 'Makes the files of split props much smaller, good for web games.',
+    meta: `gltfpack · ${found ? 'Installed' : 'Optional'}`,
+    more: found ? `<p>Found at <code>${esc(tools.gltfpack)}</code></p>` : '<p>Without it props still work, just bigger.</p>' });
+  if (found) el.querySelector('.act').append(readyMark());
+  else if (tools?.gltfpack_installable) installer(el, { path: '/api/gltfpack/install', title: 'Install gltfpack 1.3?', what: 'From GitHub, licence MIT. Under 2 MB, into vendor/gltfpack/ in this folder. No admin rights needed.' });
+  else el.querySelector('.act').innerHTML = '<a class="ghost" href="https://github.com/zeux/meshoptimizer/releases" target="_blank" rel="noopener">Get gltfpack</a>';
+  return el;
+}
+
+/** An Install button for a small tool: ask, start it, and say how it goes on the row. */
+function installer(el, { path, title, what }) {
+  const progress = Object.assign(document.createElement('p'), { textContent: what });
+  progress.setAttribute('aria-live', 'polite');
+  el.querySelector('.more').append(progress);
+  const go = button('Install', 'ghost', async () => {
+    if (!await ask({ title, text: what, yes: 'Install' })) return;
+    go.disabled = true;
+    el.querySelector('details').open = true;
+    try {
+      const response = await fetch(path, { method: 'POST' });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+      const source = new EventSource(payload.events_url);
+      source.onmessage = (message) => {
+        const event = JSON.parse(message.data);
+        if (event.message) progress.textContent = event.message;
+        if (event.phase === 'setup_done') { source.close(); load(); }
+      };
+    } catch (error) {
+      progress.textContent = `Could not start: ${error.message}`;
+      go.disabled = false;
+    }
+  });
+  el.querySelector('.act').append(go);
 }
 
 export async function load() {
-  const host = s('setup-backends');
   try {
     const response = await fetch('/api/catalog');
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     state.catalog = await response.json();
-    if (state.catalog.platforms) renderTabs(state.catalog);
-    s('setup-summary').innerHTML = summarise(state.catalog);
-    if (state.catalog.platforms) await renderBackends(state.catalog);
-    else {
-      host.after(s('setup-run'));
-      host.innerHTML = '';
-      for (const backend of state.catalog.backends) host.appendChild(backendCard(backend));
-      host.appendChild(await blenderCard());
-      placeRunPanel();
-    }
+    if (state.catalog.platforms) renderTabs(state.catalog); else state.tab = state.catalog.host.id;
+    s('setup-summary').textContent = setupSummary(state.catalog, state.tab);
+    await renderBackends(state.catalog);
     // A setup runs for up to an hour. Reloaded or reopened mid-run, pick it back up; the
     // event stream replays from the start, so the bar and the log come back whole.
     if (state.catalog.running_setup && !state.source) resume(state.catalog.running_setup);
-    document.dispatchEvent(new CustomEvent('viewer:catalog', { detail: state.catalog }));
   } catch (error) {
-    s('setup-summary').textContent = `Could not read machine status: ${error.message}`;
+    s('setup-summary').textContent = `Could not read what is installed: ${error.message}`;
   }
 }
 
-// A browser opens the page and reads the catalogue. Node imports this file to test
-// linkRepoPaths, and has no document.
-if (typeof document !== 'undefined') load();
+/** Help, and Light or Dark: the same menu the studio's other places have. */
+function wireMenu() {
+  attachMenu(s('helpBtn'), s('helpMenu'), { side: 'right' });
+  const picks = s('themeSeg').querySelectorAll('[data-theme-pick]');
+  const show = () => picks.forEach((pick) => pick.setAttribute('aria-pressed', String(pick.dataset.themePick === savedTheme())));
+  picks.forEach((pick) => { pick.onclick = () => { setTheme(pick.dataset.themePick); show(); }; });
+  show();
+}
+
+// A browser opens the page and reads the catalogue. Node imports this file to test it, and has
+// no document.
+if (typeof document !== 'undefined') { wireMenu(); load(); }

@@ -32,6 +32,12 @@ const words = (table, id, label) => {
   return plain ? (name ? `${plain} · ${name}` : plain) : name || id;
 };
 
+/** The same words wherever an engine is picked. The short form is for a summary. */
+export const engineTitle = (id, label) => words(ENGINE_WORDS, id, label);
+export const pictureTitle = (id, label) => words(PICTURE_ENGINE_WORDS, id, label);
+export const engineShort = (id, label) => ENGINE_WORDS[id]?.[0] || modelName(label);
+export const pictureShort = (id, label) => PICTURE_ENGINE_WORDS[id]?.[0] || modelName(label);
+
 /** Boxes that redraw a picture they are given (a part, a side, a fix), rather than draw a new one. */
 export const REDRAWS = ['parts', 'back', 'views'];
 

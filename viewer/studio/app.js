@@ -1,70 +1,164 @@
-// AssetFurnace studio: Library | one viewer | Steps.
-// Steps run here through the server's job APIs, prop-sheet splitting included.
+// AssetFurnace studio: a rail of places (Library, Create, Sound, Canvas) and one asset page with
+// the 3D view and its steps. This file holds what the page knows and joins the parts together;
+// the words, the markup and the rules live in the modules beside it, where Node can test them.
 
-import { STEPS, stepCount, stepDone, stepState, statusText, displayModel, stepFile, canViewStep, canFixShown, fixBlockedNote, servedUrl, visibleFamilies, madeVersion, engineOf, engineChoices, openingView, isModelFile, duration, canViewPictures, sizeText, deletionWords, linkedAssetId, statsRows, canReveal, robloxLines } from './library.js';
+import { stepState, stepDone, statusText, displayModel, canFixShown, fixBlockedNote, engineOf, servedUrl, visibleFamilies, madeVersion, engineChoices, isModelFile, duration, sizeText, deletionWords, statsRows, canReveal, robloxLines } from './library.js';
+import { parseRoute, routeHash, railItem, openingPlace } from './router.js';
+import { savedTheme, setTheme } from './theme.js';
+import { attachMenu, ask } from './menus.js';
+import { esc, icon } from './html.js';
+import { familyCard, propCards, makingCard, kitCard, emptyLibrary, filtersOn, versionItems } from './gallery.js';
+import { stripSteps, openingStep, stepView, nextAfter, downloadFor, fileSummary, startedFrom } from './step-view.js';
+import { runStrip, runBody, runFoot } from './run-panel.js';
+import { clock, runLine, runState, tabTitle } from './run-words.js';
 import { createStudioViewer } from './viewer.js';
-import { readyEngines, readableLog, copyDetails, logScroll, moveBox, resizeBox } from './jobs.js';
+import { readyEngines, readableLog, copyDetails, logScroll } from './jobs.js';
 import { stepBody, wireStep, wireBrush, wireVersions } from './steps.js';
-import { retryWant } from './plan.js';
+import { retryWant, stoppedStep } from './plan.js';
 import { closeBrushStage } from './brush.js';
 import { openCreate, runChain } from './create.js';
 import { openActivity, openAbout, openGuide, openReport, closeSheet, usageNotice, openNews, refreshNews } from './pages.js';
-import { STEP_LABELS, stoppedLine, stoppedStep } from './plan.js';
 import { mountSkins } from './skins.js';
 import { installTooltips } from './tooltips.js';
 import { setLibraryLoading, showLibraryError, showLibraryLoadError, runLibraryLoad } from './library-loading.js';
 import { createLibraryPictureLoader } from './library-picture.js';
-import { libraryRowSelection, libraryFamilyOpen } from './library-selection.js';
-import { modelChoices, activeChoice } from './model-switch.js';
+import { pickFromLibrary } from './picker.js';
 import { thumbFile, createThumbCache, createThumbQueue } from './model-thumbs.js';
 import { createThumbnailRenderer } from './model-thumb-renderer.js';
 import { gearPrompt, kitsWith, tryPlans } from './kit.js';
 import { openKitPane } from './kit-pane.js';
 import { openCanvasPane } from './canvas-pane.js';
-import { openSoundPane, createPlayer, SPEAKER } from './sound-pane.js';
-import { openVoicePane } from './voice-pane.js';
-import { openMusicPane } from './music-pane.js';
-import { filterSounds, keptMeta, soundsFoot, isSet, nextInOrder, isLoop, canVary } from './sound.js';
-import { openVariationsPane } from './variations-pane.js';
-import { openLayersPane } from './layers-pane.js';
-import { canEditLayers } from './layers.js';
-import { mountFootsteps } from './footsteps-pane.js';
+import { openSoundPlace } from './sound-place.js';
+import { mountFootsteps, closeFootsteps } from './footsteps-pane.js';
 import { clipName } from './moves.js';
 import { hereWords, pairedHelpers, lostHelperButtons } from './helpers.js';
 
 const $ = (id) => document.getElementById(id);
-const LOGO = './studio/mark.svg';
+const PAGE = 48;   // cards before "Show more"
 installTooltips();
-const libraryRoot = document.querySelector('.lib');
 
-// Rows with no picture get a thumbnail rendered from their model: one at a time, only when
-// the row is on screen, cached afterwards. A hidden tab renders nothing.
+// ------------------------------------------------------------------ what the page knows
+let base = '/output/';
+let assets = [], kits = [];
+let filter = 'all', query = '', showHidden = false, limit = PAGE;
+let stageFilter = 'all', engineFilter = 'all', starredOnly = false, sortBy = 'newest';
+let engines = [], presets = [], yourMoves = [], moveImport = null, moveMaker = null, recipes = null, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac';
+let blenderReady = true;      // Finish and Split need Blender; the Finish step says so before anyone clicks
+let libraryReady = false, libraryLoadToken = 0, toolsReady = null, busy = false;
+
+let place = null;             // the place on screen
+let current = null;           // the asset on its page
+let openStep = null;          // the step open on it; the 3D view shows what that step made
+let viewingSkin = null;       // a skin id when the 3D view shows one of the model's skins
+let comparing = false;        // the view shows two pictures side by side instead (a skin's, a kept back)
+let shownKey = null;          // what the 3D view holds, so opening a step twice does not load it twice
+let playNext = null;          // the move to open on: the one just made
+let wanted = null;            // {id, step, play, prop}: how to open an asset the address is about to name
+
+let making = null;            // the run going on, or the last one until it is put away
+let createHandle = null, createInput = null;   // Create's form, and the Library picture in it
+let soundPane = null, kitPane = null;
+const kitQueue = [];          // Redo / ×2-×4 tries waiting their turn: the studio runs one thing at a time
+let kitReturn = null;         // the kit to go back to once its tries are done
+
+const url = (relative) => servedUrl(base, relative);
+const fileName = (relative) => relative?.split('/').pop() ?? '';
+// A picture redrawn, brushed or swapped keeps its file name: ask past the browser's copy
+const fresh = (relative) => `${url(relative)}?v=${Date.now()}`;
+const postJson = (path, body) => fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const running = () => !!making && !making.failed && !making.finished;
+const when = (asset) => new Date(asset.updated * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+// ------------------------------------------------------------------ places
+const HOSTS = { library: 'libraryPlace', asset: 'assetPlace', making: 'assetPlace', file: 'assetPlace', create: 'createPlace', sound: 'soundPlace', canvas: 'canvasPlace', kit: 'kitPlace' };
+let libraryScroll = 0;
+
+/** Put one place on screen and light its item on the rail. What it shows is the caller's job. */
+function showPlace(next) {
+  const host = HOSTS[next] || 'pagePlace', before = place;
+  if (before === 'library' && next !== 'library') libraryScroll = $('libScroll').scrollTop;
+  if (before !== next) leavePlace(before, next);
+  place = next;
+  document.querySelectorAll('#places > .place').forEach((section) => { section.hidden = section.id !== host; });
+  document.querySelectorAll('.rail [data-go]').forEach((item) => {
+    if (item.dataset.go === railItem(next)) item.setAttribute('aria-current', 'page'); else item.removeAttribute('aria-current');
+  });
+  viewer.setActive(host === 'assetPlace');
+  if (next === 'library') $('libScroll').scrollTop = libraryScroll;
+  [helpMenu, filterMenu, versionMenu, moreMenu, infoMenu].forEach((menu) => menu.close());
+}
+
+function leavePlace(before, next) {
+  if (['asset', 'making', 'file'].includes(before)) { closeBrushStage($('stage')); closeFootsteps($('steps')); }
+  if (before === 'canvas') closeSheet($('canvasPlace'));   // saves the canvas on its way out
+  if (before === 'kit') { closeSheet($('kitPlace')); kitPane = null; }
+  if (before === 'sound') soundPane?.quiet();
+  if (HOSTS[before] === undefined && HOSTS[next] !== undefined) $('pagePlace').innerHTML = '';
+}
+
+/** Go somewhere. The address changes, and route() shows it. */
+function go(next, id = null, { replace = false } = {}) {
+  const hash = routeHash(next, id);
+  if (location.hash === hash) { route(); return; }
+  if (replace) { history.replaceState(null, '', hash); route(); } else location.hash = hash;
+}
+
+function openAsset(asset, how = {}) {
+  if (!asset) { go('library'); return; }
+  wanted = { id: asset.id, ...how };
+  go('asset', asset.id, { replace: how.replace });
+}
+
+const PAGES = {
+  activity: (host) => openActivity(host, { report: (about) => { reportAbout = about; go('report'); } }), guide: (host) => openGuide(host), about: (host) => openAbout(host),
+  news: (host) => openNews(host, showNewsCount), report: (host) => openReport(host, reportOn()),
+};
+let reportAbout = null;       // the failed step Report was pressed on, if one was
+const reportOn = () => { const about = reportAbout || {}; reportAbout = null; return about; };
+
+async function route() {
+  let at = parseRoute(location.hash);
+  if (!at) {
+    at = { place: openingPlace({ running: running(), count: assets.length }), id: null };
+    history.replaceState(null, '', routeHash(at.place));
+  }
+  if (PAGES[at.place]) { showPlace(at.place); PAGES[at.place]($('pagePlace')); return; }
+  if (at.place === 'library') { showPlace('library'); renderLibrary(); return; }
+  if (at.place === 'making') { if (making) showMaking(); else go('library', null, { replace: true }); return; }
+  if (at.place === 'file') { if (openedFile) showOpened(); else go('library', null, { replace: true }); return; }
+  if (at.place === 'create') { showPlace('create'); await toolsReady; if (place === 'create' && !createHandle) mountCreate(); return; }
+  if (at.place === 'sound') { showPlace('sound'); showSound(); return; }
+  if (at.place === 'canvas') { showPlace('canvas'); await toolsReady; if (place === 'canvas') showCanvas(at.id); return; }
+  if (at.place === 'kit') { showKit(at.id); return; }
+  let asset = assets.find((a) => a.id === at.id);
+  if (!asset) { await refreshAssets(); asset = assets.find((a) => a.id === at.id); }   // made by an agent since this page opened
+  if (!asset) { go('library', null, { replace: true }); return; }
+  const how = wanted?.id === asset.id ? wanted : {};
+  wanted = null;
+  show(asset, how);
+}
+window.addEventListener('hashchange', route);
+
+// ------------------------------------------------------------------ the Library
+// Cards with no picture get one rendered from their model: one at a time, only when the card is
+// on screen, kept afterwards. A hidden tab renders nothing.
 const thumbRenderer = createThumbnailRenderer();
-const thumbCache = createThumbCache({ storage: (() => { try { return window.localStorage; } catch { return null; } })() });
+const thumbCache = createThumbCache({ storage: (() => { try { return window.localStorage; } catch { return null; } })(), limit: 60 });
+const showThumb = (selector, matches, data) => document.querySelectorAll(selector).forEach((image) => {
+  if (!matches(image)) return;   // the card was redrawn or filtered away
+  image.src = data;
+  image.classList.remove('mark');   // the logo's size and dimming belong to the logo
+});
 const thumbQueue = createThumbQueue({
-  render: (file) => thumbRenderer.render(url(file)),
-  cache: thumbCache,
-  onThumb: ({ id }, data) => {
-    const image = $('assetList').querySelector(`[data-thumb-id="${id}"]`);
-    if (!image) return;   // the row was re-rendered or filtered away
-    image.src = data;
-    image.classList.remove('mark');   // the logo's size and dimming belong to the logo
-  },
-  isHidden: () => document.hidden,
+  render: (file) => thumbRenderer.render(url(file)), cache: thumbCache, limit: 60, isHidden: () => document.hidden,
+  onThumb: ({ id }, data) => showThumb('[data-thumb-id]', (image) => image.dataset.thumbId === id, data),
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { thumbQueue.resume(); kitThumbs.resume(); } });
-const kitThumbs = createThumbQueue({
-  render: (file) => thumbRenderer.render(url(file)),
-  cache: thumbCache,
-  onThumb: ({ file }, data) => {
-    document.querySelectorAll('.kit-sheet [data-kit-file], .canvas-sheet [data-kit-file]').forEach((image) => {
-      if (image.dataset.kitFile !== file) return;
-      image.src = data;
-      image.classList.remove('mark');
-    });
-  },
-  isHidden: () => document.hidden,
+const fileThumbs = createThumbQueue({
+  render: (file) => thumbRenderer.render(url(file)), cache: thumbCache, isHidden: () => document.hidden,
+  onThumb: ({ file }, data) => showThumb('[data-kit-file]', (image) => image.dataset.kitFile === file, data),
 });
+const wantFileThumb = (image, file) => { if (fileThumbs.offer({ file }) !== 'cached') fileThumbs.enqueue({ file }); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { thumbQueue.resume(); fileThumbs.resume(); } });
 const thumbItems = new WeakMap();
 let thumbObserver = null;
 
@@ -80,277 +174,296 @@ function watchThumb(image, asset) {
         thumbObserver.unobserve(entry.target);
         thumbQueue.enqueue(thumbItems.get(entry.target));
       }
-    }, { root: libraryRoot.querySelector('.scroll'), rootMargin: '120px' });
+    }, { root: $('libScroll'), rootMargin: '160px' });
   }
   thumbItems.set(image, item);
   thumbObserver.observe(image);
 }
 
-let base = '/output/';
-let assets = [];
-let filter = 'all', query = '', showHidden = false, limit = 30;
-let stageFilter = 'all', engineFilter = 'all', starredOnly = false, sortBy = 'newest';
-let current = null;
-let engines = [], presets = [], yourMoves = [], moveImport = null, moveMaker = null, recipes = null, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', busy = false, playNext = null;
-let libraryReady = false;
-let libraryLoadToken = 0;
-let blenderReady = true;  // Finish and Split need Blender; the Finish step says so before anyone clicks
-let making = null, viewingMaking = false;  // the asset Create is making right now
-let createHandle = null;
-let libraryInputId = null;
-let cardPlace = null;  // where the user dragged or resized the progress card; null keeps it centred
-let viewingPictures = false;  // the viewer shows the asset's pictures instead of its model
-let viewingStep = null;       // a step id when the viewer shows that step's own model (the raw one, say)
-let viewingSkin = null;       // a skin id when the viewer shows one of the model's skins
-const openFamilies = new Set();  // families whose versions are listed under their row
-let kits = [];             // kits: a character and its gear (viewer/kits_api.py)
-let sounds = [];           // kept sounds (viewer/sound_api.py): a list of their own, played in place
-const soundPlayer = createPlayer(() => { if (filter === 'sounds') renderLibrary(); });
-const setPlays = new Map();   // how many times each saved set has been played: its place in its play order
-let kitPane = null, openKitId = null;
-const kitQueue = [];       // Redo / ×2-×4 tries waiting their turn: the studio runs one thing at a time
-let kitReturn = null;      // the kit to reopen once its tries are done
+function renderEngineChoices() {
+  const select = $('engineFilter'), choices = engineChoices(assets);
+  if (engineFilter !== 'all' && !choices.includes(engineFilter)) engineFilter = 'all';
+  select.innerHTML = `<option value="all">Any engine</option>${choices.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}`;
+  select.value = engineFilter;
+}
 
-const viewer = createStudioViewer({ stage: $('stage'), logoUrl: LOGO, onClipChange: (clip) => { if (clip) setDownload(clip.file); showFootsteps(); }, fixSession: {
+function renderLibrary() {
+  if (!libraryReady || place !== 'library') return;   // drawn again on the way back in
+  renderEngineChoices();
+  const on = filtersOn({ stage: stageFilter, engine: engineFilter, starred: starredOnly, showHidden });
+  $('filterCount').textContent = on ? String(on) : '';
+  $('filterCount').hidden = !on;
+  $('filterBtn').hidden = filter === 'kits';
+  const hiddenCount = assets.filter((a) => a.hidden).length;
+  $('hiddenLabel').textContent = hiddenCount ? `Show hidden (${hiddenCount})` : 'Show hidden';
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const narrowed = !!words.length || (filter !== 'kits' && !!on);
+  let cards, foot, more = 0;
+  if (filter === 'kits') {
+    const list = kits.filter((kit) => words.every((word) => kit.name.toLowerCase().includes(word)));
+    cards = list.map((kit) => kitCard(kit, assets.find((a) => a.id === kit.character))).join('') || emptyLibrary({ total: kits.length, filter, narrowed });
+    foot = `${kits.length} kit${kits.length === 1 ? '' : 's'}`;
+  } else {
+    const found = visibleFamilies(assets, { filter, query, showHidden, limit, stage: stageFilter, engine: engineFilter, starred: starredOnly, sort: sortBy });
+    more = found.more;
+    cards = found.rows.map((row) => familyCard(row, { currentId: current?.id })).join('') || emptyLibrary({ total: assets.length, filter, narrowed });
+    const shown = assets.filter((a) => !a.hidden).length;
+    foot = `${shown} asset${shown === 1 ? '' : 's'}, saved in output/ on this machine`;
+  }
+  $('assetList').innerHTML = makingCard(making, url) + cards;
+  $('libFoot').innerHTML = `${more ? `<button type="button" class="ghost" id="showMore">Show ${Math.min(more, PAGE)} more</button>` : ''}<span>${esc(foot)}</span>`;
+  $('showMore')?.addEventListener('click', () => { limit += PAGE; renderLibrary(); });
+  thumbObserver?.disconnect();   // every card is a new node, so old observations are stale
+  $('assetList').querySelectorAll('[data-thumb-id]').forEach((image) => {
+    const asset = assets.find((a) => a.id === image.dataset.thumbId);
+    if (asset) watchThumb(image, asset);
+  });
+}
+
+const narrow = (change) => { change(); limit = PAGE; renderLibrary(); };
+$('search').addEventListener('input', (event) => narrow(() => { query = event.target.value; }));
+$('stageFilter').addEventListener('change', (event) => narrow(() => { stageFilter = event.target.value; }));
+$('engineFilter').addEventListener('change', (event) => narrow(() => { engineFilter = event.target.value; }));
+$('sortBy').addEventListener('change', (event) => narrow(() => { sortBy = event.target.value; }));
+$('starredOnly').addEventListener('change', (event) => narrow(() => { starredOnly = event.target.checked; }));
+$('showHidden').addEventListener('change', (event) => narrow(() => { showHidden = event.target.checked; }));
+document.querySelectorAll('[data-filter]').forEach((button) => button.addEventListener('click', () => narrow(() => { pickFilter(button.dataset.filter); })));
+$('clearFilters').addEventListener('click', () => { clearFilters(); filterMenu.close(); });
+$('assetList').addEventListener('click', (event) => { if (event.target.closest('[data-clear]')) clearFilters(); });
+
+function pickFilter(next) {
+  filter = next;
+  document.querySelectorAll('[data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === next)));
+}
+
+function clearFilters() {
+  narrow(() => {
+    stageFilter = engineFilter = 'all'; starredOnly = showHidden = false; query = '';
+    $('search').value = ''; $('stageFilter').value = 'all'; $('starredOnly').checked = $('showHidden').checked = false;
+    pickFilter('all');
+  });
+}
+
+async function loadLibrary() {
+  const requestId = ++libraryLoadToken;
+  if (!libraryReady) setLibraryLoading($('libraryPlace'), true);
+  await runLibraryLoad({
+    requestId,
+    isCurrent: () => requestId === libraryLoadToken,
+    fetchAssets: async () => {
+      const response = await fetch('/api/assets');
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || response.statusText);
+      return payload;
+    },
+    onSuccess: (payload) => {
+      takeAssets(payload);
+      void loadKits();
+      libraryReady = true;
+      setLibraryLoading($('libraryPlace'), false);
+      renderLibrary();
+    },
+    onError: (error) => {
+      const again = async () => { await loadLibrary(); if (libraryReady && !place) route(); };
+      if (libraryReady) showLibraryError($('libraryPlace'), error.message, again);
+      else showLibraryLoadError($('libraryPlace'), error.message, again);
+    },
+  });
+}
+
+function takeAssets(payload) {
+  base = payload.base;
+  assets = payload.assets;
+  if (current) current = assets.find((a) => a.id === current.id) ?? current;
+}
+
+async function refreshAssets() {
+  const response = await fetch('/api/assets').catch(() => null);
+  if (!response?.ok) return;
+  takeAssets(await response.json());
+  await loadKits();
+}
+
+// ------------------------------------------------------------------ the asset page
+const viewer = createStudioViewer({ stage: $('stage'), onClipChange: (clip) => { if (clip) setDownload({ file: clip.file, label: 'Download GLB' }); markProp(clip?.file); showFootsteps(); }, fixSession: {
   // only a finished model on screen (not a rigged one, a move or the raw model)
-  canFix: () => canFixShown(current, { step: viewingStep, pictures: viewingPictures }),
+  canFix: () => canFixShown(current, { step: openStep === 'finished' && !viewingSkin ? 'finished' : openStep, pictures: comparing || openStep === 'picture' }),
   blockedNote: () => fixBlockedNote(current),
-  patch: async (spots, base) => {
-    const body = await postFix('preview', { from: current.finished, base, spots });
+  patch: async (spots, from) => {
+    const body = await postFix('preview', { from: current.finished, base: from, spots });
     return { preview: body.preview, url: url(body.preview) };
   },
   keep: async (preview) => {
     const before = assets, family = current.family || current.id;
     const body = await postFix('keep', { from: current.finished, preview });
-    await loadLibrary(null, { pick: false });
-    show(madeVersion(before, assets, family) ?? assets.find((a) => a.finished === body.file) ?? current);
+    await refreshAssets();
+    openAsset(madeVersion(before, assets, family) ?? assets.find((a) => a.finished === body.file) ?? current, { step: 'finished' });
   },
   discard: (preview) => postFix('discard', { preview }).catch(() => {}),
 } });
 
 async function postFix(action, payload) {
-  const response = await fetch(`/api/fix-spot/${action}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload) });
+  const response = await postJson(`/api/fix-spot/${action}`, payload);
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || 'That did not work.');
   return body;
 }
 
-const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const url = (relative) => servedUrl(base, relative);
-const fileName = (relative) => relative?.split('/').pop() ?? '';
-
-function assetButton(asset, { sub = false } = {}) {
-  const pips = STEPS.slice(0, stepCount(asset)).map((step) => `<i class="${stepDone(asset, step.id) ? 'done' : ''}"></i>`).join('');
-  // a small server-made copy, not the full picture (often a megabyte each); a model with no
-  // picture gets one rendered in the browser, so the row is not just the logo
-  const thumb = asset.picture
-    ? `<img src="/api/thumb?path=${encodeURIComponent(asset.picture)}" alt="" loading="lazy">`
-    : `<img class="mark" data-thumb-id="${escape(asset.id)}" src="${LOGO}" alt="">`;
-  const when = new Date(asset.updated * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
-  const name = sub ? `v${asset.version} · ${statusText(asset)}` : asset.name;
-  return `<button class="asset${sub ? ' sub' : ''}${asset.hidden ? ' is-hidden' : ''}" data-id="${escape(asset.id)}" title="${escape(when)}" aria-current="${libraryRowSelection(asset, { current, inputId: libraryInputId, viewingMaking })}">
-      <span class="thumb">${thumb}</span>
-      <span style="min-width:0"><span class="nm">${asset.main ? '<b class="star" title="Main version">★</b> ' : ''}${escape(name)}</span><span class="st"><span class="pips" aria-hidden="true">${pips}</span>${sub ? escape(when) : escape(statusText(asset))}</span></span>
-    </button>`;
-}
-
-function renderEngineChoices() {
-  const select = $('engineFilter'), choices = engineChoices(assets);
-  if (engineFilter !== 'all' && !choices.includes(engineFilter)) engineFilter = 'all';
-  select.innerHTML = `<option value="all">Any engine</option>${choices.map((c) => `<option value="${escape(c)}">${escape(c)}</option>`).join('')}`;
-  select.value = engineFilter;
-}
-
-function kitRows() {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  const list = kits.filter((k) => words.every((w) => k.name.toLowerCase().includes(w)));
-  if (!list.length) return `<li class="empty-lib">${kits.length ? 'Nothing matches.' : 'No kits yet. Open a character and press Make gear.'}</li>`;
-  return list.map((kit) => {
-    const character = assets.find((a) => a.id === kit.character);
-    const thumb = character?.picture ? `<img src="/api/thumb?path=${encodeURIComponent(character.picture)}" alt="" loading="lazy">` : `<img class="mark" src="${LOGO}" alt="">`;
-    const gear = kit.gear.length;
-    return `<li><button class="asset" data-kit="${escape(kit.id)}" aria-current="${openKitId === kit.id}"><span class="thumb">${thumb}</span>
-      <span style="min-width:0"><span class="nm">${escape(kit.name)}</span><span class="st">${escape(character?.name || 'Character missing')} · ${gear} piece${gear === 1 ? '' : 's'} of gear</span></span></button></li>`;
-  }).join('');
-}
-
-function soundRows() {
-  const list = filterSounds(sounds, query);
-  if (!list.length) return `<li class="empty-lib">${sounds.length ? 'Nothing matches.' : 'No sounds yet. Press Sound to make your first.'}</li>`;
-  return list.map((sound) => {
-    // a set plays a different take each click, in a game's order; a single sound just plays
-    const files = isSet(sound) ? sound.files.map(url) : [url(sound.file)];
-    const on = files.includes(soundPlayer.playing);
-    const tip = isSet(sound) ? 'Click to hear one. Each click plays a different one, like a game would.'
-      : isLoop(sound) ? `Plays round and round until you click again. ${sound.prompt || ''}`.trim() : (sound.prompt || '');
-    return `<li class="sound-row"><button class="asset sound" data-sound="${escape(sound.id)}" title="${escape(tip)}" aria-pressed="${on}">
-      <span class="thumb">${SPEAKER}</span>
-      <span style="min-width:0"><span class="nm">${escape(sound.name)}</span><span class="st">${escape(keptMeta(sound))}${on ? (isLoop(sound) ? ' · playing round and round' : ' · playing') : ''}</span></span></button>
-      ${canEditLayers(sound) ? `<button class="ghost small" data-layers="${escape(sound.id)}" data-tip="Open its layers to change the mix. Saving makes a new sound; this one stays.">Edit layers</button>` : ''}
-      ${!canVary(sound) ? '' : `<button class="ghost small" data-variations="${escape(sound.id)}" data-tip="Small changes of this sound, so repeats don't sound copied. Takes seconds.">Make variations</button>`}</li>`;
-  }).join('');
-}
-
-function playSound(id) {
-  const sound = sounds.find((item) => item.id === id);
-  if (!sound) return;
-  if (!isSet(sound)) { soundPlayer.toggle(url(sound.file), { loop: isLoop(sound) }).catch(() => {}); return; }
-  const next = nextInOrder(sound.play_order, setPlays.get(id) || 0);
-  setPlays.set(id, next.played);
-  soundPlayer.toggle(url(sound.files[next.index] || sound.file)).catch(() => {});
-}
-
-function openVariations(sound) {
-  soundPlayer.stop();
-  openVariationsPane({ stage: $('stage'), sound, on: { saved: refreshSounds } });
-}
-
-function openVoice() {
-  soundPlayer.stop();
-  openVoicePane({ stage: $('stage'), on: { kept: refreshSounds, back: () => $('soundBtn').click(), music: openMusic } });
-}
-
-function openMusic() {
-  soundPlayer.stop();
-  openMusicPane({ stage: $('stage'), on: { kept: refreshSounds, back: () => $('soundBtn').click(), voice: openVoice } });
-}
-
-function openLayers({ description = '', sound = null } = {}) {
-  soundPlayer.stop();
-  openLayersPane({ stage: $('stage'), description, sound, on: { saved: refreshSounds, back: () => $('soundBtn').click() } });
-}
-
-async function refreshSounds() {
-  try {
-    const response = await fetch('/api/sound/kept');
-    if (response.ok) sounds = (await response.json()).sounds || [];
-  } catch { /* the Library still shows everything else */ }
-  if (filter === 'sounds') renderLibrary();
-}
-
-function renderLibrary() {
-  if (!libraryReady) return;
-  renderEngineChoices();
-  if (filter === 'sounds') {
-    $('assetList').innerHTML = makingRow() + soundRows();
-    $('libFoot').textContent = soundsFoot(sounds);
-    return;
-  }
-  if (filter === 'kits') {
-    $('assetList').innerHTML = makingRow() + kitRows();
-    $('libFoot').textContent = `${kits.length} kit${kits.length === 1 ? '' : 's'} · saved in output/ on this machine`;
-    return;
-  }
-  const { rows: list, more, hiddenCount } = visibleFamilies(assets, { filter, query, showHidden, limit, stage: stageFilter, engine: engineFilter, starred: starredOnly, sort: sortBy });
-  $('assetList').innerHTML = makingRow() + (list.length ? list.map(({ key, shown, members }) => {
-    if (members.length < 2) return `<li>${assetButton(shown)}</li>`;
-    const open = libraryFamilyOpen(members, { key, openFamilies, current, inputId: libraryInputId });
-    return `<li class="family">${assetButton(shown)}
-      <button type="button" class="vers" data-family="${escape(key)}" aria-expanded="${open}">${members.length} versions <span aria-hidden="true">${open ? '▾' : '▸'}</span></button>
-      ${open ? `<ul class="versions">${members.map((m) => `<li>${assetButton(m, { sub: true })}</li>`).join('')}</ul>` : ''}</li>`;
-  }).join('') : `<li class="empty-lib">${assets.length ? 'Nothing matches.' : 'No assets yet. Press + Create to make your first.'}</li>`)
-    + (more ? `<li><button class="ghost more" id="showMore">Show ${Math.min(more, 30)} more of ${more}</button></li>` : '');
-  thumbObserver?.disconnect();   // every row is a new node, so old observations are stale
-  $('assetList').querySelectorAll('[data-thumb-id]').forEach((image) => {
-    const asset = assets.find((a) => a.id === image.dataset.thumbId);
-    if (asset) watchThumb(image, asset);
-  });
-  const shown = assets.filter((a) => !a.hidden).length;
-  $('libFoot').textContent = `${shown} asset${shown === 1 ? '' : 's'} · saved in output/ on this machine`;
-  document.querySelector('.hidden-toggle').hidden = !hiddenCount && !showHidden;
-  $('hiddenLabel').textContent = `Show hidden (${assets.filter((a) => a.hidden).length})`;
-  $('showMore')?.addEventListener('click', () => { limit += 30; renderLibrary(); });
+/** An asset's page: its name and versions on top, the 3D view, and one step at a time beside it. */
+function show(asset, { step = null, play = null, prop = 0 } = {}) {
+  showPlace('asset');
+  if (making?.finished && making.result?.id === asset.id) { making = null; drawRunCard(); }   // it has been seen
+  const same = current?.id === asset.id;
+  current = asset;
+  viewingSkin = null;
+  comparing = false;
+  playNext = play;
+  openStep = step && stripSteps(asset).some((s) => s.id === step) ? step : same && openStep && !play ? openStep : openingStep(asset);
+  if (play || prop) shownKey = null;
+  renderHead(asset);
+  renderPanel(asset);
+  showInView(asset, openStep, prop);
 }
 
 function summaries(asset) {
   const faces = fileName(asset.finished).match(/_(\d+k)\.glb$/)?.[1];
   const out = {
-    picture: asset.picture ? 'Done' : 'No picture kept (model uploaded or older run)',
+    picture: asset.picture ? '' : 'No picture kept. The model was uploaded, or made before pictures were saved with it.',
     model: asset.model ? engineOf(asset.model) : asset.finished ? 'Made outside the app' : '',
-    finished: asset.kind === 'prop set' ? `${asset.props.length} props cut out, each with detail levels` : faces ? `${faces.replace('k', ',000')} triangles` : /_full\.glb$/.test(fileName(asset.finished)) ? 'Full detail · every triangle, for renders' : /_hero\.glb$/.test(fileName(asset.finished)) ? 'Hero · sharper face, built on its own' : 'Done',
-    rigged: 'Auto-rig',
+    finished: asset.kind === 'prop set' ? `${asset.props.length} props cut out, each with detail levels` : faces ? `${faces.replace('k', ',000')} triangles` : /_full\.glb$/.test(fileName(asset.finished)) ? 'Full detail: every triangle, for renders' : /_hero\.glb$/.test(fileName(asset.finished)) ? 'Hero: a sharper face, built on its own' : '',
+    rigged: 'Has a skeleton, ready to move',
     animated: asset.clips.map((c) => clipName(c.name)).join(', '),
   };
-  if (asset.pixel_match && asset.kind !== 'prop set') out.finished += ` · Pixel Match: ${asset.pixel_match}`;
+  if (asset.pixel_match && asset.kind !== 'prop set') out.finished += `${out.finished ? ' · ' : ''}Pixel Match: ${asset.pixel_match}`;
   return out;
 }
 
-function renderSteps(asset) {
-  closeBrushStage($('stage'));   // a brush layer belongs to the panel being replaced
-  $('sideKind').textContent = { 'prop set': 'Prop set', prop: 'Prop', character: 'Character', model: '3D model', picture: 'Picture' }[asset.kind] || '';
-  const total = stepCount(asset), sum = summaries(asset);
-  $('steps').innerHTML = STEPS.map((step, i) => {
-    if (i >= total) return `<li class="step na"><header><span class="dot">–</span><span><h3>${step.label}</h3><div class="sum">Not needed for props</div></span></header></li>`;
-    const state = stepState(asset, step.id);
-    const dot = state === 'done' ? '✓' : i + 1;
-    // a finished model can be finished again at another detail level; a rigged one gets more moves
-    const redo = state === 'done' && ({
-      // a picture no model is made from yet can still be fixed with the brush
-      picture: !!asset.prompt || (!!asset.picture && (!asset.model || !!asset.back || !!frontBack?.ready)), model: !!asset.picture && !!engines.length, finished: asset.kind !== 'prop set',
-      rigged: asset.kind !== 'prop set', animated: true,
-    }[step.id]);
-    const body = state === 'now' || redo ? `<div class="body">${stepBody(step.id, asset, ctx)}</div>` : '';
-    return `<li class="step ${state}" data-step="${step.id}"><header><span class="dot">${dot}</span><span style="min-width:0"><h3>${step.label}</h3>${state === 'done' ? `<div class="sum">${escape(sum[step.id])}${stepLink(asset, step.id)}</div>` : ''}</span>${state === 'done' && asset.timings?.[step.id] ? `<span class="time">${duration(asset.timings[step.id])}</span>` : ''}</header>${body}</li>`;
-  }).join('');
-  $('steps').querySelectorAll('.step').forEach((card) => {
-    if (card.querySelector('.body [data-run]')) wireStep(card, card.dataset.step, asset, ctx);
-    wireBrush(card, asset, ctx);
-    wireVersions(card, asset, ctx);
-    card.querySelector('[data-newpicture]')?.addEventListener('click', () => openCreateSheet({
-      text: asset.prompt, want: retryWant(asset.picture_want, asset.kind),
-      pictureSettings: asset.picture_settings,
-    }));
-  });
-  $('steps').querySelector('[data-pictures]')?.addEventListener('click', () => {
-    if (viewingPictures) { show(asset); return; }
-    viewingPictures = true;
-    viewingStep = null;
-    viewer.setClips([]);
-    // the back keeps its name when drawn again, so ask past the browser's copy
-    viewer.showImage(fresh(asset.picture), 'What the model was made from.', asset.back ? fresh(asset.back) : null);
-    renderSteps(asset);
-  });
-  $('steps').querySelectorAll('[data-viewstep]').forEach((button) => button.addEventListener('click', () => {
-    showStep(asset, button.dataset.viewstep);
-  }));
-  const skin = viewingSkin && (asset.skins || []).find((k) => k.id === viewingSkin);
-  // a character wearing a skin: the move picker points the download at the dressed move
-  if (!(skin && asset.rigged && asset.clips.length)) {
-    setDownload(skin ? skin.file : viewingStep ? stepFile(asset, viewingStep) : displayModel(asset));
-  }
-  renderModelSwitch(asset);
-  mountSkins($('steps'), asset, skinCtx);
-  showFootsteps();   // the list was just redrawn, so the card goes back under it
+const TITLES = { picture: 'Picture', model: '3D model', finished: 'Finish', rigged: 'Rig', animated: 'Animate' };
+const WAITS_ON = { model: ['picture', 'This needs a picture first.'], finished: ['model', 'Make the 3D model first.'], rigged: ['model', 'Make the 3D model first.'], animated: ['rigged', 'Rig it first: moves need a skeleton.'] };
+
+function renderStrip(asset) {
+  $('strip').innerHTML = stripSteps(asset).map((step, i) => `<li><button type="button" class="tab ${step.state}" data-gostep="${step.id}" ${step.id === openStep ? 'aria-current="step"' : ''}>
+      <span class="n">${step.state === 'done' ? icon('check', 's') : i + 1}</span><span>${esc(step.label)}</span><span class="vh">${step.state === 'done' ? ', done' : ''}</span></button></li>`).join('');
 }
 
-// The Footsteps card (viewer/studio/footsteps-pane.js) follows the move on show. A move worn with
+/** The open step: what came out of it, what you can do, and one button at the bottom. */
+function renderPanel(asset) {
+  closeBrushStage($('stage'));   // a brush layer belongs to the panel being replaced
+  const panel = $('panel');
+  panel.dataset.step = openStep;
+  panel.classList.remove('stalled');
+  renderStrip(asset);
+  const state = stepState(asset, openStep), done = state === 'done';
+  const split = asset.kind === 'prop set' && openStep === 'finished';
+  const took = done && asset.timings?.[openStep] ? `<span class="meta num">${esc(duration(asset.timings[openStep]))}</span>` : '';
+  // a picture no model is made from yet can still be fixed with the brush
+  const body = state === 'later' ? `<p>${WAITS_ON[openStep]?.[1] || ''}</p>` : done && split ? propCards(asset.props) : stepBody(openStep, asset, ctx);
+  $('steps').innerHTML = `<header class="step-head"><h2>${split ? 'Split into props' : TITLES[openStep]}</h2>${took}${done ? `<p class="sum">${esc(summaries(asset)[openStep])}</p>` : ''}</header><div class="body">${body}</div>`;
+  $('steps').scrollTop = 0;
+  renderFoot(asset, state);
+  panel.querySelectorAll('[data-kit-file]').forEach((image) => wantFileThumb(image, image.dataset.kitFile));
+  if (split) markProp(viewer.currentClip()?.file);
+  wireStep(panel, openStep, asset, ctx);
+  wireBrush(panel, asset, ctx);
+  wireVersions(panel, asset, ctx);
+  panel.querySelector('[data-newpicture]')?.addEventListener('click', () => openCreateSheet({
+    text: asset.prompt, want: retryWant(asset.picture_want, asset.kind), pictureSettings: asset.picture_settings,
+  }));
+  if (openStep === 'finished') mountSkins($('steps'), asset, skinCtx);
+  showFootsteps();
+}
+
+/** One orange button: run this step, or go on to the next, or download when nothing is left. */
+function renderFoot(asset, state) {
+  const foot = $('stepFoot');
+  foot.replaceChildren();
+  // the step's own button, moved where it is always in reach
+  const action = $('steps').querySelector('.body > [data-foot]');
+  if (state === 'now') { if (action) foot.append(action); return; }
+  if (state === 'later') {
+    foot.innerHTML = `<button type="button" class="primary" data-gostep="${WAITS_ON[openStep]?.[0]}">Go to ${TITLES[WAITS_ON[openStep]?.[0]]}</button>`;
+    return;
+  }
+  // moves are the one step you do again and again: its button stays, and Download steps aside
+  const more = openStep === 'animated' ? action : null;
+  const next = more || nextAfter(asset, openStep);
+  foot.innerHTML = `<a class="${next ? 'ghost' : 'primary'}" id="download" download hidden></a>${next && !more ? `<button type="button" class="primary" data-gostep="${next.id}">Next: ${esc(next.label)}</button>` : ''}`;
+  if (more) foot.append(more);
+  setDownload(downloadFor(stepView(asset, openStep)));
+}
+
+$('panel').addEventListener('click', (event) => {
+  const step = event.target.closest('[data-gostep]')?.dataset.gostep;
+  if (step && current && place === 'asset') selectStep(step);
+  const prop = event.target.closest('[data-prop]')?.dataset.prop;
+  if (prop) viewer.setClips(propClips(current), { still: true, index: Number(prop) });
+});
+
+/** The prop on show, marked in the panel's list. */
+function markProp(file) {
+  $('steps').querySelectorAll('[data-prop]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.file === file)));
+}
+
+function selectStep(stepId) {
+  openStep = stepId;
+  viewingSkin = null;
+  comparing = false;
+  renderPanel(current);
+  showInView(current, stepId);
+}
+
+const propClips = (asset) => asset.props.map((p) => ({ name: p.name.replace(/[_-]/g, ' '), url: url(p.file), file: p.file }));
+
+/** Put what a step made in the 3D view, unless it is there already. */
+function showInView(asset, stepId, prop = 0) {
+  const view = stepView(asset, stepId);
+  const key = [view.show, view.file, asset.id, asset.updated].join('|');
+  if (key === shownKey) return;
+  shownKey = key;
+  // only rigged files are turned: the skeleton is what says which way the feet point
+  viewer.setFacing(asset.rigged && ['moves', 'model'].includes(view.show) && view.file === asset.rigged ? asset.facing : null);
+  if (view.show === 'moves') {
+    // open on the move just made, else a calm one (idle, then walk), never alphabetically first ("death")
+    const prefer = [playNext, 'idle', 'walk'].map((name) => asset.clips.findIndex((c) => c.name === name)).find((i) => i >= 0);
+    playNext = null;
+    viewer.setClips(asset.clips.map((c) => ({ name: clipName(c.name), url: url(c.file), file: c.file })), { restUrl: url(asset.rigged), index: prefer ?? 0 });
+    return;
+  }
+  if (view.show === 'props') { viewer.setClips(propClips(asset), { still: true, index: prop }); return; }
+  viewer.setClips([]);
+  if (view.show === 'model') viewer.load(url(view.file), { label: asset.name });
+  // the back keeps its name when drawn again, so ask past the browser's copy
+  else if (view.show === 'picture') viewer.showImage(fresh(asset.picture), displayModel(asset) ? 'What the model was made from.' : '', asset.back ? fresh(asset.back) : null);
+  else viewer.showEmpty('Nothing to show for this one yet.');
+}
+
+// The Footsteps part (viewer/studio/footsteps-pane.js) follows the move on show. A move worn with
 // a skin is a dressed copy; the marks belong to the character's own move file, found by name.
 const stepsCtx = {
   url: (relative) => url(relative),
   clip: () => {
-    const shown = viewer.currentClip();
+    const shown = openStep === 'animated' && place === 'asset' ? viewer.currentClip() : null;
     return (shown && current?.clips?.find((c) => clipName(c.name) === shown.name)) || null;
   },
   viewer: { onFrame: (listener) => viewer.onFrame(listener), replay: () => viewer.replay() },
-  newSound: () => $('soundBtn').click(),
+  newSound: () => go('sound'),
 };
 function showFootsteps() {
   // `viewer` is still being made the first time this can run
   queueMicrotask(() => mountFootsteps($('steps'), stepsCtx));
 }
 
-// what the Skins card needs from the page (viewer/studio/skins.js)
+// what the Skins part needs from the page (viewer/studio/skins.js)
 const skinCtx = {
   url: (relative) => url(relative),
-  asset: () => current,
+  asset: () => (openStep === 'finished' ? current : null),
   viewing: () => viewingSkin,
   view: async (skin) => {
-    if (!skin) { show(current); return; }
+    shownKey = null;
+    if (!skin) { selectStep('finished'); return; }
     const asset = current;
     viewingSkin = skin.id;
-    viewingStep = null;
-    viewingPictures = false;
+    comparing = false;
     if (asset.rigged && asset.clips.length) {
       // a character: its rest pose and every move, each wearing the skin (made once, then kept)
       const dress = async (file) => (await (await fetch(`/api/skins/${skin.id}/dressed?file=${encodeURIComponent(file)}`)).json()).file;
@@ -367,147 +480,30 @@ const skinCtx = {
       viewer.setClips([]);
       viewer.load(url(skin.file), { label: `${asset.name} · ${skin.name}` });
     }
-    renderSteps(asset);   // the card offers to delete the skin on show; the download follows it
+    renderPanel(asset);   // offers to delete the skin on show
+    if (!(asset.rigged && asset.clips.length)) setDownload({ file: skin.file, label: 'Download GLB' });
   },
   onBusy: (on) => ctx.onBusy(on),
   // a skin's original and new picture, full size where the model usually is
-  compare: (original, fresh, caption, version) => {
+  compare: (original, fresher, caption, version) => {
     viewingSkin = null;
-    viewingStep = null;
-    viewingPictures = true;
+    comparing = true;
+    shownKey = null;
     viewer.setFacing(null);
     viewer.setClips([]);
-    viewer.showImage(url(original), escape(caption), `${url(fresh)}?v=${version}`, ['Original', 'New']);
+    viewer.showImage(url(original), esc(caption), `${url(fresher)}?v=${version}`, ['Original', 'New']);
   },
   // a finished skin: reload the Library and show the model wearing it
   onDone: async (skin) => {
     const keepId = current?.id;
-    await loadLibrary(null, { pick: false });
+    shownKey = null;
+    await refreshAssets();
     const asset = assets.find((a) => a.id === keepId) ?? current;
-    show(asset);
+    show(asset, { step: 'finished' });
     const made = skin && (asset?.skins || []).find((k) => k.id === skin.id);
-    if (made) { skinCtx.view(made); renderSteps(asset); }
+    if (made) skinCtx.view(made);
   },
 };
-
-function stepLink(asset, stepId) {
-  if (stepId === 'picture' && canViewPictures(asset)) {
-    return ` · <button type="button" class="linkish" data-pictures>${viewingPictures ? 'Show model' : `View picture${asset.back ? 's' : ''}`}</button>`;
-  }
-  const file = stepFile(asset, stepId);
-  const view = canViewStep(asset, stepId)
-    ? ` · <button type="button" class="linkish" data-viewstep="${stepId}">${viewingStep === stepId ? 'Show latest' : 'View'}</button>` : '';
-  return file ? `${view} · <a class="step-dl" href="${escape(url(file))}" download="${escape(fileName(file))}">Download GLB</a>` : '';
-}
-
-/** The chips above the model: every version of it this asset has. */
-function renderModelSwitch(asset) {
-  const host = $('modelSwitch');
-  const choices = modelChoices(asset);
-  host.hidden = choices.length < 2;   // a single file needs no switcher
-  if (host.hidden) { host.innerHTML = ''; return; }
-  const active = activeChoice(choices, { step: viewingStep, latest: viewingPictures ? null : displayModel(asset) });
-  host.innerHTML = choices.map((choice) => `<button type="button" class="chip" data-model-step="${escape(choice.step)}" aria-pressed="${choice.step === active}">${escape(choice.label)}</button>`).join('');
-  host.querySelectorAll('[data-model-step]').forEach((button) => {
-    button.addEventListener('click', () => showStep(asset, button.dataset.modelStep));
-  });
-}
-
-/** Show one step's own model. The file the asset opens on goes through show(), so a rigged
- *  character keeps its moves and the camera returns home. */
-function showStep(asset, stepId) {
-  const file = stepFile(asset, stepId);
-  if (!file || file === displayModel(asset) || viewingStep === stepId) { show(asset); return; }
-  viewingStep = stepId;
-  viewingPictures = false;
-  viewer.setFacing(null);
-  viewer.setClips([]);
-  viewer.load(url(file), { label: `${asset.name} · ${STEPS.find((step) => step.id === stepId)?.label ?? stepId}` });
-  renderSteps(asset);
-  setDownload(file);
-  // the subtitle follows the file on screen, not the asset's furthest stage
-  $('vMeta').textContent = STEPS.find((step) => step.id === stepId)?.label ?? statusText(asset);
-}
-
-function setDownload(file) {
-  const download = $('download');
-  download.hidden = !file;
-  if (file) { download.href = url(file); download.setAttribute('download', fileName(file)); }
-  showModelInfo(file);
-}
-
-// The stats and path of the file the panel's Download button points at. A newer file wins a
-// race: the answer for one the user has already moved on from is dropped.
-let infoFor = null;
-async function showModelInfo(file) {
-  infoFor = file;
-  const stats = $('modelStats');
-  const actions = $('fileActions');
-  $('fileCard').hidden = true;
-  $('robloxResult').hidden = true;
-  if (!file) return;
-  const response = await fetch(`/api/model-info?file=${encodeURIComponent(file)}`).catch(() => null);
-  const info = response?.ok ? await response.json() : null;
-  if (infoFor !== file || !info) return;
-  const tips = { Triangles: 'GLB files store triangles only, so there is no quad count.' };
-  stats.innerHTML = statsRows(info.stats).map(([label, value]) => {
-    const classes = [tips[label] && 'tip-left', label === 'Textures' && 'wide'].filter(Boolean).join(' ');
-    return `<div${classes ? ` class="${classes}"` : ''}${tips[label] ? ` data-tip="${escape(tips[label])}"` : ''}><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`;
-  }).join('');
-  stats.hidden = !info.stats;
-  $('revealBtn').hidden = !canReveal(location.hostname);
-  $('fileCard').hidden = false;
-  actions.dataset.file = info.file;
-  actions.dataset.path = info.path;
-}
-
-$('revealBtn').addEventListener('click', () => {
-  fetch('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file: $('fileActions').dataset.file }) });
-});
-
-$('robloxBtn').addEventListener('click', async (event) => {
-  const button = event.currentTarget;
-  const file = $('fileActions').dataset.file;
-  const list = $('robloxResult');
-  button.disabled = true;
-  button.textContent = 'Exporting…';
-  const response = await fetch('/api/roblox-export', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ file }) }).catch(() => null);
-  const made = response ? await response.json().catch(() => null) : null;
-  button.disabled = false;
-  button.textContent = 'Export for Roblox';
-  if ($('fileActions').dataset.file !== file) return;  // the panel has moved on
-  const lines = response?.ok ? robloxLines(made)
-    : [{ level: 'fail', text: made?.error || 'The export did not run. Is the studio still running?' }];
-  list.innerHTML = lines.map((line) => `<li class="${escape(line.level)}">${escape(line.text)}</li>`).join('');
-  list.hidden = false;
-  if (response?.ok && canReveal(location.hostname)) {
-    fetch('/api/reveal', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ file: made.file }) });
-  }
-});
-
-$('copyPathBtn').addEventListener('click', async (event) => {
-  const button = event.currentTarget;
-  try {
-    await navigator.clipboard.writeText($('fileActions').dataset.path);
-    button.textContent = 'Copied';
-  } catch {
-    button.textContent = 'Copy failed';
-  }
-  setTimeout(() => { button.textContent = 'Copy path'; }, 1500);
-});
-
-// A picture redrawn, brushed or swapped keeps its file name: ask past the browser's copy
-const fresh = (relative) => `${url(relative)}?v=${Date.now()}`;
-const libraryPictureLoader = createLibraryPictureLoader({
-  fetchPicture: (picture) => fetch(picture),
-  freshUrl: fresh,
-  getTarget: () => createHandle,
-  makeFile: (parts, name, options) => new File(parts, name, options),
-  onUsed: (asset) => { libraryInputId = asset.id; renderLibrary(); },
-});
 
 // what the step actions need from the page
 const ctx = {
@@ -524,221 +520,198 @@ const ctx = {
   // one back (a kept version, or the one in use) full size, beside the front
   showBack: (file) => {
     if (!current?.picture) return;
-    viewingPictures = true;
-    viewingStep = null;
+    comparing = true;
+    shownKey = null;
     viewer.setClips([]);
     viewer.showImage(fresh(current.picture), file === current.back ? 'The back in use.' : 'A kept version of the back.', fresh(file));
-    const toggle = $('steps').querySelector('[data-pictures]');
-    if (toggle) toggle.textContent = 'Show model';
   },
   asset: () => current,
-  // a Steps-panel run goes through the same chain as Create: a reopened studio picks it back
-  // up, and the server runs one big job at a time whoever starts it
+  // a step's run goes through the same chain as Create: a reopened studio picks it back up, and
+  // the server runs one big job at a time whoever starts it
   startChain: (plan) => startChain(plan),
   onBusy: (on) => { busy = on; document.body.classList.toggle('busy', on); },
   // a move was added to "Your moves": read the lists again and show it, picked
   onMoveAdded: async (made) => {
     await loadMoves();
-    if (!current) return;
-    renderSteps(current);
+    if (!current || openStep !== 'animated') return;
+    renderPanel(current);
     $('steps').querySelector(`[data-preset="${CSS.escape(made.id)}"]`)?.click();
   },
-  // after a new move, open the asset on that move
+  // after a step that ran in its own card: a redo makes a new version, so open that one
   onDone: async (stepId, { preset } = {}) => {
-    playNext = preset;
     const before = assets, keepId = current?.id, family = current?.family || keepId;
-    await loadLibrary(null, { pick: false });
-    // a redo makes a new version: open that one, not the one it branched from
-    show(madeVersion(before, assets, family) ?? assets.find((a) => a.id === keepId) ?? assets[0] ?? null);
+    shownKey = null;
+    await refreshAssets();
+    const asset = madeVersion(before, assets, family) ?? assets.find((a) => a.id === keepId);
+    openAsset(asset, { step: stepId, play: preset });
   },
 };
 
-function show(asset) {
-  closeSheet($('stage'));   // Create/Activity/How to use/About cover the viewer; get them out of the way
-  current = asset;
-  viewingMaking = false;
-  viewingPictures = false;
-  viewingStep = null;
-  viewingSkin = null;
-  $('progress').hidden = true;
-  renderLibrary();
-  $('vTitle').textContent = asset?.name ?? '';
-  $('vTitle').classList.toggle('long', (asset?.name ?? '').length > 60);
-  $('vMeta').textContent = asset ? statusText(asset) : '';
-  if (!asset) {
-    viewer.showEmpty('Nothing to show yet. Pick an asset on the left.');
-    $('steps').innerHTML = '';
-    renderModelSwitch(null);
-    return;
-  }
-  renderSteps(asset);
-  renderHideButton();
-  // only rigged files are turned: the skeleton is what says which way the feet point
-  viewer.setFacing(asset.rigged && (asset.clips.length || displayModel(asset) === asset.rigged) ? asset.facing : null);
-  if (asset.kind === 'character' && asset.clips.length) {
-    // open on the move just made, else a calm one (idle, then walk), never alphabetically first ("death")
-    const prefer = [playNext, 'idle', 'walk'].map((name) => asset.clips.findIndex((c) => c.name === name)).find((i) => i >= 0);
-    const index = prefer ?? 0;
-    playNext = null;
-    viewer.setClips(asset.clips.map((c) => ({ name: clipName(c.name), url: url(c.file), file: c.file })), { restUrl: url(asset.rigged), index });
-  } else if (asset.kind === 'prop set' && asset.props.length) {
-    viewer.setClips(asset.props.map((p) => ({ name: p.name.replace(/[_-]/g, ' '), url: url(p.file), file: p.file })), { still: true });
-  } else {
-    viewer.setClips([]);
-    const model = displayModel(asset);
-    if (model) viewer.load(url(model), { label: asset.name });
-    else if (asset.picture) {
-      const inRun = making && !making.finished && !making.failed && making.made?.picture === asset.picture;
-      viewer.showImage(fresh(asset.picture), inRun ? 'Being made into 3D now. Its progress is above.'
-        : 'A picture so far. Make it 3D from the Steps panel.', asset.back ? fresh(asset.back) : null);
-    }
-    else viewer.showEmpty('Nothing to show for this asset yet.');
-  }
+// ------------------------------------------------------------------ the top of the page
+function setTitle(text, meta = '', { rename = false } = {}) {
+  const title = $('vTitle');
+  title.replaceChildren();
+  if (rename) {
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'rename-it', textContent: text, title: 'Rename' });
+    button.addEventListener('click', () => rename_(current));
+    title.append(button);
+  } else title.textContent = text;
+  $('vMeta').textContent = meta;
 }
 
-$('assetList').addEventListener('click', (event) => {
-  const kitRow = event.target.closest('[data-kit]');
-  if (kitRow) { openKit(kitRow.dataset.kit); return; }
-  const vary = event.target.closest('[data-variations]');
-  if (vary) { openVariations(sounds.find((item) => item.id === vary.dataset.variations)); return; }
-  const layered = event.target.closest('[data-layers]');
-  if (layered) { openLayers({ sound: sounds.find((item) => item.id === layered.dataset.layers) }); return; }
-  const soundRow = event.target.closest('[data-sound]');
-  if (soundRow) { playSound(soundRow.dataset.sound); return; }
-  const toggle = event.target.closest('[data-family]');
-  if (toggle) {
-    const key = toggle.dataset.family;
-    if (openFamilies.has(key)) openFamilies.delete(key); else openFamilies.add(key);
-    renderLibrary();
-    return;
-  }
-  const button = event.target.closest('.asset');
-  if (!button) return;  // the "Show more" row has its own handler
-  if (button.dataset.making != null) { showMaking(); return; }
-  const asset = assets.find((a) => a.id === button.dataset.id);
-  if (asset?.picture && createHandle?.canUseLibraryPicture()) { useLibraryPicture(asset); return; }
-  if (asset && (asset !== current || viewingMaking)) show(asset);
-});
+function renderHead(asset) {
+  setTitle(asset.name, `${statusText(asset)}${asset.hidden ? ' · Hidden from the Library' : ''}`, { rename: true });
+  const members = familyOf(asset);
+  $('versionBtn').hidden = members.length < 2;
+  $('versionBtn').innerHTML = `Version ${esc(asset.version || 1)} ${asset.main ? icon('star', 's') : ''}${icon('down', 's')}`;
+  $('versionBtn').classList.toggle('starred', !!asset.main);
+  $('gearBtn').hidden = ['prop set', 'prop'].includes(asset.kind);
+  $('kitBtn').hidden = !kitsWith(kits, asset.id).length;
+  $('moreBtn').hidden = false;
+  document.title = `${asset.name} · AssetFurnace`;
+}
 
-$('search').addEventListener('input', (event) => { query = event.target.value; limit = 30; renderLibrary(); });
-$('stageFilter').addEventListener('change', (event) => { stageFilter = event.target.value; limit = 30; renderLibrary(); });
-$('engineFilter').addEventListener('change', (event) => { engineFilter = event.target.value; limit = 30; renderLibrary(); });
-$('sortBy').addEventListener('change', (event) => { sortBy = event.target.value; renderLibrary(); });
-$('starredOnly').addEventListener('change', (event) => { starredOnly = event.target.checked; limit = 30; renderLibrary(); });
-$('showHidden').addEventListener('change', (event) => { showHidden = event.target.checked; renderLibrary(); });
-$('hideBtn').addEventListener('click', async () => {
-  if (!current) return;
+function plainHead(text, meta) {
+  setTitle(text, meta);
+  ['versionBtn', 'gearBtn', 'kitBtn', 'moreBtn', 'infoBtn'].forEach((id) => { $(id).hidden = true; });
+}
+
+const familyOf = (asset) => assets.filter((a) => (a.family || a.id) === (asset.family || asset.id) && (!a.hidden || a === asset));
+
+// rename: click the name, type, Enter (Escape keeps the old name). Only the Library's label
+// changes; files keep their names.
+function rename_(asset) {
+  const input = Object.assign(document.createElement('input'), { className: 'rename', value: asset.name, maxLength: 80 });
+  input.setAttribute('aria-label', 'Name');
+  $('vTitle').replaceChildren(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async (save) => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (save && name !== asset.name) {
+      const response = await postJson(`/api/assets/${asset.id}/name`, { name }).catch(() => null);
+      if (response?.ok) await refreshAssets();
+    }
+    if (current?.id === asset.id && place === 'asset') renderHead(current);
+  };
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') { e.stopPropagation(); finish(false); } });
+  input.addEventListener('blur', () => finish(true));
+}
+
+const versionMenu = attachMenu($('versionBtn'), $('versionMenu'), { before: (menu) => { menu.innerHTML = versionItems(familyOf(current), current.id, when); } });
+const moreMenu = attachMenu($('moreBtn'), $('moreMenu'), { before: (menu) => {
+  const kit = kitsWith(kits, current.id)[0], gear = !['prop set', 'prop'].includes(current.kind);
+  const item = (act, words, extra = '') => `<button type="button" class="item${extra}" data-more="${act}">${words}</button>`;
+  menu.innerHTML = [
+    item('rename', 'Rename'),
+    (current.versions || 1) > 1 ? item('main', current.main ? 'Stop using as the main version' : 'Use as the main version') : '',
+    gear ? item('gear', 'Make gear for it') : '', kit ? item('kit', 'Open its kit') : '',
+    item('hide', current.hidden ? 'Show in the Library again' : 'Hide from the Library'), '<hr>', item('delete', 'Delete this version', ' bad'),
+  ].join('');
+} });
+$('moreMenu').addEventListener('click', (event) => {
+  const act = event.target.closest('[data-more]')?.dataset.more;
+  if (!act) return;
+  moreMenu.close();
+  ({ rename: () => rename_(current), main: toggleMain, gear: () => makeGear(current), kit: openItsKit, hide: toggleHidden, delete: deleteVersion })[act]();
+});
+$('gearBtn').addEventListener('click', () => makeGear(current));
+$('kitBtn').addEventListener('click', openItsKit);
+
+async function toggleHidden() {
   const hidden = !current.hidden;
-  const response = await fetch(`/api/assets/${current.id}/hidden`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ hidden }) });
+  const response = await postJson(`/api/assets/${current.id}/hidden`, { hidden });
   if (!response.ok) return;
   current.hidden = hidden;
-  renderLibrary();
-  renderHideButton();
-});
+  renderHead(current);
+}
 
-$('mainBtn').addEventListener('click', async () => {
-  if (!current) return;
-  const main = !current.main;
-  const response = await fetch(`/api/assets/${current.id}/main`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ main }) });
+async function toggleMain() {
+  const response = await postJson(`/api/assets/${current.id}/main`, { main: !current.main });
   if (!response.ok) return;
   await refreshAssets();
-  renderHideButton();
-});
+  renderHead(current);
+}
 
-$('deleteBtn').addEventListener('click', async () => {
-  if (!current) return;
-  const bar = $('deleteBar');
-  const response = await fetch(`/api/assets/${current.id}/delete-plan`);
+async function deleteVersion() {
+  const asset = current;
+  const response = await fetch(`/api/assets/${asset.id}/delete-plan`);
   const plan = await response.json().catch(() => ({}));
-  const close = () => { bar.hidden = true; bar.innerHTML = ''; };
-  bar.hidden = false;
   if (!response.ok || plan.refused) {
-    bar.innerHTML = `<p>${escape(plan.refused || plan.error || 'This could not be checked.')}</p><div class="row end"><button class="ghost small" data-close>OK</button></div>`;
-    bar.querySelector('[data-close]').onclick = close;
+    await ask({ title: 'This one stays', text: plan.refused || plan.error || 'This could not be checked.', no: '' });
     return;
   }
-  bar.innerHTML = `<p><b>Delete this version?</b> This removes ${escape(deletionWords(plan))} from your disk and frees ${escape(sizeText(plan.bytes))}. It cannot be undone.</p>
-    <div class="row end"><button class="ghost small" data-close>Keep it</button><button class="danger small" data-delete>Delete</button></div>`;
-  bar.querySelector('[data-close]').onclick = close;
-  bar.querySelector('[data-delete]').onclick = async (event) => {
-    event.target.disabled = true;
-    const family = current.family;
-    const done = await fetch(`/api/assets/${current.id}/delete`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ confirm: true }) });
-    if (!done.ok) { bar.innerHTML = `<p>${escape((await done.json().catch(() => ({}))).error || 'Could not delete.')}</p><div class="row end"><button class="ghost small" data-close>OK</button></div>`; bar.querySelector('[data-close]').onclick = close; return; }
-    close();
-    await loadLibrary(null, { pick: false });
-    show(assets.find((x) => x.family === family) ?? assets[0] ?? null);
-  };
+  const sure = await ask({ title: 'Delete this version?', danger: true, yes: 'Delete', no: 'Keep it',
+    text: `This removes ${deletionWords(plan)} from your disk and frees ${sizeText(plan.bytes)}. It cannot be undone.` });
+  if (!sure) return;
+  const done = await postJson(`/api/assets/${asset.id}/delete`, { confirm: true });
+  if (!done.ok) { await ask({ title: 'It was not deleted', text: (await done.json().catch(() => ({}))).error || 'Something went wrong. Try again.', no: '' }); return; }
+  current = null;
+  shownKey = null;
+  await refreshAssets();
+  const left = assets.find((x) => x.family === asset.family);
+  if (left) openAsset(left, { replace: true }); else go('library', null, { replace: true });
+}
+
+// ------------------------------------------------------------------ the file on show
+function setDownload(what) {
+  const download = $('download');
+  if (download) {
+    download.hidden = !what;
+    if (what) { download.href = url(what.file); download.setAttribute('download', fileName(what.file)); download.innerHTML = `${icon('download', 's')}${esc(what.label)}`; }
+  }
+  showModelInfo(what && /\.glb$/i.test(what.file) ? what.file : null);
+}
+
+// Its size and path, behind the line at the bottom of the 3D view. A newer file wins a race: the
+// answer for one the person has already moved on from is dropped.
+let info = null, infoFor = null;
+async function showModelInfo(file) {
+  infoFor = file;
+  if (info?.file !== file) $('infoBtn').hidden = true;
+  if (!file) return;
+  const response = await fetch(`/api/model-info?file=${encodeURIComponent(file)}`).catch(() => null);
+  const answer = response?.ok ? await response.json() : null;
+  if (infoFor !== file || !answer) return;
+  info = answer;
+  $('infoBtn').textContent = fileSummary(info.stats, sizeText) || 'About this file';
+  $('infoBtn').hidden = false;
+}
+
+const infoMenu = attachMenu($('infoBtn'), $('infoMenu'), { before: () => {
+  $('infoName').textContent = fileName(info.file);
+  $('modelStats').innerHTML = statsRows(info.stats).map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join('');
+  $('revealBtn').hidden = !canReveal(location.hostname);
+  $('robloxResult').hidden = true;
+} });
+
+$('revealBtn').addEventListener('click', () => { postJson('/api/reveal', { file: info.file }); });
+$('copyPathBtn').addEventListener('click', async (event) => {
+  const button = event.currentTarget;
+  button.textContent = await navigator.clipboard.writeText(info.path).then(() => 'Copied', () => 'Copy failed');
+  setTimeout(() => { button.textContent = 'Copy path'; }, 1500);
+});
+$('robloxBtn').addEventListener('click', async (event) => {
+  const button = event.currentTarget, { file } = info, list = $('robloxResult');
+  button.disabled = true;
+  button.textContent = 'Exporting…';
+  const response = await postJson('/api/roblox-export', { file }).catch(() => null);
+  const made = response ? await response.json().catch(() => null) : null;
+  button.disabled = false;
+  button.textContent = 'Export for Roblox';
+  if (info.file !== file) return;   // the page has moved on
+  const lines = response?.ok ? robloxLines(made)
+    : [{ level: 'fail', text: made?.error || 'The export did not run. Is the studio still running?' }];
+  list.innerHTML = lines.map((line) => `<li class="${esc(line.level)}">${esc(line.text)}</li>`).join('');
+  list.hidden = false;
+  infoMenu.place();
+  if (response?.ok && canReveal(location.hostname)) postJson('/api/reveal', { file: made.file });
 });
 
-function renderHideButton() {
-  $('gearBtn').hidden = !current || ['prop set', 'prop'].includes(current.kind);
-  $('kitBtn').hidden = !current || !kitsWith(kits, current.id).length;
-  $('deleteBtn').hidden = !current;
-  $('deleteBar').hidden = true;
-  const star = $('mainBtn');
-  star.hidden = !current || (current.versions || 1) < 2;   // a lone version needs no star
-  star.textContent = current?.main ? '★ Main' : '☆ Main';
-  star.dataset.tip = current?.main ? 'This is the main version. Click to clear it.' : 'Mark this version as the main one: the one to export and use in your game.';
-
-  const button = $('hideBtn');
-  button.hidden = !current;
-  button.textContent = current?.hidden ? 'Unhide' : 'Hide';
-}
-
-document.querySelectorAll('.seg [data-filter]').forEach((button) => {
-  button.onclick = () => {
-    filter = button.dataset.filter;
-    if (filter === 'sounds') refreshSounds(); else soundPlayer.stop();
-    document.querySelectorAll('.seg [data-filter]').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
-    renderLibrary();
-  };
-});
-
-async function loadLibrary(keepId = null, { pick = true } = {}) {
-  const requestId = ++libraryLoadToken;
-  if (!libraryReady) setLibraryLoading(libraryRoot, true);
-  await runLibraryLoad({
-    requestId,
-    isCurrent: () => requestId === libraryLoadToken,
-    fetchAssets: async () => {
-      const response = await fetch('/api/assets');
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.error || response.statusText);
-      return payload;
-    },
-    onSuccess: (payload) => {
-    base = payload.base;
-    assets = payload.assets;
-    void loadKits();
-    libraryReady = true;
-    setLibraryLoading(libraryRoot, false);
-    show(pick ? assets.find((a) => a.id === keepId) ?? assets[0] ?? null : null);
-    },
-    onError: (error) => {
-    if (libraryReady) {
-      showLibraryError(libraryRoot, error.message, () => {
-        $('libFoot').textContent = 'Trying again…';
-        loadLibrary(null, { pick: false });
-      });
-    } else {
-      showLibraryLoadError(libraryRoot, error.message, () => loadLibrary(null, { pick: false }));
-    }
-    viewer.showEmpty('The Library did not load. Is the viewer server running?');
-    },
-  });
-}
-
-async function refreshAssets() {
-  const response = await fetch('/api/assets');
-  const payload = await response.json();
-  if (!response.ok) return;
-  base = payload.base;
-  assets = payload.assets;
-  if (current) current = assets.find((a) => a.id === current.id) ?? current;
-  await loadKits();
-}
-
+// ------------------------------------------------------------------ what is installed
 // Both move lists and what "Add your own move" allows, from the one answer the server gives.
 function readMoves(animate) {
   presets = animate?.installed ? animate.presets : [];
@@ -752,11 +725,9 @@ async function loadMoves() {
 }
 
 async function loadTools() {
-  const [catalog, animate, finishCaps] = await Promise.all([
-    fetch('/api/catalog').then((r) => r.json()).catch(() => null),
-    fetch('/api/animate/models').then((r) => r.json()).catch(() => null),
-    fetch('/api/finish/capabilities').then((r) => r.json()).catch(() => null),
-  ]);
+  const read = (path) => fetch(path).then((r) => r.json()).catch(() => null);
+  const [catalog, animate, finishCaps, words] = await Promise.all([
+    read('/api/catalog'), read('/api/animate/models'), read('/api/finish/capabilities'), read('/api/recipes')]);
   blenderReady = finishCaps ? !!finishCaps.ready : true;   // unknown: let the server say
   engines = readyEngines(catalog);
   frontBack = catalog?.front_back || null;
@@ -764,7 +735,7 @@ async function loadTools() {
   helpers = pairedHelpers(catalog?.helpers);   // Create's "Run on"; empty until a helper is paired
   here = hereWords(catalog?.host?.id);
   readMoves(animate);
-  recipes = await fetch('/api/recipes').then((r) => r.json()).catch(() => null);
+  recipes = words;
 }
 
 // ------------------------------------------------------------------ Kits
@@ -774,12 +745,12 @@ async function loadKits() {
     if (response.ok) kits = (await response.json()).kits || [];
   } catch { /* an older server without kits: none to show */ }
   renderLibrary();
-  if (current) renderHideButton();
+  if (current && place === 'asset') $('kitBtn').hidden = !kitsWith(kits, current.id).length;
   drawKit();
 }
 
 async function kitPost(path, body) {
-  const response = await fetch(`/api/kits${path ? `/${path}` : ''}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const response = await postJson(`/api/kits${path ? `/${path}` : ''}`, body);
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload.error || 'That did not work.');
   await loadKits();
@@ -787,28 +758,26 @@ async function kitPost(path, body) {
 }
 
 function drawKit() {
-  const kit = kits.find((k) => k.id === openKitId);
-  if (!kitPane || !kitPane.element.isConnected) { kitPane = null; return; }
-  if (!kit) { kitPane.element.remove(); kitPane = null; openKitId = null; return; }
+  if (place !== 'kit' || !kitPane) return;
+  const kit = kits.find((k) => k.id === kitPane.id);
+  if (!kit) { go('library', null, { replace: true }); return; }   // deleted
   kitPane.render(kit, assets, kitQueue.length);
 }
 
-function openKit(id) {
-  if (!kits.some((k) => k.id === id)) return;
-  openKitId = id;
-  kitPane = openKitPane({ stage: $('stage'), on: {
-    open: (asset, stepId) => {
-      if (!asset) return;
-      show(asset);
-      if (['model', 'finished'].includes(stepId) && canViewStep(asset, stepId)) showStep(asset, stepId);
-    },
-    prop: (asset, index) => {
-      if (!asset) return;
-      show(asset);
-      if (asset.kind === 'prop set' && index > 0) {
-        viewer.setClips(asset.props.map((p) => ({ name: p.name.replace(/[_-]/g, ' '), url: url(p.file), file: p.file })), { still: true, index });
-      }
-    },
+function openItsKit() {
+  const kit = kitsWith(kits, current.id)[0];
+  if (kit) go('kit', kit.id);
+}
+
+async function showKit(id) {
+  if (!kits.some((k) => k.id === id)) await loadKits();
+  if (!kits.some((k) => k.id === id)) { go('library', null, { replace: true }); return; }
+  showPlace('kit');
+  const character = () => assets.find((a) => a.id === kits.find((k) => k.id === id)?.character);
+  kitPane = openKitPane({ stage: $('kitPlace'), on: {
+    back: () => go('library'),
+    open: (asset, stepId) => openAsset(asset, { step: stepId }),
+    prop: (asset, index) => openAsset(asset, { step: 'finished', prop: asset?.kind === 'prop set' ? index : 0 }),
     run: (asset, stepId, count) => queueTries(asset, stepId, count),
     use: (laneId, assetId) => kitPost(`${id}/swap`, { from: laneId, to: assetId }).catch(() => {}),
     remove: (assetId) => kitPost(`${id}/remove`, { asset: assetId }).catch(() => {}),
@@ -817,12 +786,11 @@ function openKit(id) {
     drop: () => kitPost(`${id}/delete`, {}).catch(() => {}),
     makeGear: () => {
       const kit = kits.find((k) => k.id === id);
-      const character = assets.find((a) => a.id === kit?.character);
-      if (kit) openCreateSheet({ text: gearPrompt(character || { name: kit.name }, recipes), want: 'set', useRecipe: true, kit: kit.id });
+      if (kit) openCreateSheet({ text: gearPrompt(character() || { name: kit.name }, recipes), want: 'set', useRecipe: true, kit: kit.id });
     },
-    thumb: (image, file) => { if (kitThumbs.offer({ file }) !== 'cached') kitThumbs.enqueue({ file }); },
+    thumb: wantFileThumb,
   } });
-  renderLibrary();
+  kitPane.id = id;
   drawKit();
 }
 
@@ -835,249 +803,125 @@ async function makeGear(character) {
   openCreateSheet({ text: gearPrompt(character, recipes), want: 'set', useRecipe: true, kit: kit.id });
 }
 
-/** Redo or ×2-×4 on a node: that many one-step runs, one after another. */
+/** Redo or ×2-×4 on a step: that many one-step runs, one after another. */
 function queueTries(asset, stepId, count) {
   if (!asset) return;
   const plans = tryPlans(stepId, asset, count, { engine: engines[0]?.id, move: presets.find((p) => !p.take)?.id });
   if (!plans.length) return;
   kitQueue.push(...plans.map((plan, i) => ({ ...plan, description: `${asset.name} · try ${i + 1} of ${plans.length}` })));
-  kitReturn = openKitId;
+  kitReturn = kitPane?.id ?? null;
   drawKit();
   nextKitTry();
 }
 
 function nextKitTry() {
-  if (busy || (making && !making.finished && !making.failed)) return;
+  if (busy || running()) return;
   const plan = kitQueue.shift();
   if (plan) { void startChain(plan); return; }
-  if (kitReturn) { const id = kitReturn; kitReturn = null; refreshAssets().then(() => openKit(id)); }
+  if (kitReturn) { const id = kitReturn; kitReturn = null; refreshAssets().then(() => go('kit', id)); }
 }
-
-$('gearBtn').addEventListener('click', () => { if (current) makeGear(current); });
-$('kitBtn').addEventListener('click', () => {
-  const kit = current && (kitsWith(kits, current.id)[0]);
-  if (kit) openKit(kit.id);
-});
 
 // ------------------------------------------------------------------ Create
-function openCreateSheet(prefill = null) {
-  closeSheet($('stage'));
-  createHandle = openCreate({ stage: $('stage'), recipes, engines, presets, frontBack, pictureEngines, helpers, here, prefill,
-    onSourceChange: () => { libraryInputId = null; renderLibrary(); },
-    onStart: (plan) => startChain(prefill?.kit ? { ...plan, kit: prefill.kit } : plan) });
+function mountCreate(prefill = null) {
+  closeSheet($('createPlace'));
+  createInput = null;
+  createHandle = openCreate({ stage: $('createPlace'), recipes, engines, presets, frontBack, pictureEngines, helpers, here, prefill,
+    onSourceChange: () => { createInput = null; },
+    onPickLibrary: pickPicture,
+    onStart: (plan) => { createHandle = null; startChain(prefill?.kit ? { ...plan, kit: prefill.kit } : plan); } });
+  createHandle.setBusy(running() ? making.title : null);
 }
 
-async function useLibraryPicture(asset) {
-  return libraryPictureLoader.load(asset);
+/** Create, filled in from somewhere else: a picture to draw again, a kit's gear, a file. */
+async function openCreateSheet(prefill) {
+  await toolsReady;
+  mountCreate(prefill);
+  go('create');
 }
 
-$('createBtn').addEventListener('click', () => {
-  if (making && !making.failed && !making.finished) { showMaking(); return; }
-  openCreateSheet();
+const libraryPictureLoader = createLibraryPictureLoader({
+  fetchPicture: (picture) => fetch(picture),
+  freshUrl: fresh,
+  getTarget: () => createHandle,
+  makeFile: (parts, name, options) => new File(parts, name, options),
+  onUsed: (asset) => { createInput = asset.id; },
 });
 
-// ------------------------------------------------------------------ Sound (docs/sound.md)
-$('soundBtn').addEventListener('click', () => {
-  soundPlayer.stop();
-  openSoundPane({ stage: $('stage'), on: { kept: refreshSounds, variations: openVariations, layers: openLayers, voice: openVoice, music: openMusic } });
-});
+async function pickPicture() {
+  const picked = await pickFromLibrary({ assets, selected: createInput });
+  if (picked) await libraryPictureLoader.load(picked);
+}
 
-// ------------------------------------------------------------------ Canvas (docs/canvas.md)
+// ------------------------------------------------------------------ Sound and Canvas
+function showSound() {
+  if (!soundPane) soundPane = openSoundPlace({ stage: $('soundPlace') });
+}
+
 /** The asset a canvas result belongs to: any of its files, or one of its split props. */
 function assetWithFile(file) {
   return assets.find((a) => ['picture', 'model', 'finished', 'rigged'].some((k) => a[k] === file)
     || (a.clips || []).some((c) => c.file === file) || (a.props || []).some((p) => p.file === file)) ?? null;
 }
 
-$('canvasBtn').addEventListener('click', () => {
-  openCanvasPane({ stage: $('stage'), tools: { engines, presets, pictureEngines, url }, on: {
-    open: (file) => {
-      const asset = assetWithFile(file);
-      if (!asset) return;
-      show(asset);
-      const index = (asset.props || []).findIndex((p) => p.file === file);
-      if (index > 0) viewer.setClips(asset.props.map((p) => ({ name: p.name.replace(/[_-]/g, ' '), url: url(p.file), file: p.file })), { still: true, index });
+function showCanvas(id) {
+  if ($('canvasPlace').querySelector('.sheet')) return;
+  openCanvasPane({ stage: $('canvasPlace'), openId: id, tools: { engines, presets, pictureEngines, url }, on: {
+    open: async (file) => {
+      let asset = assetWithFile(file);
+      if (!asset) { await refreshAssets(); asset = assetWithFile(file); }
+      if (!asset) return false;
+      const step = ['picture', 'model', 'finished', 'rigged'].find((k) => asset[k] === file) || (asset.clips?.some((c) => c.file === file) ? 'animated' : 'finished');
+      const clip = asset.clips?.find((c) => c.file === file);
+      openAsset(asset, { step, play: clip?.name, prop: Math.max(0, (asset.props || []).findIndex((p) => p.file === file)) });
+      return true;
     },
-    thumb: (image, file) => { if (kitThumbs.offer({ file }) !== 'cached') kitThumbs.enqueue({ file }); },
+    thumb: wantFileThumb,
     ran: () => { void refreshAssets(); },
+    name: (canvasId) => { if (place === 'canvas') history.replaceState(null, '', routeHash('canvas', canvasId)); },
   } });
-});
-
-const clock = (ms) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-
-function makingRow() {
-  if (!making) return '';
-  const n = making.plan.steps.length, done = making.done.length;
-  const pips = making.plan.steps.map((s) => `<i class="${making.done.includes(s) ? 'done' : s === making.current && !making.cancelled ? (making.failed ? 'stop' : 'run') : ''}"></i>`).join('');
-  const thumb = making.made.picture ? `<img src="${url(making.made.picture)}" alt="">` : `<img class="mark glow" src="${LOGO}" alt="">`;
-  const status = making.cancelled ? 'Cancelled' : making.failed ? stoppedLine(making.current) : making.finished ? 'Done' : `${STEP_LABELS[making.current] || 'Starting'}… step ${Math.min(done + 1, n)} of ${n}`;
-  return `<li><button class="asset making" data-making aria-current="${viewingMaking}">
-    <span class="thumb">${thumb}</span>
-    <span style="min-width:0"><span class="nm">${escape(making.title)}</span><span class="st"><span class="pips" aria-hidden="true">${pips}</span>${escape(status)}</span></span>
-  </button></li>`;
 }
 
-/** The viewer, Steps and Library while Create is making something. */
+// ------------------------------------------------------------------ a run
+/** The run's own page: the newest thing it made in the view, its steps and progress beside it. */
 function showMaking() {
-  if (!making) return;
-  closeSheet($('stage'));
-  viewingMaking = true;
-  renderModelSwitch(null);
-  renderLibrary();
-  $('vTitle').textContent = making.title;
-  $('vTitle').classList.toggle('long', making.title.length > 60);
-  $('vMeta').textContent = making.cancelled ? 'Cancelled' : making.failed ? 'Stopped' : making.finished ? 'Done' : 'Making…';
-  $('hideBtn').hidden = true;
-  viewer.setFacing(null);  // a run in progress shows its files as they come
+  showPlace('making');
+  const state = runState(making);
+  plainHead(making.title, { cancelled: 'Cancelled', failed: 'Stopped', finished: 'Done' }[state] || 'Being made');
   setDownload(null);
-  $('sideKind').textContent = { character: 'Character', prop: 'Prop', set: 'Prop set', picture: 'Picture' }[making.plan.want] || '';
-  $('steps').innerHTML = making.plan.steps.map((step, i) => {
-    const state = making.done.includes(step) ? 'done' : step === making.current ? 'now' : 'later';
-    const dot = state === 'done' ? '✓' : making.cancelled && step === making.current ? '–' : making.failed && step === making.current ? '■' : i + 1;
-    const sum = state === 'done' ? 'Done' : state === 'now' ? (making.cancelled ? 'Cancelled' : making.failed ? 'Stopped. The reason is in the viewer.' : 'Running now') : making.cancelled ? 'Not run' : 'Waiting';
-    const took = state === 'done' ? duration(making.seconds?.[step]) : '';
-    return `<li class="step ${state}"><header><span class="dot">${dot}</span><span><h3>${STEP_LABELS[step]}</h3><div class="sum">${sum}</div></span>${took ? `<span class="time">${took}</span>` : ''}</header></li>`;
-  }).join('');
+  $('panel').dataset.step = 'making';
+  $('strip').innerHTML = runStrip(making);
+  const logOpen = $('steps').querySelector('[data-runlog]')?.open;
+  $('steps').innerHTML = runBody(making);
+  const log = $('steps').querySelector('[data-runlog]');
+  if (log && logOpen !== undefined) log.open = logOpen || log.open;
+  const kept = running() ? null : making.done.length ? assets.find((a) => making.mine?.(a)) ?? null : making.from;
+  const again = !making.done.length && !!(making.plan.prompt || making.plan.file || making.plan.made);
+  $('stepFoot').innerHTML = runFoot(making, { kept, again, lost: lostAsk(making) });
+  wireRunFoot(kept);
   // show the newest result while the next step runs
-  const m = making.made;
-  viewer.setClips([]);
-  const shown = m.rigged || m.finished || m.model;
-  if (shown && making.shown !== shown) { viewer.load(url(shown), { label: making.title }); making.shown = shown; }
-  else if (!shown && m.picture && making.shown !== `${m.picture}|${m.back || ''}`) {
-    viewer.showImage(url(m.picture), '', m.back ? url(m.back) : null);   // front + back side by side
-    making.shown = `${m.picture}|${m.back || ''}`;
+  const m = making.done.length ? making.made : making.plan.made || {}, shown = m.rigged || m.finished || m.model;
+  const key = `making|${shown || m.picture || running()}|${m.back || ''}`;
+  if (key !== shownKey) {
+    shownKey = key;
+    viewer.setFacing(null);   // a run in progress shows its files as they come
+    viewer.setClips([]);
+    if (shown) viewer.load(url(shown), { label: making.title });
+    else if (m.picture) viewer.showImage(url(m.picture), '', m.back ? url(m.back) : null);   // front + back side by side
+    else viewer.showEmpty(running() ? 'What it makes shows here as it comes.' : 'Nothing was made before it stopped.');
   }
-  else if (!shown && !m.picture && making.shown !== 'empty') { viewer.showEmpty(''); making.shown = 'empty'; }
   drawProgress();
 }
 
-function cardBounds(root) {
-  return { w: root.clientWidth, h: root.clientHeight };
-}
-
-function cardBox(card, root) {
-  const cardRect = card.getBoundingClientRect();
-  const rootRect = root.getBoundingClientRect();
-  return { x: cardRect.left - rootRect.left, y: cardRect.top - rootRect.top, w: cardRect.width, h: cardRect.height };
-}
-
-function applyCardPlace(card) {
-  if (!card || !cardPlace) return;
-  card.classList.add('placed');
-  card.style.left = `${cardPlace.x}px`;
-  card.style.top = `${cardPlace.y}px`;
-  card.style.width = `${cardPlace.w}px`;
-  card.style.height = `${cardPlace.h}px`;
-}
-
-function trackPointer(target, event, onMove) {
-  event.preventDefault();
-  event.stopPropagation();
-  const pointer = event.pointerId;
-  target.setPointerCapture(pointer);
-  const move = (e) => { if (e.pointerId === pointer) onMove(e); };
-  const end = (e) => {
-    if (e.pointerId !== pointer) return;
-    target.removeEventListener('pointermove', move);
-    target.removeEventListener('pointerup', end);
-    target.removeEventListener('pointercancel', end);
-  };
-  target.addEventListener('pointermove', move);
-  target.addEventListener('pointerup', end);
-  target.addEventListener('pointercancel', end);
-}
-
-function wireCard(card) {
-  if (!card || card.dataset.wired) return;
-  card.dataset.wired = '1';
-  const root = card.parentElement;
-  card.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || event.target.closest('.log, button, a, input, textarea')) return;
-    const start = { x: event.clientX, y: event.clientY, box: cardBox(card, root) };
-    cardPlace = start.box;
-    applyCardPlace(card);
-    trackPointer(card, event, (e) => {
-      cardPlace = moveBox(start.box, e.clientX - start.x, e.clientY - start.y, cardBounds(root));
-      applyCardPlace(card);
-    });
-  });
-  card.querySelector('.grip')?.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
-    const start = { x: event.clientX, y: event.clientY, box: cardPlace || cardBox(card, root) };
-    cardPlace = start.box;
-    applyCardPlace(card);
-    trackPointer(card, event, (e) => {
-      cardPlace = resizeBox(start.box, e.clientX - start.x, e.clientY - start.y, cardBounds(root));
-      applyCardPlace(card);
-    });
-  });
-}
-
-function updateRunCard(card, { list, width, message, stall }) {
-  card.querySelector('.chain-steps').innerHTML = list;
-  const bar = card.querySelector('.bigbar span');
-  bar.style.width = `${width}%`;
-  bar.classList.toggle('busy', making.percent == null);
-  card.querySelector('.job-msg').textContent = message;
-  const note = card.querySelector('.stallnote');
-  if (stall) { if (!note) card.querySelector('.job-msg').insertAdjacentHTML('afterend', stall); }
-  else note?.remove();
-  let log = card.querySelector('.log');
-  if (making.log) {
-    if (!log) {
-      card.querySelector('.row.end').insertAdjacentHTML('beforebegin', '<pre class="log" aria-label="Live log"></pre>');
-      log = card.querySelector('.log');
-    }
-    if (log.textContent !== making.log) {
-      const kept = { scrollTop: log.scrollTop, clientHeight: log.clientHeight, scrollHeight: log.scrollHeight };
-      log.textContent = making.log;
-      log.scrollTop = logScroll(kept, log.scrollHeight);
-    }
-  } else log?.remove();
-}
-
-function drawProgress() {
-  const box = $('progress');
-  if (!making || !viewingMaking) { box.hidden = true; return; }
-  const compact = !!(making.made.picture || making.made.model) && !making.failed && !making.finished;
-  box.hidden = false;
-  box.className = `progress${compact ? ' compact' : ''}${making.stalled ? ' stalled' : ''}${making.failed && !making.cancelled ? ' failed' : ''}`;
-  const kind = compact ? 'compact' : making.cancelled ? 'cancelled' : making.failed ? 'failed' : making.finished ? 'finished' : 'run';
-  const list = making.plan.steps.map((s) => `<li class="${making.done.includes(s) ? 'done' : s === making.current && !making.cancelled ? (making.failed ? 'bad' : 'cur') : ''}"><b>${making.done.includes(s) ? '✓' : s === making.current ? (making.cancelled ? '–' : making.failed ? '■' : '●') : '○'}</b>${STEP_LABELS[s]}</li>`).join('');
-  const width = making.finished ? 100 : making.percent ?? 0;
-  const message = making.failed ? making.why : making.finished ? 'All done. It is in your Library.'
-    : `${making.message || 'Starting…'} · ${clock(Date.now() - making.stepStarted)}`;
-  const stall = making.stalled && !making.failed ? '<p class="stallnote">No news from this step for a few minutes. It may be stuck: keep waiting, or cancel.</p>' : '';
-  const sameRun = kind === 'run' && box.dataset.kind === 'run' && box.querySelector('.pcard');
-  if (sameRun) { updateRunCard(box.querySelector('.pcard'), { list, width, message, stall }); return; }
-  const previous = box.querySelector('.log');
-  box.dataset.kind = kind;
-  const buttons = making.cancelled ? '<button class="ghost" data-close>Close</button>'
-    : making.failed ? `${lostAsk(making)}<button class="ghost" data-report>Report this</button><button class="ghost" data-copy>Copy details</button><button class="ghost" data-close>Close</button>`
-    : making.finished ? '<button class="ghost" data-close>Close</button>' : '<button class="ghost" data-x>Cancel</button>';
-  box.innerHTML = compact
-    ? `<div class="pc"><span class="meta">${escape(STEP_LABELS[making.current] || '')}</span><div class="bigbar"><span class="${making.percent == null ? 'busy' : ''}" style="width:${width}%"></span></div><span class="job-msg">${escape(message)}</span>${buttons}</div>${stall}`
-    : `<div class="pcard">${making.failed || making.finished ? '' : `<img class="glow" src="${LOGO}" alt="">`}
-        <ol class="chain-steps">${list}</ol>
-        <div class="bigbar"><span class="${making.percent == null && !making.finished ? 'busy' : ''}" style="width:${width}%"></span></div>
-        <p class="job-msg">${escape(message)}</p>${stall}
-        ${making.log ? `<pre class="log" aria-label="Live log">${escape(making.log)}</pre>` : ''}
-        <div class="row end">${buttons}</div>
-        <button type="button" class="grip" aria-label="Resize"></button></div>`;
-  const card = box.querySelector('.pcard');
-  if (card) { applyCardPlace(card); wireCard(card); }
-  const log = box.querySelector('.log');
-  if (log) log.scrollTop = logScroll(previous, log.scrollHeight);
-  box.querySelector('[data-x]')?.addEventListener('click', (e) => { e.target.disabled = true; making.cancel?.(); });
-  box.querySelector('[data-report]')?.addEventListener('click', () => openReport($('stage')));   // the newest failure is this one
+function wireRunFoot(kept) {
+  const foot = $('stepFoot');
+  const on = (selector, handler) => foot.querySelectorAll(selector).forEach((b) => b.addEventListener('click', handler));
+  on('[data-x]', (e) => { e.target.disabled = true; making.cancel?.(); });
+  on('[data-report]', () => go('report'));   // the newest failure is this one
   // a lost helper: the same plan again there, or on this machine. Never started without this click.
-  box.querySelectorAll('[data-lost]').forEach((b) => b.addEventListener('click', () => {
-    const plan = { ...making.plan, runOn: b.dataset.lost === 'here' ? null : making.plan.runOn };
-    making = null;
-    startChain(plan);
-  }));
-  box.querySelector('[data-copy]')?.addEventListener('click', () => copyDetails(making.why, making.fullLog));
-  box.querySelector('[data-close]')?.addEventListener('click', () => { const keep = making.result; making = null; show(keep ?? current ?? assets[0] ?? null); });
+  on('[data-lost]', (e) => { const plan = { ...making.plan, runOn: e.target.dataset.lost === 'here' ? null : making.plan.runOn }; making = null; startChain(plan); });
+  on('[data-again]', () => { const { plan } = making; making = null; startChain(plan); });
+  on('[data-copy]', () => copyDetails(making.why, making.fullLog));
+  on('[data-close]', () => { making = null; drawRunCard(); if (kept) openAsset(kept, { replace: true }); else go('library', null, { replace: true }); });
 }
 
 /** The two buttons a run gets when it lost its helper, if this tab still holds the plan to run again. */
@@ -1085,44 +929,85 @@ function lostAsk(run) {
   return run.lostHelper && (run.plan.prompt || run.plan.file) ? lostHelperButtons(run.lostHelper, here) : '';
 }
 
+/** What changes from second to second, without redrawing the page under the reader. */
+function drawProgress() {
+  drawRunCard();
+  if (place !== 'making' || !making) return;
+  const line = runLine(making), panel = $('steps');
+  const bar = panel.querySelector('.bigbar span');
+  if (bar) { bar.style.width = `${line.percent ?? 0}%`; bar.classList.toggle('busy', line.percent == null); }
+  const message = panel.querySelector('.job-msg');
+  if (message) message.textContent = `${making.message || 'Starting…'} · ${line.time}`;
+  const log = panel.querySelector('.log');
+  if (log) {
+    const text = making.log || 'Nothing yet.';
+    if (log.textContent !== text) {
+      const kept = { scrollTop: log.scrollTop, clientHeight: log.clientHeight, scrollHeight: log.scrollHeight };
+      log.textContent = text;
+      log.scrollTop = logScroll(kept, log.scrollHeight);
+    }
+  }
+}
+
+/** The run on the rail, whatever screen you are on; and in the tab's title. */
+function drawRunCard() {
+  const card = $('runCard');
+  card.hidden = !making;
+  if (place !== 'asset') document.title = tabTitle(making);
+  if (!making) return;
+  const line = runLine(making);
+  card.className = `run-card${line.state === 'failed' ? ' bad' : line.state === 'finished' || line.state === 'cancelled' ? ' ok' : ''}`;
+  card.setAttribute('href', making.finished && making.result ? routeHash('asset', making.result.id) : '#making');
+  card.innerHTML = `<b>${esc(making.title)}</b><span class="what"><span>${esc(line.step)}</span><span class="num">${esc(line.time)}</span></span>
+    ${line.going ? `<span class="bigbar"><span class="${line.percent == null ? 'busy' : ''}" style="width:${line.percent ?? 0}%"></span></span>` : ''}`;
+}
+
 async function startChain(plan, attach = null) {
-  making = { plan, title: plan.description || plan.file?.name || 'New asset', done: [], current: null, made: {},
-    percent: null, message: '', log: '', stepStarted: Date.now(), failed: false, finished: false, why: '', shown: null };
+  const run = making = { plan, from: startedFrom(plan, assets, current), title: plan.description || plan.file?.name || 'New asset', done: [], current: null, made: {},
+    percent: null, message: '', log: '', stepStarted: Date.now(), failed: false, finished: false, why: '' };
   ctx.onBusy(true);
-  showMaking();
-  const timer = setInterval(() => { if (viewingMaking && !making?.failed && !making?.finished) drawProgress(); }, 1000);
+  createHandle?.setBusy(run.title);
+  shownKey = null;
+  if (attach && parseRoute(location.hash)) drawRunCard(); else go('making');   // a reloaded page stays where it was
+  const timer = setInterval(() => { if (running()) drawProgress(); }, 1000);
+  const redraw = () => { renderLibrary(); if (place === 'making' && making === run) showMaking(); else drawRunCard(); };
   const ui = {
     begin: () => {},
-    step: (step) => { Object.assign(making, { current: step, percent: null, message: '', log: '', stepStarted: Date.now(), stalled: false }); renderLibrary(); if (viewingMaking) showMaking(); },
-    cancelWith: (fn) => { making.cancel = fn; },
+    step: (step) => { Object.assign(run, { current: step, percent: null, message: '', log: '', stepStarted: Date.now(), stalled: false }); redraw(); },
+    cancelWith: (fn) => { run.cancel = fn; },
     progress: ({ event, percent, log, stalled }) => {
-      Object.assign(making, { percent, message: event.message || event.phase || 'Working…', log: readableLog(log, 80), fullLog: log, stalled });
-      if (viewingMaking) drawProgress();
+      const wasStalled = run.stalled;
+      Object.assign(run, { percent, message: event.message || event.phase || 'Working…', log: readableLog(log, 80), fullLog: log, stalled });
+      if (!!stalled !== !!wasStalled) redraw(); else drawProgress();
     },
-    done: (step, made, seconds) => { making.done.push(step); making.made = made; making.seconds = seconds || {}; renderLibrary(); if (viewingMaking) showMaking(); },
+    done: (step, made, seconds) => { run.done.push(step); run.made = made; run.seconds = seconds || {}; redraw(); },
     cancelled: (step) => {
       kitQueue.length = 0;   // cancelling one try stops the ones waiting after it
-      Object.assign(making, { current: stoppedStep(making.current, step, making.plan.steps), failed: true, cancelled: true, why: 'Cancelled. Everything finished before this step is kept.', log: '', fullLog: '' });
-      renderLibrary(); if (viewingMaking) showMaking();
+      Object.assign(run, { current: stoppedStep(run.current, step, run.plan.steps), failed: true, cancelled: true, why: 'Everything finished before this step is kept.', log: '', fullLog: '' });
+      redraw();
     },
     fail: (step, why, log, lostHelper = null) => {
-      Object.assign(making, { current: stoppedStep(making.current, step, making.plan.steps), failed: true, why, log: readableLog(log, 80), fullLog: log, lostHelper });
-      renderLibrary(); if (viewingMaking) showMaking();
+      Object.assign(run, { current: stoppedStep(run.current, step, run.plan.steps), failed: true, why, log: readableLog(log, 80), fullLog: log, lostHelper });
+      redraw();
     },
     finish: (mine) => {
-      making.finished = true;
-      making.result = assets.find(mine) ?? null;
-      if (plan.kit && making.result) void kitPost(`${plan.kit}/add`, { asset: making.result.id });
+      run.finished = true;
+      run.result = assets.find(mine) ?? null;
+      if (plan.kit && run.result) void kitPost(`${plan.kit}/add`, { asset: run.result.id });
       // land on the finished asset, playing its first move if it has one
-      if (viewingMaking && making.result) { playNext = making.plan.firstMove; const result = making.result; making = null; show(result); }
-      else renderLibrary();
+      if (place === 'making' && run.result) { making = null; drawRunCard(); shownKey = null; openAsset(run.result, { play: run.plan.firstMove, step: openingStep(run.result), replace: true }); renderLibrary(); }
+      else redraw();
     },
   };
+  // the asset holding this run's files, for "Open what is done" when it stops early
+  const holds = (asset) => ['picture', 'model', 'finished', 'rigged'].some((key) => run.made[key] && asset[key] === run.made[key]);
+  run.mine = holds;
   try {
-    await runChain(plan, { ui, attach, ctx: { url, reload: async () => { await refreshAssets(); } } });
+    await runChain(plan, { ui, attach, ctx: { url, reload: refreshAssets } });
   } finally {
     clearInterval(timer);
     ctx.onBusy(false);
+    createHandle?.setBusy(null);
     nextKitTry();
   }
 }
@@ -1130,100 +1015,47 @@ async function startChain(plan, attach = null) {
 // a run keeps going on the server after its tab closes: a reopened studio picks it back up
 async function runningChain() {
   try { return (await (await fetch('/api/chains')).json()).running ?? null; }
-  catch { return null; }  // an older server without runs: nothing to resume
+  catch { return null; }   // an older server without runs: nothing to resume
 }
 
-// open on a run still going, else on Create; the Library beside it holds the recent work
-async function boot() {
-  usageNotice(() => openAbout($('stage')));   // also sends the daily count, unless sharing is off
-  await loadTools();
-  await loadLibrary(null, { pick: false });
-  const running = await runningChain();
-  if (openingView(running) === 'running') {
-    if (!making) startChain({ steps: running.steps, description: running.title, firstMove: running.first_move, want: running.want }, running.id);
-  } else if (!showLinked()) openCreateSheet();
-}
-
-// an agent's "open in the studio" link: studio.html#asset=<id>
-function showLinked() {
-  const id = linkedAssetId(location.hash);
-  const asset = id && assets.find((a) => a.id === id);
-  if (!asset) return false;
-  show(asset);
-  return true;
-}
-window.addEventListener('hashchange', async () => {
-  if (linkedAssetId(location.hash) && !assets.some((a) => a.id === linkedAssetId(location.hash))) await refreshAssets();
-  showLinked();
-});
-
-// rename: click the title, type, Enter (Escape keeps the old name). Only the Library's label
-// changes; files keep their names.
-$('vTitle').title = 'Click to rename';
-$('vTitle').addEventListener('click', () => {
-  if (!current || viewingMaking || $('vTitle').querySelector('input')) return;
-  const asset = current;
-  const input = document.createElement('input');
-  input.className = 'rename';
-  input.value = asset.name;
-  input.maxLength = 80;
-  input.setAttribute('aria-label', 'Name');
-  $('vTitle').replaceChildren(input);
-  input.focus();
-  input.select();
-  let done = false;
-  const finish = async (save) => {
-    if (done) return;
-    done = true;
-    const name = input.value.trim();
-    $('vTitle').textContent = asset.name;
-    if (!save || name === asset.name) return;
-    try {
-      const response = await fetch(`/api/assets/${asset.id}/name`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
-      if (!response.ok) throw new Error((await response.json()).error);
-      await refreshAssets();
-      if (current?.id === asset.id) $('vTitle').textContent = current.name;
-    } catch { $('vTitle').textContent = asset.name; }
-  };
-  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') finish(true); if (e.key === 'Escape') finish(false); });
-  input.addEventListener('blur', () => finish(true));
-});
-
-// ------------------------------------------------------------------ Open a GLB
+// ------------------------------------------------------------------ Open a file
 // look at any GLB from this computer: view only, nothing is copied into the Library
-let openedUrl = null;
+let openedFile = null, openedUrl = null;
 
 function openFile(file) {
   if (!file) return;
-  closeSheet($('stage'));
+  openedFile = file;
+  shownKey = null;
+  go('file');
+}
+
+function showOpened() {
+  const file = openedFile, model = isModelFile(file.name);
+  showPlace('file');
   current = null;
-  viewingMaking = false;
-  $('progress').hidden = true;
-  renderLibrary();
-  $('hideBtn').hidden = true;
+  plainHead(file.name, model ? 'Opened from your computer. Not in your Library.' : '');
   setDownload(null);
-  $('sideKind').textContent = '';
-  $('vTitle').textContent = file.name;
-  if (!isModelFile(file.name)) {
-    $('vMeta').textContent = '';
-    $('steps').innerHTML = '';
-    viewer.setClips([]);
-    viewer.showEmpty('Only GLB files open here. To make a picture into 3D, use + Create.');
-    return;
-  }
-  $('vMeta').textContent = 'Opened from your computer · not in your Library';
-  $('steps').innerHTML = '<li class="hint opened-note">Just looking. To rig, animate or finish this model, use + Create and start from "3D model".</li>';
-  if (openedUrl) URL.revokeObjectURL(openedUrl);
-  openedUrl = URL.createObjectURL(file);
+  $('panel').dataset.step = 'file';
+  $('strip').innerHTML = '';
+  $('steps').innerHTML = `<header class="step-head"><h2>${model ? 'Just looking' : 'This will not open'}</h2></header><div class="body"><p>${model
+    ? 'Nothing was copied or saved. To rig it, give it moves or make it lighter, start something new from it.'
+    : 'Only GLB files open here. To make a picture into 3D, start from it in Create.'}</p></div>`;
+  $('stepFoot').innerHTML = '<button type="button" class="primary" data-usefile>Use it in Create</button>';
+  $('stepFoot').firstElementChild.addEventListener('click', () => openCreateSheet({ file }));
   viewer.setFacing(null);
   viewer.setClips([]);
+  if (shownKey === file) return;
+  shownKey = file;
+  if (!model) { viewer.showEmpty('Nothing to show.'); return; }
+  if (openedUrl) URL.revokeObjectURL(openedUrl);
+  openedUrl = URL.createObjectURL(file);
   viewer.load(openedUrl, { label: file.name, autoplay: true });
 }
 
 $('openBtn').addEventListener('click', () => $('openFile').click());
 $('openFile').addEventListener('change', (event) => { openFile(event.target.files[0]); event.target.value = ''; });
-// a file dropped anywhere opens in the viewer, instead of the browser downloading it.
-// Create's sheet takes its own drops first (and marks them handled).
+// a file dropped anywhere opens in the 3D view, instead of the browser downloading it.
+// Create and the canvas take their own drops first (and mark them handled).
 window.addEventListener('dragover', (event) => event.preventDefault());
 window.addEventListener('drop', (event) => {
   if (event.defaultPrevented) return;
@@ -1231,11 +1063,33 @@ window.addEventListener('drop', (event) => {
   openFile(event.dataTransfer?.files?.[0]);
 });
 
-$('guideBtn').addEventListener('click', () => openGuide($('stage')));
-$('activityBtn').addEventListener('click', () => openActivity($('stage')));
-$('newsBtn').addEventListener('click', () => openNews($('stage'), $('newsBtn')));
-refreshNews($('newsBtn'));   // the count only: the list opens when the person asks
-$('aboutBtn').addEventListener('click', () => openAbout($('stage')));
-$('reportBtn').addEventListener('click', () => openReport($('stage')));
+// ------------------------------------------------------------------ Help, colours, start
+const filterMenu = attachMenu($('filterBtn'), $('filterMenu'));
+const helpMenu = attachMenu($('helpBtn'), $('helpMenu'), { side: 'right', before: () => drawTheme(savedTheme()) });
+$('helpMenu').addEventListener('click', (event) => {
+  if (event.target.closest('a')) helpMenu.close();
+  const pick = event.target.closest('[data-theme-pick]');
+  if (pick) { drawTheme(setTheme(pick.dataset.themePick)); viewer.groundChanged(); }
+});
+function drawTheme(theme) {
+  document.querySelectorAll('[data-theme-pick]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themePick === theme)));
+}
+async function showNewsCount() {
+  await refreshNews($('newsBtn'));   // the count only: the list opens when the person asks
+  $('newsDot').hidden = $('newsBtn').querySelector('.news-count').hidden;
+}
+
+async function boot() {
+  usageNotice(() => go('about'));   // also sends the daily count, unless sharing is off
+  showNewsCount();
+  toolsReady = loadTools();
+  const asked = parseRoute(location.hash)?.place;
+  if (!asked || asked === 'library') showPlace('library');   // the frame at once; the cards when they come
+  const [chain] = await Promise.all([runningChain(), loadLibrary()]);
+  if (chain) startChain({ steps: chain.steps, description: chain.title, firstMove: chain.first_move, want: chain.want }, chain.id);
+  if ((asked || !chain) && (libraryReady || asked)) await route();
+  await toolsReady;
+  if (place === 'asset' && current) renderPanel(current);   // now that it is known what can run here
+}
 
 boot();

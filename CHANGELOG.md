@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   still ends in `.fbx`, with `_unreal` in its name. Plain **FBX** is still there. Agents set the
   box's `format` to `fbx_unreal`; on the command line it is `--unreal` after the FBX's name.
 - **Helper machine**: a second computer on your Wi-Fi that does jobs for this studio. The first
-  job it does is drawing a picture with FLUX.2 [klein]. On Setup & Status, switch on **Listen
+  job it does is drawing a picture with FLUX.2 [klein]. On Setup, switch on **Listen
   for helpers**, press **Add a helper**, and type the address and the one-time key it shows
   into `lab helper pair` on the other computer; then leave `lab helper` running there. Create's
   picture settings get **Run on**: This Mac, the helper's name, or Whichever is free. **Test**
@@ -62,25 +62,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `output/moves/`, each with its own licence record. No model runs and nothing is downloaded.
   The ready-made moves record the same licence as before. Agents: `import_move`, and
   `list_moves` shows both lists; terminal: `scripts/import_move.py`. See `docs/moves.md`.
-- **Sound** (beside + Create and Canvas): describe a sound effect, such as a footstep, a hit or
+- **Sound** (in the menu): describe a sound effect, such as a footstep, a hit or
   a door, and get four tries. Play each, see its wave, and **Keep** the one you like; kept
-  sounds show under **Library → Sounds** and play there. Pick a length up to 30 seconds and
+  sounds show under **Your sounds** on the same page and play there. Pick a length up to 30 seconds and
   what to leave out (music, voices, room echo). Each sound is trimmed, given click-free ends
   and saved as a one-channel 48 kHz WAV in `output/sounds/`, with its licence record beside it.
-- **Background loop** on the Sound sheet: rain, wind, an engine. It plays round and round
+- **Background loop** on the Sound page: rain, wind, an engine. It plays round and round
   with no click: the end is blended into the start. Pick a length from 4 to 30 seconds.
   Tries play round and round in the studio, and **Hear the join** plays just the end running
   into the start. A loop sits at an even, quiet volume (set by its average, not its loudest
   point), so it stays under your effects and voices. The WAV has the loop marked inside,
   the way samplers read it. Agents: `make_sound(kind="loop")`; terminal:
   `sound_generate.py --kind loop`. A loop has no variations.
-- **Voice** on the Sound sheet: type a line and hear it said. Pick **Clear and quick** (a
+- **Voice** on the Sound page: type a line and hear it said. Pick **Clear and quick** (a
   plain reading in about a second; English, 28 voices) or **With feeling** (shout, whisper,
   angry, sad, calm, excited, or your own words; nine voices, ten languages), then a voice.
   Several sentences become several lines, each with its own takes and **Make this line
   again**; **Save as one** joins the takes you picked, with short gaps. Lines come out level
   with each other, and a shout stays louder than a whisper. Numbers and signs are read out
-  for English ("$5" is "five dollars"). Kept lines show under **Library → Sounds**.
+  for English ("$5" is "five dollars"). Kept lines show under **Your sounds**.
 - Voices are the ones that come with the engines. There is no way to copy a person's voice:
   no upload, no recording, and a request that tries is refused. Each line's record names
   the voice and says it is not a copy.
@@ -92,14 +92,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `scripts/bootstrap_voice.py --engine kokoro|qwen`.
 - Agents: `list_voices`, `make_voice` and `join_voice_lines` make voice lines; `sound_status`
   follows and keeps them. See `docs/sound.md`.
-- **Music** on the Sound sheet: describe a tune (style, mood, instruments) and get two
+- **Music** on the Sound page: describe a tune (style, mood, instruments) and get two
   tries, from 10 seconds to 4 minutes, in stereo. It is instrumental unless you turn on
   **With singing** and write the words. **Plan the song first** (on) picks a tempo and a key
   before the tune is played; each try then says so ("91 beats a minute · C major").
   **Loops** makes a tune that plays round and round with no click, with the loop marked in
   the WAV; it is a blend at the join, not a cut on the bar line. Every tune sits at the same
   average volume. A tune ends when it is done, often a few seconds before the length
-  picked. Kept music shows under **Library → Sounds**. Music is made from words only: there
+  picked. Kept music shows under **Your sounds**. Music is made from words only: there
   is no way to give it a recording to copy, and its record says so.
 - Music engine: ACE-Step 1.5 (MIT, 10.1 GB in four parts: music model, song planner, text
   reader, sound decoder; Apple Silicon). A new card on Setup; nothing is downloaded until you
@@ -118,7 +118,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   order with no repeats. **Save the set** writes numbered files in one folder, ready for
   Unity, Godot or Roblox, with one licence record for them all. No model runs, so it takes
   about a second. Higher takes come out a little shorter and lower ones longer. Sets show
-  under **Library → Sounds**; each click plays a different take.
+  under **Your sounds**; each click plays a different take.
 - **Footsteps on this move**: a card under a character's move finds when each foot lands,
   shows the steps on a small timeline, and plays the move with a step sound at each one
   (**Play with sound**). Pick a kept sound or a set; a set never plays the same take twice
@@ -134,7 +134,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   join its kit. The kit opens as one row of steps per member, with **Redo** or **×2–×4** on any
   step to make more tries and pick the one the kit uses, and every split prop shown at once.
   Agents get `list_kits`, `make_kit` and `add_to_kit`. See `docs/kits.md`.
-- **Canvas** (beside + Create): lay the steps out as boxes, join them with lines, press Run.
+- **Canvas** (in the menu): lay the steps out as boxes, join them with lines, press Run.
   A plan can branch: one picture into two 3D engines, or a sheet of nine split into props that
   each get rigged. Each straight line of boxes runs as one ordinary run, in the Library as
   usual, and the run carries on with the tab closed. Boards are saved in `output/.graphs.json`.
@@ -188,7 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (an agent's, another tab's): what it is doing, for how long, with **Open it** and **Stop**.
   Asking for a second run names the canvas that is busy.
 - **Layers**: build a sound from a few parts made one at a time, for sounds that are two
-  or three things at once (a whoosh, then a thud). On the Sound sheet, **Build it from
+  or three things at once (a whoosh, then a thud). On the Sound page, **Build it from
   layers** splits your description into parts to edit; **Make** each one, or **+ Add a
   layer** from your own WAV or a sound you kept. Set **Starts at**, **Volume** and **Pitch**
   for each, **Play together**, then **Save as one sound**. It is a normal kept sound, with
@@ -198,6 +198,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Agents: `split_sound` and `make_layered_sound` do the same. See `docs/sound.md`.
 
 ### Changed
+- **The studio is rebuilt.** Same features, new layout. A menu on the left (at the bottom on a
+  phone) has the four places: **Library**, **Create**, **Sound** and **Canvas**, with Activity,
+  Setup and Help under them.
+  - **Library** is a full page of pictures: search, All / Characters / Props / Kits, and
+    **Filter** for the rest. It is what the studio opens on once you have made something.
+  - **Every asset has its own page**: the 3D view, and its steps in a row (Picture, 3D model,
+    Finish, Rig, Animate). Pick a step to see what it made and change it. The one orange button
+    at the bottom is the next thing to do. Versions sit beside the name; hide, delete and the
+    main star are in the **⋯** menu.
+  - **Create** is one page: what, from what, how far. The rest is folded, each fold saying what
+    is set. A run has its own page, and shows in the menu wherever you are.
+  - **Sound** is a page with tabs (Effect, Background loop, Music, Voice, Layers). Your sounds
+    are listed there, no longer in the Library.
+  - **Canvas** has one row of tools, and settings beside the board. On a phone, one finger moves
+    the board and two zoom it.
+  - **Kits** are a page with a row for each member. **Setup** has one row for each part, named by
+    what it does, with one button.
+  - **Light and dark**: follows your computer, or pick one in the Help menu.
+  - Every place has its own address, so Back, bookmarks and links work. Old links still open.
+  - Works on a phone, by keyboard alone, and with reduced motion switched on.
+- Engines have the same names on every screen: what it does, then which one it is ("Best detail ·
+  Pixal3D").
+- When a step fails or is stopped on an asset you already had, **Back to it** returns you there.
+- Setup & Status is now just **Setup**, on screen, in messages and in the docs.
 - A licence record no longer says where your files sit on your machine. It used to hold full
   paths, with your user name in them, and the record travels with the file. Now a file in the
   output folder is named from that folder (`exports/knight/knight.fbx`), and a file from anywhere

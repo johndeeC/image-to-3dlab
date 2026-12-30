@@ -1,10 +1,12 @@
-// Create: one sheet that asks "start from" and "I want", then a runner that carries one
-// thing through every step it needs, using the same job APIs as the Steps panel.
+// Create: one page that asks what you are making and what you start from, then a runner that
+// carries one thing through every step it needs, using the same job APIs as an asset's page.
 
 import { HAVES, WANTS, ALLOWED, STEP_LABELS, FULL_GUIDE, planFor, stopAfter, composePrompt, normalizePromptText, troubleFor } from './plan.js';
 import { plainError } from './jobs.js';
 import { openPromptGuide, isGuideLink } from './guide.js';
+import { engineNote, engineShort, engineTitle, pictureShort, pictureTitle } from './canvas-settings.js';
 import { runOnField, runOnChoice, runOnNote, pictureEngineFor } from './helpers.js';
+import { icon } from './html.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const PICTURE_TYPES = /\.(png|jpe?g|webp)$/i;
@@ -106,10 +108,27 @@ export function detailStates(details) {
   return Object.fromEntries([...details].map((detail) => [detail.dataset.detail, detail.open]));
 }
 
-/** Show the Create sheet over the viewer. `onStart(plan)` runs it. */
-export function openCreate({ stage, recipes, engines, presets, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', prefill = null, onStart, onSourceChange = null }) {
+const WANT_ORDER = [['character', 'character'], ['prop', 'prop'], ['set', 'library'], ['picture', 'picture']];
+
+/** What the closed "More choices" rows say, so nothing has to be opened to know what will run. */
+export function choicesSummary(state, active, { move = '', engine = '', picture = '' } = {}) {
+  const height = state.height ?? (state.want === 'character' ? '1.8' : '');
+  return {
+    look: [state.want === 'character' && state.have !== 'model' && active.includes('finished') ? (state.hero && state.engine === 'pixal3d' ? 'Hero face' : 'Quick face') : '',
+      active.includes('finished') && state.want !== 'set' ? (height ? `${height} m tall` : 'its own size') : '',
+      active.includes('animated') ? move : ''].filter(Boolean).join(' · '),
+    picture: [picture, `${state.pic.size} px`, `${state.pic.steps} steps`].filter(Boolean).join(' · '),
+    model: [engine, state.backFile ? 'your front and back' : active.includes('back') ? 'front and back' : '', state.keep ? 'keep everything' : ''].filter(Boolean).join(' · '),
+  };
+}
+
+/** Put the Create page in its place. `onStart(plan)` runs it; `onPickLibrary()` offers the
+ *  pictures you already have. */
+export function openCreate({ stage, recipes, engines, presets, frontBack = null, pictureEngines = [], helpers = [], here = 'This Mac', prefill = null, onStart, onSourceChange = null, onPickLibrary = null }) {
   const sheet = document.createElement('div');
-  sheet.className = 'sheet';
+  sheet.className = 'sheet create';
+  const scroller = () => sheet.querySelector('.scroll') || sheet;
+  let busyWith = null;   // the title of a run already going: the studio makes one thing at a time
   stage.appendChild(sheet);
   let textResize = null;
   let firstRender = true;
@@ -129,8 +148,9 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
   if (prefill?.text) Object.assign(state, { text: prefill.text, useRecipe: !!prefill.useRecipe, want: prefill.want || state.want });
   const retryPicture = retryPictureSettings(prefill?.pictureSettings);
   if (retryPicture) Object.assign(state.pic, retryPicture);
-  // paste a picture (Ctrl+V) anywhere while the sheet is open; text pastes are left alone
+  // paste a picture (Ctrl+V) anywhere while Create is on screen; text pastes are left alone
   const onPaste = (e) => {
+    if (sheet.closest('[hidden]')) return;
     const picture = pastedPicture(e.clipboardData);
     if (!picture) return;
     e.preventDefault();
@@ -157,7 +177,7 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
   const close = () => { sheet.onSheetClose(); sheet.remove(); };
 
   const render = () => {
-    const scrollTop = sheet.scrollTop;
+    const scrollTop = scroller().scrollTop;
     Object.assign(state.details, detailStates(sheet.querySelectorAll('details[data-detail]')));
     textResize?.disconnect();
     textResize = null;
@@ -177,43 +197,62 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
       <input type="file" data-backfile hidden accept=".png,.jpg,.jpeg,.webp">` : '';
     const tipKey = state.have === 'idea' ? state.want : state.have === 'picture' ? 'upload' : null;
     const recipe = recipes?.goals?.[state.want];
-    const quick = [['character', 'idea', 'Make a character'], ['prop', 'idea', 'Make props'], ['picture', 'idea', 'Make a picture'], ['character', 'model', 'Rig and animate my model']];
+    const tips = tipKey ? recipes?.goals?.[tipKey] : null;
     const source = state.have === 'idea'
-      ? `<label class="field">Describe it<textarea data-k="text" rows="3" placeholder="${state.want === 'character' ? 'A stylised orc blacksmith with short tusks, a braided beard and heavy boots' : state.want === 'picture' ? 'Concept art of an orc blacksmith at a glowing forge' : 'A weathered wooden tavern barrel with iron bands'}">${esc(state.text)}</textarea></label>
+      ? `<label class="field"><span class="vh">Describe it</span><textarea data-k="text" rows="3" placeholder="${state.want === 'character' ? 'A stylised orc blacksmith with short tusks, a braided beard and heavy boots' : state.want === 'picture' ? 'Concept art of an orc blacksmith at a glowing forge' : 'A weathered wooden tavern barrel with iron bands'}">${esc(state.text)}</textarea></label>
          ${recipe?.wording ? `<label class="check addline"><input type="checkbox" data-k="recipe" ${state.useRecipe ? 'checked' : ''}><span><b>We add:</b> ${esc(recipe.wording)}</span></label>` : ''}
          <div class="warnings" aria-live="polite"></div>`
-      : `<div class="drop" data-drop tabindex="0" role="button">${sourceDropContent()}</div>`;
-    sheet.innerHTML = `<form class="sheet-card" novalidate>
-      <div class="sheet-top"><h2>What should we <span>make?</span></h2><button type="button" class="ghost" data-close>Cancel</button></div>
-      <div class="quick">${quick.map(([w, h, t]) => `<button type="button" class="qs${w === state.want && h === state.have ? ' on' : ''}" data-w="${w}" data-h="${h}">${t}</button>`).join('')}</div>
-      <div class="q"><span class="qn">1</span><b>Start from</b>${tipKey ? `<button type="button" class="tipsbtn" data-tips aria-expanded="${state.tips}">Tips for best results</button>` : ''}</div>
-      ${tipKey && state.tips ? `<div class="tipsbox"><b>${esc(recipes?.goals?.[tipKey]?.label || '')}</b><ul>${(recipes?.goals?.[tipKey]?.tips || []).map((t) => `<li>${t}</li>`).join('')}</ul><p class="meta"><a href="${FULL_GUIDE}" target="_blank" rel="noopener">The full step-by-step guide</a></p></div>` : ''}
-      <div class="seg haves">${Object.entries(HAVES).map(([k, v]) => `<button type="button" aria-pressed="${k === state.have}" data-have="${k}">${v}</button>`).join('')}</div>
-      ${source}
-      ${back}
-      <input type="file" data-file hidden accept="${state.have === 'model' ? '.glb' : '.png,.jpg,.jpeg,.webp'}">
-      <div class="q"><span class="qn">2</span><b>I want</b></div>
-      <div class="wants">${Object.entries(WANTS).map(([k, v]) => { const ok = ALLOWED[state.have][k]; return `<button type="button" class="kind${ok === true ? '' : ' off'}" data-want="${k}" aria-pressed="${k === state.want}" ${ok === true ? '' : `disabled data-tip="${esc(ok)}"`}><b>${v.label}</b><small>${v.hint}</small></button>`; }).join('')}</div>
-      <div class="q"><span class="qn">3</span><b>Steps</b><span class="hint">click a step to stop there</span></div>
-      <div class="path">${plan.map((s, i) => `${i ? '<span class="arr">→</span>' : ''}<button type="button" class="pstep${active.includes(s) ? '' : ' skip'}" data-stop="${s}">${STEP_LABELS[s]}</button>`).join('')}</div>
-      ${heroChoice(state, active, pixal)}
-      ${active.includes('finished') && state.want === 'prop' ? `<label class="check"><input type="checkbox" data-k="upright" ${state.upright ? 'checked' : ''}><span>Stand upright <span class="hint">Straightens a prop that leans because the picture was taken from above. Turn off if it is meant to lean.</span></span></label>` : ''}
-      ${active.includes('finished') && state.want !== 'set' ? `<label class="field">Height (m) <span class="hint">Leave blank to keep the model's size.</span><input type="number" data-k="height" min="0.01" max="100" step="0.01" value="${esc(state.height ?? (state.want === 'character' ? '1.8' : ''))}"></label>` : ''}
-      ${active.includes('animated') ? `<label class="field">First move<select data-k="move">${presets.filter((p) => !p.take).map((p) => `<option value="${esc(p.id)}" ${p.id === state.firstMove ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>` : ''}
-      ${active.includes('picture') ? `<details class="adv" data-detail="picture" ${state.details.picture ? 'open' : ''}><summary>Advanced: picture settings</summary>
-        <div class="picset">
+      : `<div class="drop" data-drop tabindex="0" role="button">${sourceDropContent()}</div>
+         ${state.have === 'picture' && onPickLibrary ? '<button type="button" class="ghost" data-fromlibrary>Pick one from your Library</button>' : ''}`;
+    const says = choicesSummary(state, active, { move: presets.find((p) => p.id === state.firstMove)?.label, engine: engineShort(state.engine, engines.find((e) => e.id === state.engine)?.label), picture: picEngine() ? pictureShort(state.picEngine, picEngine().label) : '' });
+    const look = [heroChoice(state, active, pixal),
+      active.includes('finished') && state.want === 'prop' ? `<label class="check"><input type="checkbox" data-k="upright" ${state.upright ? 'checked' : ''}><span>Stand upright <span class="hint">Straightens a prop that leans because the picture was taken from above. Turn off if it is meant to lean.</span></span></label>` : '',
+      active.includes('finished') && state.want !== 'set' ? `<label class="field">Height (m)<input type="number" data-k="height" min="0.01" max="100" step="0.01" value="${esc(state.height ?? (state.want === 'character' ? '1.8' : ''))}"><span class="hint">Leave blank to keep the model's size.</span></label>` : '',
+      active.includes('animated') ? `<label class="field">First move<select data-k="move">${presets.filter((p) => !p.take).map((p) => `<option value="${esc(p.id)}" ${p.id === state.firstMove ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>` : ''].join('');
+    const fold = (id, title, said, body) => `<details class="adv" data-detail="${id}" ${state.details[id] ? 'open' : ''}><summary>${title} <small>${esc(said)}</small></summary>${body}</details>`;
+    const choices = [
+      look ? fold('look', state.want === 'character' ? 'Face, height and move' : 'Size', says.look, look) : '',
+      active.includes('picture') ? fold('picture', 'Picture', says.picture, `<div class="picset">
           ${runOnField(helpers, runOnChoice(helpers, state.runOn), here)}
-          ${installedPictures.length > 1 ? `<label class="field">Picture engine<select data-k="picengine">${installedPictures.map((e) => `<option value="${esc(e.id)}" ${e.id === state.picEngine ? 'selected' : ''}>${esc(e.label)}${e.suggested ? ' · suggested for this machine' : ''} · ${esc(e.license?.name || '')}</option>`).join('')}</select></label>` : ''}
+          ${installedPictures.length > 1 ? `<label class="field">Picture engine<select data-k="picengine">${installedPictures.map((e) => `<option value="${esc(e.id)}" ${e.id === state.picEngine ? 'selected' : ''}>${esc(pictureTitle(e.id, e.label))}${e.suggested ? ' · suggested for this machine' : ''}</option>`).join('')}</select><span class="hint">${esc(engineNote('picture_engine', state.picEngine))} Licence: ${esc(picEngine()?.license?.name || 'not known')}.</span></label>` : ''}
           <label class="field">Size<select data-pic="size">${[[512, '512 (fastest)'], [768, '768'], [1024, '1024 (best detail, slowest)']].map(([v, t]) => [v, v === (picEngine()?.defaults?.width || 1024) ? `${t} · recommended` : t]).map(([v, t]) => `<option value="${v}" ${v === state.pic.size ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
           <label class="field">Steps<input type="number" data-pic="steps" min="1" max="50" value="${state.pic.steps}"><span class="hint">Each extra step adds the same time again.</span></label>
-          <label class="check"><input type="checkbox" data-pic="newEachTime" ${state.pic.newEachTime ? 'checked' : ''}><span>New picture each time <span class="hint">untick to reuse a seed and get the same picture back</span></span></label>
-          ${state.pic.newEachTime ? '' : `<label class="field">Seed<input type="number" data-pic="seed" step="1" value="${state.pic.seed}"></label>`}
-        </div></details>` : ''}
-      ${active.includes('model') ? `<details class="adv" data-detail="model" ${state.details.model ? 'open' : ''}><summary>Advanced: 3D model</summary>${engines.length > 1 ? `<label class="field">Engine<select data-k="engine">${engines.map((e, i) => `<option value="${esc(e.id)}" ${e.id === state.engine ? 'selected' : ''}>${i ? '' : 'Best quality: '}${esc(e.label)}</option>`).join('')}</select></label>` : ''}${pixal && state.want !== 'set' && !state.backFile ? (frontBack?.ready ? `<label class="check"><input type="checkbox" data-k="frontback" ${state.frontBack ? 'checked' : ''}><span>Front + back <span class="hint">draws the back too, so the sides and back match your picture instead of being guessed. A few minutes more on a Mac, under a minute on a Linux GPU.</span></span></label>` : frontBack?.hint ? `<p class="hint">Front + back is off. ${esc(frontBack.hint)}</p>` : '') : ''}<label class="check"><input type="checkbox" data-k="keep" ${state.keep ? 'checked' : ''}><span>Keep everything <span class="hint">textures, in-between meshes and resume files, for digging into a bad result. Takes a lot more disk.</span></span></label></details>` : ''}
-      <p class="error" data-error hidden></p>
-      <div class="row end"><span class="hint">${active.length} step${active.length === 1 ? '' : 's'}${active.includes('picture') ? ` · the picture uses ${esc(picEngine()?.label || 'the picture engine')}, ${esc(runOnNote(helpers, state.runOn))}` : ''}</span><button type="submit" class="primary">Make it</button></div>
+          <label class="check"><input type="checkbox" data-pic="newEachTime" ${state.pic.newEachTime ? 'checked' : ''}><span>New picture each time <span class="hint">Untick to reuse a number and get the same picture back.</span></span></label>
+          ${state.pic.newEachTime ? '' : `<label class="field">Seed<input type="number" data-pic="seed" step="1" value="${state.pic.seed}"><span class="hint">The same number and words give the same picture.</span></label>`}
+        </div>`) : '',
+      active.includes('model') ? fold('model', '3D model', says.model, `${engines.length > 1 ? `<label class="field">Engine<select data-k="engine">${engines.map((e) => `<option value="${esc(e.id)}" ${e.id === state.engine ? 'selected' : ''}>${esc(engineTitle(e.id, e.label))}</option>`).join('')}</select><span class="hint">${esc(engineNote('engine', state.engine))}</span></label>` : ''}${pixal && state.want !== 'set' && !state.backFile ? (frontBack?.ready ? `<label class="check"><input type="checkbox" data-k="frontback" ${state.frontBack ? 'checked' : ''}><span>Front and back <span class="hint">Draws the back too, so the sides and back match your picture instead of being guessed. A few minutes more on a Mac, under a minute on a Linux GPU.</span></span></label>` : frontBack?.hint ? `<p class="hint">Front and back is off. ${esc(frontBack.hint)}</p>` : '') : ''}<label class="check"><input type="checkbox" data-k="keep" ${state.keep ? 'checked' : ''}><span>Keep everything <span class="hint">Textures, in-between meshes and resume files, for digging into a bad result. Takes a lot more disk.</span></span></label>`) : '',
+    ].join('');
+    const blocked = active.includes('model') && !engines.length ? 'No 3D engine is installed yet.' : active.includes('picture') && !installedPictures.length && pictureEngines.length ? 'No picture engine is installed yet.' : '';
+    sheet.innerHTML = `<form novalidate>
+      <header class="place-head"><h1>Create</h1><span class="grow"></span>${tips ? `<button type="button" class="ghost tipsbtn" data-tips aria-expanded="${state.tips}">Tips</button>` : ''}</header>
+      <div class="scroll"><div class="create-cols${state.tips ? ' tips-open' : ''}"><div class="create-main">
+        <section><h2>What are you making?</h2>
+          <div class="wants">${WANT_ORDER.map(([k, art]) => `<button type="button" class="kind" data-want="${k}" aria-pressed="${k === state.want}">${icon(art)}<b>${WANTS[k].label}</b><small>${WANTS[k].hint}</small></button>`).join('')}</div></section>
+        <section><h2>Start from</h2>
+          <div class="seg haves">${Object.entries(HAVES).map(([k, v]) => { const ok = ALLOWED[k][state.want]; return `<button type="button" aria-pressed="${k === state.have}" data-have="${k}"${ok === true ? '' : ` disabled title="${esc(ok)}"`}>${v}</button>`; }).join('')}</div>
+          ${source}
+          ${back}
+          <input type="file" data-file hidden accept="${state.have === 'model' ? '.glb' : '.png,.jpg,.jpeg,.webp'}"></section>
+        ${plan.length > 1 ? `<section><h2>How far?</h2><p class="hint">Pick a step to stop there. You can carry on from it later.</p>
+          <ol class="path">${plan.map((s) => `<li><button type="button" class="pstep${active.includes(s) ? '' : ' skip'}" data-stop="${s}" aria-pressed="${s === active.at(-1)}">${STEP_LABELS[s]}</button></li>`).join('')}</ol></section>` : ''}
+        ${choices ? `<section class="choices"><h2>More choices</h2>${choices}</section>` : ''}
+      </div>
+      ${tips ? `<div class="tipsbox"><h3>${esc(tips.label || 'Tips')}</h3><ul>${(tips.tips || []).map((t) => `<li>${t}</li>`).join('')}</ul><p><a href="${FULL_GUIDE}" target="_blank" rel="noopener">The full step-by-step guide</a></p></div>` : ''}</div></div>
+      <footer class="place-foot"><div class="grow"><p class="error" data-error role="alert" hidden></p>
+        <p class="hint" data-foot-note>${blocked ? `${blocked} <a href="./setup.html">Open Setup</a> to add one.` : `${active.length} step${active.length === 1 ? '' : 's'}${active.includes('picture') ? `. The picture is drawn ${esc(runOnNote(helpers, state.runOn))}.` : ''}`}</p></div>
+        <button type="submit" class="primary" ${blocked ? 'disabled' : ''}>Make it</button></footer>
     </form>`;
+    state.blocked = !!blocked;
     wire(active, scrollTop);
+    showBusy();
+  };
+
+  // one thing at a time: while something else is being made, say so and hold the button
+  const showBusy = () => {
+    const note = sheet.querySelector('[data-foot-note]'), go = sheet.querySelector('[type="submit"]');
+    if (!note || !go || !busyWith) return;
+    note.textContent = `“${busyWith}” is being made. One thing at a time: you can start this when it is done.`;
+    go.disabled = true;
   };
 
   const sourceDropContent = () => state.file
@@ -250,11 +289,15 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
   // scrollTop is where render found the sheet, put back once the new contents are wired
   function wire(active, scrollTop) {
     const q = (sel) => sheet.querySelector(sel);
-    q('[data-close]').onclick = close;
     sheet.querySelectorAll('[data-have]').forEach((b) => b.onclick = () => { state.have = b.dataset.have; setFile(null); state.stop = null; render(); });
-    sheet.querySelectorAll('[data-want]').forEach((b) => b.onclick = () => { state.want = b.dataset.want; state.stop = null; render(); });
+    sheet.querySelectorAll('[data-want]').forEach((b) => b.onclick = () => {
+      state.want = b.dataset.want; state.stop = null;
+      if (ALLOWED[state.have][state.want] !== true) { state.have = 'idea'; setFile(null); }   // a picture cannot start from a picture
+      render();
+      sheet.querySelector(`[data-want="${state.want}"]`)?.focus({ preventScroll: true });
+    });
     sheet.querySelectorAll('[data-stop]').forEach((b) => b.onclick = () => { state.stop = state.stop === b.dataset.stop ? null : b.dataset.stop; render(); });
-    sheet.querySelectorAll('.qs').forEach((b) => b.onclick = () => { state.want = b.dataset.w; state.have = b.dataset.h; setFile(null); state.stop = null; render(); });
+    q('[data-fromlibrary]')?.addEventListener('click', () => onPickLibrary());
     q('[data-tips]')?.addEventListener('click', () => { state.tips = !state.tips; render(); });
     // the tips' "picture guide" link opens here, over Create, instead of on GitHub
     q('.tipsbox')?.addEventListener('click', (e) => {
@@ -298,10 +341,10 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
       state.pic[key] = el.type === 'checkbox' ? el.checked : Number(el.value);
       if (key === 'size' || key === 'steps') state.pic.touched = true;
       if (key === 'newEachTime') {
-        const scrollTop = sheet.scrollTop;
-        rerenderKeepingScroll(sheet, render);
+        const scrollTop = scroller().scrollTop;
+        render();
         sheet.querySelector('[data-pic="newEachTime"]').focus({ preventScroll: true });
-        sheet.scrollTop = scrollTop;
+        scroller().scrollTop = scrollTop;
       }  // show or hide the seed box
     }));
     const picker = q('[data-file]'), drop = q('[data-drop]');
@@ -341,17 +384,18 @@ export function openCreate({ stage, recipes, engines, presets, frontBack = null,
           ...((state.height ?? (state.want === 'character' ? '1.8' : '')) !== '' && state.want !== 'set'
             ? { height_m: Number(state.height ?? '1.8') } : {}) } });
     };
-    if (firstRender) text?.focus();
-    if (!firstRender) sheet.scrollTop = scrollTop;
+    if (firstRender && globalThis.matchMedia?.('(pointer: fine)').matches) text?.focus();   // a phone would throw its keyboard up
+    if (!firstRender) scroller().scrollTop = scrollTop;
     firstRender = false;
   }
 
   // drop a file anywhere on the sheet
   sheet.addEventListener('dragover', (e) => e.preventDefault());
   sheet.addEventListener('drop', (e) => { e.preventDefault(); takeFile(e.dataTransfer.files[0]); });
-  sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  render();
+  if (prefill?.file) takeFile(prefill.file); else render();
   return {
+    /** Another run started (its title) or ended (null). */
+    setBusy: (title) => { busyWith = title; if (title) showBusy(); else if (sheet.isConnected !== false) render(); },
     canUseLibraryPicture: () => state.have === 'picture' && sheet.isConnected !== false,
     sourceRevision: () => sourceRevision,
     isSourceCurrent: (revision) => sourceRevision === revision && sheet.isConnected !== false,
@@ -413,10 +457,9 @@ export function heroWanted(state, active, pixal) {
 /** Create's Quick / Hero face choice, for characters whose plan reaches Finish. */
 export function heroChoice(state, active, pixal) {
   if (state.want !== 'character' || state.have === 'model' || !active.includes('finished')) return '';
-  const off = pixal ? '' : ' disabled data-tip="Hero face needs Pixal3D as the 3D engine (Advanced: 3D model)."';
+  const off = pixal ? '' : ' disabled title="Hero face needs Pixal3D as the 3D engine (3D model, below)."';
   const hero = state.hero && pixal;
-  return `<div class="q"><span class="qn">4</span><b>Face</b></div>
-      <div class="wants faces">
+  return `<div class="wants faces" role="group" aria-label="Face">
         <button type="button" class="kind" data-face="quick" aria-pressed="${!hero}"><b>Quick</b><small>The usual Finish. Fine for most characters, and props.</small></button>
         <button type="button" class="kind${pixal ? '' : ' off'}" data-face="hero" aria-pressed="${hero}"${off}><b>Hero face</b><small>Builds the head again from a close, sharper crop: real eyelids instead of goggle eyes. Takes longer.</small></button>
       </div>`;

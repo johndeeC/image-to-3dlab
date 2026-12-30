@@ -18,9 +18,9 @@ async function sendFile(path, fields) {
 }
 
 /**
- * Open the Layers screen over the viewer. Give `description` to start from the split helper,
+ * Draw Layers in `stage` (a tab of sound-place.js). Give `description` to start from the split helper,
  * or `sound` ({ id, name }) to open a kept sound that was built from layers. Neither: one
- * empty layer. `on.saved()` tells the page a sound joined the Library; `on.back()` goes back to the Sound sheet.
+ * empty layer. `on.saved()` tells the place a sound was saved.
  */
 export function openLayersPane({ stage, description = '', sound = null, on = {} }) {
   stage.querySelector('.sheet')?.onSheetClose?.();
@@ -68,15 +68,15 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
         <b>${esc(item.layer ? item.label : item.describe || 'New layer')}</b>
         <small class="meta">${esc(layerSourceLine(item))}${item.layer ? ` · ${esc(lengthText(item.seconds))}` : ''}</small>
         ${item.where ? `<small class="meta">Where it's from: ${esc(item.where)}</small>` : ''}
-        <button type="button" class="link" data-remove="${item.key}">Remove</button></div>`;
+        <button type="button" class="linkish" data-remove="${item.key}">Remove</button></div>`;
     if (!item.layer) {
       const blocked = !defaults.installed || !!making;
       return `<li class="layer-row todo" data-row="${item.key}">${head}
         <div class="layer-make"><label class="field"><span>Describe it</span>
             <textarea data-describe="${item.key}" rows="2" maxlength="${defaults.limits.max_prompt}" placeholder="One thing happening. Arrow thudding into wood, one hit, dry">${esc(item.describe)}</textarea></label>
           <div class="row"><label class="tries-pick">Tries <select data-count="${item.key}">${[1, 2, 3, 4].filter((n) => n <= defaults.limits.tries).map((n) => `<option value="${n}" ${n === item.count ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-            <button type="button" class="primary small" data-make="${item.key}" ${blocked ? 'disabled' : ''} data-tip="Makes this layer on its own. About a minute a try.">Make</button>
-            ${defaults.installed ? '' : '<a class="link" href="./setup.html">The sound engine is not installed. Open Setup</a>'}</div>
+            <button type="button" class="ghost small" data-make="${item.key}" ${blocked ? 'disabled' : ''} data-tip="Makes this layer on its own. About a minute a try.">Make</button>
+            ${defaults.installed ? '' : '<a class="linkish" href="./setup.html">The sound engine is not installed. Open Setup</a>'}</div>
           ${triesHtml(item)}</div></li>`;
     }
     return `<li class="layer-row" data-row="${item.key}">${head}
@@ -92,10 +92,10 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
     }
     const choice = licenceChoice(options, own.licence);
     const singles = kept.filter((item) => item.kind !== 'sound_set');
-    return `<div class="layer-add open"><div class="kinds" role="group" aria-label="Add a layer">
-        <button type="button" class="kind" data-add="describe" aria-pressed="false">Describe it</button>
-        <button type="button" class="kind" data-add="file" aria-pressed="${adding === 'file'}">Use my own file</button>
-        <button type="button" class="kind" data-add="kept" aria-pressed="${adding === 'kept'}">From my Library</button></div>
+    return `<div class="layer-add open"><div class="seg" role="group" aria-label="Add a layer">
+        <button type="button" data-add="describe" aria-pressed="false">Describe it</button>
+        <button type="button" data-add="file" aria-pressed="${adding === 'file'}">Use my own file</button>
+        <button type="button" data-add="kept" aria-pressed="${adding === 'kept'}">From my sounds</button></div>
       ${adding === 'file' ? `<div class="layer-own">
         <label class="field"><span>Your file</span><input type="file" data-file accept=".wav,audio/wav">
           <small class="hint">A WAV up to ${options.upload_mb} MB and ${options.max_file_seconds} seconds.</small></label>
@@ -103,9 +103,9 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
           <small class="hint" data-licence-hint>${esc(choice.hint)}</small></label>
         <label class="field"><span>Where it's from</span><input type="url" data-link placeholder="https://" value="${esc(own.link)}">
           <small class="hint">The page you got it from, so its licence can be checked later.</small></label>
-        <div class="row"><button type="button" class="primary small" data-add-file>Add this file</button><button type="button" class="ghost small" data-add-cancel>Cancel</button></div></div>` : ''}
+        <div class="row"><button type="button" class="ghost small" data-add-file>Add this file</button><button type="button" class="ghost small" data-add-cancel>Cancel</button></div></div>` : ''}
       ${adding === 'kept' ? `<div class="layer-own">${singles.length ? `<label class="field"><span>A sound you kept</span><select data-kept>${singles.map((item) => `<option value="${esc(item.id)}">${esc(item.name)} · ${esc(lengthText(item.seconds))}</option>`).join('')}</select></label>
-        <div class="row"><button type="button" class="primary small" data-add-kept>Add it</button><button type="button" class="ghost small" data-add-cancel>Cancel</button></div>`
+        <div class="row"><button type="button" class="ghost small" data-add-kept>Add it</button><button type="button" class="ghost small" data-add-cancel>Cancel</button></div>`
         : '<p class="hint">No kept sounds yet.</p><button type="button" class="ghost small" data-add-cancel>Cancel</button>'}</div>` : ''}</div>`;
   };
 
@@ -114,10 +114,9 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
     const lanes = timeline(rows), licence = finishedLicence(rows, mix), together = mix && player.playing === mix.url;
     const waiting = notMadeCount(rows), title = layersTitle(name, rows), cut = title.lastIndexOf(' · ');
     el.innerHTML = `<div class="layers-card">
-      <div class="sheet-top"><div><button type="button" class="link" data-back>← Sound</button><h2>${esc(title.slice(0, cut))} <span>${esc(title.slice(cut + 1))}</span></h2></div>
+      <div class="sheet-top"><h2>${esc(title.slice(0, cut))} <span class="meta">${esc(title.slice(cut + 3))}</span></h2>
         <div class="row"><button type="button" class="ghost game" data-together aria-pressed="${!!together}" ${busy ? 'disabled' : ''}>${together ? STOP : PLAY} ${together ? 'Stop' : 'Play together'}</button>
-          <button type="button" class="primary" data-save ${busy || saved ? 'disabled' : ''}>${saved ? 'Saved' : 'Save as one sound'}</button>
-          <button type="button" class="ghost" data-close>Close</button></div></div>
+          <button type="button" class="primary" data-save ${busy || saved ? 'disabled' : ''}>${saved ? 'Saved' : 'Save as one sound'}</button></div></div>
       <p class="sound-note" data-note role="status" aria-live="polite">${esc(note)}</p>
       <label class="field layers-name"><span>Name</span><input type="text" data-name maxlength="60" placeholder="Arrow hit" value="${esc(name)}"></label>
       <div class="layer-ruler" aria-hidden="true">${lanes.marks.map((mark) => `<i style="left:${mark.at.toFixed(2)}%">${esc(mark.label)}</i>`).join('')}</div>
@@ -161,7 +160,7 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
       if (!made) return;
       saved = made;
       const left = notMadeCount(rows);
-      say(`Saved. Find it in your Library, under Sounds.${left ? ` ${left} layer${left === 1 ? ' was' : 's were'} not made, so left out.` : ''}`);
+      say(`Saved. It is in your sounds.${left ? ` ${left} layer${left === 1 ? ' was' : 's were'} not made, so left out.` : ''}`);
       on.saved?.();
     } finally {
       busy = false;
@@ -209,7 +208,6 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
   }
 
   const shut = () => { open = false; clearTimeout(timer); player.dispose(); };
-  const close = () => { shut(); el.remove(); };
   el.onSheetClose = shut;
 
   el.addEventListener('click', async (event) => {
@@ -217,9 +215,7 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
     if (!t || !options) return;
     const d = t.dataset;
     try {
-      if (d.close !== undefined) close();
-      else if (d.back !== undefined) { close(); on.back?.(); }
-      else if (d.together !== undefined) await playTogether();
+      if (d.together !== undefined) await playTogether();
       else if (d.save !== undefined) await save();
       else if (d.play) await player.toggle(d.play);
       else if (d.make) await make(d.make);
@@ -233,7 +229,11 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
         changed();
         draw();
       } else if (d.add === 'describe') { rows.push(newLayer()); adding = null; draw(); el.querySelector('.layer-row.todo:last-child textarea')?.focus(); }
-      else if (d.add) { adding = d.add; draw(); }
+      else if (d.add) {
+        adding = d.add;
+        if (adding === 'kept') kept = (await getJson('/api/sound/kept')).sounds || [];   // another tab may have kept one since
+        draw();
+      }
       else if (d.addCancel !== undefined) { adding = null; draw(); }
       else if (d.addFile !== undefined) {
         const file = el.querySelector('[data-file]').files[0];
@@ -273,7 +273,6 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
     else if (t.matches('[data-licence]')) { own.licence = t.value; el.querySelector('[data-licence-hint]').textContent = licenceChoice(options, own.licence).hint; }
     else if (t.matches('[data-set]')) draw();
   });
-  el.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
 
   (async () => {
     try {
@@ -291,8 +290,7 @@ export function openLayersPane({ stage, description = '', sound = null, on = {} 
       } else rows = [newLayer()];
       if (open) draw();
     } catch (error) {
-      el.innerHTML = `<div class="layers-card"><div class="sheet-top"><h2>Layers</h2><button type="button" class="ghost" data-close>Close</button></div><p class="hint">${esc(error.message)}</p></div>`;
-      el.querySelector('[data-close]').addEventListener('click', close);
+      el.innerHTML = `<div class="layers-card"><div class="badbox" role="alert">${esc(error.message)}</div></div>`;
     }
   })();
 

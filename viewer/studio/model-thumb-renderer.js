@@ -2,14 +2,14 @@
 //
 // Kept apart from model-thumbs.js so the planning, caching and queueing can be tested under
 // Node without WebGL. Everything a render allocates (geometry, materials, textures) is
-// disposed straight after the frame; the 160 px context is reused and can be dropped with
+// disposed straight after the frame; the small context is reused and can be dropped with
 // dispose().
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const SIZE = 160;
+const SIZE = 320;
 const FOV = 32;
 
 export function createThumbnailRenderer({ size = SIZE } = {}) {
@@ -68,7 +68,7 @@ export function createThumbnailRenderer({ size = SIZE } = {}) {
       camera.lookAt(center);
 
       target.render(scene, camera);
-      const data = target.domElement.toDataURL('image/png');
+      const data = target.domElement.toDataURL('image/webp', 0.86);   // a browser that cannot write WebP answers with a PNG
       disposeObject(root);
       return data;
     },

@@ -2,54 +2,55 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Setup &amp; Status · AssetFurnace</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Setup · AssetFurnace</title>
+<script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch { /* the system's own */ }</script>
 <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="./studio/studio.css">
+<link rel="stylesheet" href="./studio/base.css">
 <link rel="stylesheet" href="./studio/setup.css">
 </head>
-<body class="setup-body">
-<header class="bar">
-  <a class="brand" href="./studio.html" aria-label="AssetFurnace studio"><img src="./studio/mark.svg" alt=""><b>Asset<span>Furnace</span></b></a>
-  <span class="spacer"></span>
-  <a class="primary back" href="./studio.html">← Back to the studio</a>
-</header>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="AssetFurnace">
+    <a class="brand" href="./studio.html" aria-label="AssetFurnace"><img src="./studio/mark.svg" alt=""><b>AssetFurnace</b></a>
+    <a class="go" href="./studio.html#library" data-go="library"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#library"></use></svg><span>Library</span></a>
+    <a class="go" href="./studio.html#create" data-go="create"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#create"></use></svg><span>Create</span></a>
+    <a class="go" href="./studio.html#sound" data-go="sound"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#sound"></use></svg><span>Sound</span></a>
+    <a class="go" href="./studio.html#canvas" data-go="canvas"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#canvas"></use></svg><span>Canvas</span></a>
+    <span class="gap grow"></span>
+    <a class="go wide" href="./studio.html#activity" data-go="activity"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#activity"></use></svg><span>Activity</span></a>
+    <a class="go wide" href="./setup.html" aria-current="page" data-go="setup"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#setup"></use></svg><span>Setup</span></a>
+    <button type="button" class="go" id="helpBtn" data-go="help"><svg class="i long" aria-hidden="true"><use href="./studio/icons.svg#help"></use></svg><svg class="i short" aria-hidden="true"><use href="./studio/icons.svg#menu"></use></svg><span class="long">Help</span><span class="short">More</span></button>
+  </nav>
 
-<main class="setup-scroll">
-  <div class="setup-page">
-    <header class="setup-head">
-      <div>
-        <h2>Setup &amp; Status</h2>
-        <p class="setup-sub">
-          Everything runs on your machine, so the models have to live here too. Nothing is
-          downloaded until you pick one and confirm. Sizes are what you should expect to give
-          up on disk.
-        </p>
-      </div>
-    </header>
+  <main class="place setup">
+    <header class="place-head"><h1>Setup</h1><span class="seg" id="setup-tabs" role="group" aria-label="Which machine"></span></header>
+    <div class="scroll"><div class="setup-page">
+      <p id="setup-summary" class="setup-summary" role="status">Looking at what is installed…</p>
+      <p class="hint">Everything runs on your own machine, so the models live here too. Nothing is downloaded until you pick it and say yes.</p>
+      <div id="setup-backends"></div>
+      <section id="setup-run" class="setup-run" aria-label="What is being set up" hidden>
+        <div class="row"><b id="setup-run-title" class="grow">Downloading</b><button type="button" id="setup-run-cancel" class="ghost small">Cancel</button></div>
+        <div class="bigbar"><span id="setup-run-bar"></span></div>
+        <p id="setup-run-detail" class="meta" aria-live="polite"></p>
+        <details><summary class="meta">Every line of it</summary><pre id="setup-log" class="log"></pre></details>
+      </section>
+      <p class="hint">Each licence belongs to the project the model comes from, and is linked in its details. Read it: it says what you may do with what you make.</p>
+    </div></div>
+  </main>
+</div>
 
-    <div id="setup-tabs" class="setup-tabs" role="tablist"></div>
-    <div id="setup-summary" class="setup-summary">checking…</div>
-    <div id="setup-backends" class="setup-backends"></div>
-
-    <div id="setup-run" class="setup-run" hidden>
-      <div class="setup-run-head">
-        <span id="setup-run-title">Downloading</span>
-        <button id="setup-run-cancel" class="ghost">Cancel</button>
-      </div>
-      <div class="progress-track"><div id="setup-run-bar"></div></div>
-      <div id="setup-run-detail" class="setup-run-detail"></div>
-      <pre id="setup-log"></pre>
-    </div>
-
-    <p class="setup-foot">
-      Licences belong to the projects these models come from, and each one is linked above.
-      Read the licence that applies to what you download; it governs what you may do with
-      what comes out.
-    </p>
-    <p class="setup-done"><a class="primary" href="./studio.html">Done: back to the studio</a></p>
-  </div>
-</main>
+<div class="menu" id="helpMenu" popover aria-label="Help">
+  <a class="item on-phone" href="./studio.html#activity"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#activity"></use></svg>Activity</a>
+  <a class="item on-phone" href="./setup.html"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#setup"></use></svg>Setup</a>
+  <hr class="on-phone">
+  <a class="item" href="./studio.html#guide">How to use</a>
+  <a class="item" href="./studio.html#news">News</a>
+  <a class="item" href="./studio.html#report">Report a bug</a>
+  <a class="item" href="./studio.html#about">About</a>
+  <hr>
+  <div class="pad"><div class="seg" id="themeSeg" role="group" aria-label="Colours"><button type="button" data-theme-pick="">System</button><button type="button" data-theme-pick="light">Light</button><button type="button" data-theme-pick="dark">Dark</button></div></div>
+</div>
 
 <script src="./request-header.js"></script>
 <script type="module" src="./studio/setup.js"></script>

@@ -17,13 +17,13 @@ const roomEnvironment = new RoomEnvironment();
  * resource lifecycle.
  */
 export function createModelViewport({ pane, spec, slotIndex = null, onChange, onLoaded, onError }) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  // see-through: what is behind the model is the page's to choose (its theme, its backdrop button)
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   pane.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x100d0c);
   const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 100);
   camera.position.set(0, 0.3, 3);
 

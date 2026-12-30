@@ -168,11 +168,11 @@ def test_the_layers_screen_loads_as_a_module():
     assert result.stdout.strip() == "openLayersPane"
 
 
-def test_layers_open_from_the_sound_sheet_and_from_a_kept_sound_built_from_layers():
-    app = (STUDIO / "app.js").read_text(encoding="utf-8")
-    assert "from './layers-pane.js'" in app and "openLayersPane({ stage: $('stage'), description, sound" in app
-    assert "layers: openLayers" in app and 'data-layers="${escape(sound.id)}"' in app
-    assert "canEditLayers(sound) ?" in app and ">Edit layers</button>" in app       # only a sound with a stack
+def test_layers_open_from_the_sound_place_and_from_a_kept_sound_built_from_layers():
+    place = (STUDIO / "sound-place.js").read_text(encoding="utf-8")
+    assert "from './layers-pane.js'" in place and "openLayersPane({ stage: host('layers'), on, ...start })" in place
+    assert "layers: ({ description }) => stack({ description })" in place and 'data-layers="${esc(sound.id)}"' in place
+    assert "canEditLayers(sound) ?" in place and ">Edit layers</button>" in place   # only a sound with a stack
     pane = (STUDIO / "sound-pane.js").read_text(encoding="utf-8")
     assert ">Build it from layers</button>" in pane and "on.layers?.({ description: form.prompt })" in pane
     tip = re.search(r'data-layers data-tip="([^"]+)"', pane)[1]
@@ -216,5 +216,5 @@ def test_the_screen_has_its_styles_in_the_studios_own_colours():
     for rule in (".layers-card", ".layer-row", ".layer-track", ".layer-block", ".layer-knobs", ".layer-add",
                  ".layer-tries", ".layers-all", ".layers-licence", ".layer-ruler"):
         assert rule in css, rule
-    section = css.split("/* Layers (layers-pane.js)")[1]
+    section = css.split("/* Layers: one row per layer")[1].split("/* -----")[0]
     assert not re.search(r"#[0-9a-fA-F]{3,6}\b", section)

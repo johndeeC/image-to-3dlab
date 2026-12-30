@@ -8,8 +8,8 @@ import { esc, getJson, post, createPlayer, waveHtml, PLAY, STOP } from './sound-
 const SHUFFLE = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="m15 15 6 6"/><path d="M4 4l5 5"/></svg>';
 
 /**
- * Open the sheet over the viewer for the kept sound `sound` ({ id, name }).
- * `on.saved()` tells the page a set joined the Library; `on.back()` runs when it closes.
+ * Draw it in `stage` for the kept sound `sound` ({ id, name }). `on.saved()` tells the place a set
+ * was saved; `on.back()` runs when it closes.
  */
 export function openVariationsPane({ stage, sound, on = {} }) {
   stage.querySelector('.sheet')?.onSheetClose?.();
@@ -26,8 +26,8 @@ export function openVariationsPane({ stage, sound, on = {} }) {
   const formHtml = () => {
     const stops = howDifferentStops(options, form.howDifferent);
     return `<section class="sound-form" aria-label="Make variations">
-      <div class="sheet-top"><button type="button" class="link" data-close>← ${esc(sound.name)}</button><button type="button" class="ghost" data-close>Close</button></div>
-      <h2>Make <span>variations</span></h2>
+      <div class="scroll"><button type="button" class="plain small back" data-close>← Back</button>
+      <h2>Variations of ${esc(sound.name)}</h2>
       <p class="hint">Small changes so repeats don't sound copied. Good for footsteps, hits and pickups. Nothing is made from scratch, so it takes seconds.</p>
       <label class="field"><span>How many <output data-count>${form.count}</output></span>
         <input type="range" data-count-in min="${options.min}" max="${options.max}" step="1" value="${form.count}">
@@ -36,26 +36,26 @@ export function openVariationsPane({ stage, sound, on = {} }) {
         <input type="range" data-how-in min="0" max="${stops.max}" step="1" value="${stops.at}" aria-valuetext="${esc(stops.label)}">
         <small class="hint" data-how-hint>${esc(stops.hint)}</small></label>
       <div class="field"><span>What changes</span>
-        ${options.change.map((item) => `<label class="check"><input type="checkbox" data-change="${esc(item.id)}" ${form.change.has(item.id) ? 'checked' : ''}><span>${esc(item.label)} <span class="hint">${esc(item.hint)}</span></span></label>`).join('')}</div>
+        ${options.change.map((item) => `<label class="check"><input type="checkbox" data-change="${esc(item.id)}" ${form.change.has(item.id) ? 'checked' : ''}><span>${esc(item.label)} <span class="hint">${esc(item.hint)}</span></span></label>`).join('')}</div></div>
       <div class="sound-go">
-        <button type="button" class="primary" data-make>Make ${form.count} variations</button>
         <p class="sound-note" data-note role="status" aria-live="polite"></p>
+        <button type="button" class="primary" data-make>Make ${form.count} variations</button>
       </div>
     </section>`;
   };
 
   const resultsHtml = () => {
-    if (!preview) return '<div class="sound-head"><h3>Variations</h3></div><p class="hint">Press Make and your variations show here. Nothing is saved until you say so.</p>';
+    if (!preview) return '<div class="sound-head"><h2>Variations</h2></div><p class="hint">Press Make and your variations show here. Nothing is saved until you say so.</p>';
     const rows = variationRows(preview, player.playing);
     const going = player.playingOn;
-    return `<div class="sound-head"><h3>${esc(preview.title)} · ${preview.count} variations</h3>
+    return `<div class="sound-head"><h2>${esc(preview.title)} · ${preview.count} variations</h2>
         <button type="button" class="ghost game" data-game aria-pressed="${going}">${going ? STOP : SHUFFLE} ${going ? 'Stop' : 'Play like a game'}</button></div>
       <p class="hint">Plays them in random order, never the same one twice running, the way your game engine will.</p>
       <ul class="var-rows">${rows.map((row) => `<li class="var-row${row.playing ? ' playing' : ''}">
           <button type="button" class="play" data-play="${esc(row.url)}" aria-label="${row.playing ? 'Stop' : 'Play'} ${esc(row.file)}">${row.playing ? STOP : PLAY}</button>
           <code><span>${esc(row.stem)}</span>${esc(row.tail)}</code>${waveHtml(row.bars, 44)}<span class="meta">${esc(row.note)}</span></li>`).join('')}</ul>
       <div class="var-save"><div><b>Save the set</b><p class="hint">${esc(saveSetHint(preview.count))}</p></div>
-        <button type="button" class="primary" data-save ${saved || busy ? 'disabled' : ''}>${saved ? 'Saved' : `Save ${preview.count} sounds`}</button></div>`;
+        <button type="button" class="ghost" data-save ${saved || busy ? 'disabled' : ''}>${saved ? 'Saved' : `Save ${preview.count} sounds`}</button></div>`;
   };
 
   function drawResults() {
@@ -93,7 +93,7 @@ export function openVariationsPane({ stage, sound, on = {} }) {
     try {
       await post(`/api/sounds/${encodeURIComponent(sound.id)}/set`, sameSet(preview));
       saved = true;
-      say('Saved. Find the set in your Library, under Sounds.');
+      say('Saved. The set is in your sounds.');
       on.saved?.();
     } finally {
       busy = false;
@@ -143,7 +143,6 @@ export function openVariationsPane({ stage, sound, on = {} }) {
       if (t.checked) form.change.add(t.dataset.change); else form.change.delete(t.dataset.change);
     }
   });
-  el.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
 
   (async () => {
     try {
@@ -151,10 +150,9 @@ export function openVariationsPane({ stage, sound, on = {} }) {
       form.count = options.default;
       form.howDifferent = options.default_how_different;
       form.change = new Set(options.change.map((item) => item.id));
-      if (open) { draw(); el.querySelector('[data-make]')?.focus(); }
+      if (open) draw();
     } catch (error) {
-      el.innerHTML = `<div class="sound-card"><div class="sheet-top"><h2>Make <span>variations</span></h2><button type="button" class="ghost" data-close>Close</button></div><p class="hint">${esc(error.message)}</p></div>`;
-      el.querySelector('[data-close]').addEventListener('click', close);
+      el.innerHTML = `<div class="sound-card"><section class="sound-form"><div class="badbox" role="alert">${esc(error.message)}</div></section></div>`;
     }
   })();
 

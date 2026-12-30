@@ -1,8 +1,9 @@
-// The Steps panel's actions: each step's settings, its start call, and its progress card.
+// The asset page's steps: each step's settings, its start call, and its progress card.
 // The job APIs live on the server; the studio sends them the asset's files. Prop sheets split here too.
 
 import { followJob, plainError, statusUrlFor, jobEnd, copyDetails, logScroll } from './jobs.js';
 import { freshSeed } from './create.js';
+import { engineNote, engineTitle, pictureTitle } from './canvas-settings.js';
 import { finishDetailSettings } from './library.js';
 import { mountBrush, brushForm, brushStage, closeBrushStage } from './brush.js';
 import { moveLists, firstMove, moveListsHtml, moveImportHtml, moveLicence, moveFileProblem, moveImportFields,
@@ -30,13 +31,16 @@ export function textureSettings(settings) {
   return { texture_size: Number(settings.texture) || 2048, drop_surface_maps: settings.surface === 'drop' };
 }
 
+/** What an engine is good at, and its licence, under the menu that picks it. */
+const engineSays = (engine) => (engine ? `${engineNote('engine', engine.id)} Licence: ${engine.license || 'not known'}.`.trim() : '');
+
 /** The body for the step the asset can take next. `ctx` has engines, presets, url(); for Animate
  *  also yourMoves, moveImport (what "Add your own move" allows) and moveMaker ("Describe a move"). */
 export function stepBody(stepId, asset, ctx) {
   if (stepId === 'picture') {
     const another = asset.prompt
       ? `<details class="adv redo"><summary>Draw another picture</summary><p class="hint">Opens Create with the same description. A new picture starts a new item in the Library.</p>
-          <button class="primary" data-newpicture>Open Create</button></details>` : '';
+          <button type="button" class="primary" data-newpicture>Open Create</button></details>` : '';
     return another + frontBrush(asset, ctx) + backRedo(asset, ctx) + backBrush(asset, ctx) + backVersions(asset);
   }
   if (stepId === 'model') {
@@ -45,10 +49,10 @@ export function stepBody(stepId, asset, ctx) {
     if (!best) return '<p class="hint">No 3D engine is installed yet. <a href="./setup.html">Install one in Setup</a>.</p>';
     const body = `<p class="hint">Builds a textured 3D model from the picture. Takes a few minutes.</p>
       <details class="adv"><summary>Advanced</summary>
-        <label class="field">Engine<select data-k="engine">${[best, ...others].map((e, i) => `<option value="${esc(e.id)}">${i ? '' : 'Best quality: '}${esc(e.label)}</option>`).join('')}</select></label>
-        <p class="hint" data-k="licence">${esc(best.license)}</p>
+        <label class="field">Engine<select data-k="engine">${[best, ...others].map((e) => `<option value="${esc(e.id)}">${esc(engineTitle(e.id, e.label))}</option>`).join('')}</select></label>
+        <p class="hint" data-k="licence">${esc(engineSays(best))}</p>
       </details>
-      <button class="primary" data-run="model">${asset.model ? 'Make another 3D model' : 'Make 3D model'}</button>`;
+      <button type="button" class="primary" data-run="model" data-foot>${asset.model ? 'Make another 3D model' : 'Make 3D model'}</button>`;
     return asset.model ? redoBox('Make another 3D model', 'Builds a new 3D model from the same picture. It shows up as a new version; the current one is kept.', body) : body;
   }
   if ((stepId === 'finished') && ctx.blenderReady === false) {
@@ -58,7 +62,7 @@ export function stepBody(stepId, asset, ctx) {
   }
   if (stepId === 'finished' && asset.kind === 'prop set') {
     return `<p class="hint">Cuts the sheet into one model per prop, each cleaned up with lighter versions for far away. A few minutes.</p>
-      <button class="primary" data-run="finished">Split into props</button>`;
+      <button type="button" class="primary" data-run="finished" data-foot>Split into props</button>`;
   }
   if (stepId === 'finished') {
     const hero = heroCard(asset);
@@ -76,10 +80,10 @@ export function stepBody(stepId, asset, ctx) {
         <label class="field">Texture size<select data-k="texture"><option value="512">512 px</option><option value="1024">1024 px</option><option value="2048" selected>2048 px</option><option value="4096">4096 px</option></select><span class="hint">Size of the model's pictures. Smaller means smaller files; 512 suits a phone.</span></label>
         <label class="field">Surface maps<select data-k="surface"><option value="keep" selected>Keep</option><option value="drop">Drop</option></select><span class="hint">Bumps and shine. Drop them for a flat, matte look and smaller files, good for phones.</span></label>
       </details>
-      <button class="primary" data-run="finished">${asset.finished ? 'Finish again' : 'Finish model'}</button>`;
-    return hero + (asset.finished
+      <button type="button" class="primary" data-run="finished" data-foot>${asset.finished ? 'Finish again' : 'Finish model'}</button>`;
+    return (asset.finished
       ? `<details class="adv redo"><summary>Redo Finish</summary><p class="hint">Makes a new finished model from the raw one, say at another detail level. It shows up as a new version; the current one is kept.</p>${controls}</details>`
-      : controls);
+      : controls) + hero;
   }
   if (stepId === 'rigged') {
     const both = asset.finished && asset.model;
@@ -88,8 +92,8 @@ export function stepBody(stepId, asset, ctx) {
       <label class="field">Bone names<select data-k="bonenames"><option value="numbered">Numbered (bone_0, bone_1, …)</option><option value="unity">Unity Humanoid</option></select></label>
       <p class="hint">Going into Unity? Pick Unity Humanoid: Unity then sets the character up by itself, ready for its animations.</p>
       <p class="ask">Is this a humanoid: two arms, two legs, standing upright?</p>
-      <div class="row"><button class="primary" data-run="rigged" data-humanoid="yes">Yes, rig it</button>
-      <button class="ghost" data-run="rigged" data-humanoid="no" data-tip="Four-legged and other creatures can be rigged but not animated with the preset moves, and the rig may be wonky.">No, rig it anyway</button></div>`;
+      <div class="row" data-foot><button type="button" class="primary" data-run="rigged" data-humanoid="yes">Yes, rig it</button>
+      <button type="button" class="ghost" data-run="rigged" data-humanoid="no" data-tip="Four-legged and other creatures can be rigged but not animated with the preset moves, and the rig may be wonky.">No, rig it anyway</button></div>`;
     return asset.rigged ? redoBox('Re-rig', 'Makes a new rig from the model. It shows up as a new version; the current rig and its moves are kept.', body) : body;
   }
   if (stepId === 'animated' && asset.fits_moves === false) {
@@ -109,7 +113,7 @@ export function engineChoice(ctx, attr, same) {
   const installed = (ctx.pictureEngines || []).filter((e) => e.installed);
   if (installed.length < 2) return '';
   return `<label class="field">Picture engine<select ${attr}><option value="">${esc(same)}</option>${installed
-    .map((e) => `<option value="${esc(e.id)}">${esc(e.label)}</option>`).join('')}</select></label>`;
+    .map((e) => `<option value="${esc(e.id)}">${esc(pictureTitle(e.id, e.label))}</option>`).join('')}</select></label>`;
 }
 
 export function backRedo(asset, ctx) {
@@ -130,7 +134,7 @@ function brushBox(which, ctx, { title, note = '', sameEngine }) {
   if (!(ctx.pictureEngines || []).some((e) => e.installed)) return '';
   return `<details class="adv redo" data-brush="${which}"><summary>${title}</summary>
     <p class="hint">${BRUSH_TIP}</p>${note}
-    <div data-brush-canvas><p class="hint"><b>Paint on the picture in the big view.</b></p></div>
+    <div data-brush-canvas><p><b>Paint on the picture in the big view.</b></p></div>
     <div class="row"><label class="field">Brush size<input type="range" data-brush-size min="12" max="160" value="48"></label>
       <button type="button" class="ghost" data-brush-clear>Clear</button></div>
     <label class="field">What goes there<textarea data-brush-text rows="2" maxlength="500" placeholder="A dark red leather satchel on a thin brown strap"></textarea></label>
@@ -273,11 +277,11 @@ export function heroCard(asset) {
   if (/_hero\.glb$/.test(asset.finished || '')) return '';
   const blocked = heroBlocked(asset);
   if (blocked) {
-    return `<div class="hero-card off"><p><b>Hero face</b> · not available for this model. ${esc(blocked)}</p></div>`;
+    return `<details class="adv redo hero-card off"><summary>Hero face <small>not for this model</small></summary><p class="hint">${esc(blocked)}</p></details>`;
   }
-  return `<div class="hero-card"><p><b>Hero face</b> · builds the head again from a close, sharper crop of your picture and
+  return `<details class="adv redo hero-card"><summary>Hero face <small>a sharper head</small></summary><p class="hint">Builds the head again from a close, sharper crop of your picture and
       joins it on: real eyelids instead of goggle eyes. Takes longer than a normal Finish. ${asset.finished ? 'Makes a new version; the current one is kept.' : ''}</p>
-      <button class="primary" data-run="finished" data-hero>${asset.finished ? 'Make a Hero version' : 'Finish as a Hero'}</button></div>`;
+      <button type="button" class="primary" data-run="finished" data-hero>${asset.finished ? 'Make a Hero version' : 'Finish as a Hero'}</button></details>`;
 }
 
 function finishDetail(asset) {
@@ -319,7 +323,7 @@ function movePicker(asset, ctx, cta) {
     </details>
     ${moveMakerHtml(ctx.moveMaker)}
     ${moveImportHtml(ctx.moveImport)}
-    <button class="primary" data-run="animated">${cta}</button>`;
+    <button type="button" class="primary" data-run="animated" data-foot>${cta}</button>`;
 }
 
 /** "Describe a move": ask the move maker for it, show how it is going, then let the page show the
@@ -408,7 +412,7 @@ export function wireStep(card, stepId, asset, ctx) {
     card.querySelector('[data-full]').hidden = faces.value !== 'full';
     card.querySelector('[data-hero-hint]').hidden = faces.value !== 'hero';
   };
-  if (engine) engine.onchange = () => { card.querySelector('[data-k="licence"]').textContent = ctx.engines.find((e) => e.id === engine.value)?.license || ''; };
+  if (engine) engine.onchange = () => { card.querySelector('[data-k="licence"]').textContent = engineSays(ctx.engines.find((e) => e.id === engine.value)); };
 
   card.querySelectorAll('[data-run]').forEach((button) => button.onclick = async () => {
     // read every setting now: the progress card replaces these controls as soon as it starts

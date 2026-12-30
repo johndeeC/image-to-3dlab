@@ -5,8 +5,8 @@
 // model at a time, a short gap between them, a cap per page load, and the result cached so a
 // second visit costs nothing. No timer runs while the tab is hidden.
 
-// v2: rendered with room reflections; v1 drew shiny metal black, so those are drawn again
-export const THUMB_PREFIX = 'af-thumb-v2:';
+// v3: big enough for a Library card; v2 were half the size, so those are drawn again
+export const THUMB_PREFIX = 'af-thumb-v3:';
 const INDEX_KEY = 'af-thumb-index';
 
 /** The file a row's thumbnail should come from, or null when the row already has a picture. */

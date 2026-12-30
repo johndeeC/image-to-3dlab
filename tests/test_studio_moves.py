@@ -67,7 +67,7 @@ def test_the_animate_step_shows_ready_made_moves_and_hides_your_moves_while_you_
     assert re.findall(r'<h4 class="move-title">([^<]+)</h4>', html) == ["Ready-made moves"]
     assert "Your moves" not in html
     assert re.findall(CHIPS, html) == [("walk", "1", "1", "true"), ("punch", "0", "1.3", "false")]   # no second take
-    assert 'data-run="animated">Animate</button>' in html and "Add your own move" in html
+    assert 'data-run="animated" data-foot>Animate</button>' in html and "Add your own move" in html
 
 
 @needs_node
@@ -94,7 +94,7 @@ def test_a_move_the_character_already_has_is_ticked_in_either_list(yours):
         {{ presets: READY, yourMoves: {json.dumps(yours)}, moveImport: O }})))""", "steps.js")
     assert ">Walk ✓</button>" in html and ">Victory spin ✓</button>" in html and ">Hook</button>" in html
     assert 'data-tip="Licence: Your own work. Already made: making it again replaces it"' in html
-    assert 'data-run="animated">Add this move</button>' in html
+    assert 'data-run="animated" data-foot>Add this move</button>' in html
 
 
 @needs_node
