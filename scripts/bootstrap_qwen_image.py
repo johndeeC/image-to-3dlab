@@ -505,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
         install_vision()
         print("\nDone. Back pictures: python scripts/make_back_view.py front.png back.png")
         return 0
-    print("\nDone. In the studio, press + Create and start from an idea.")
+    print("\nDone. In the studio, press Create and start from an idea.")
     return 0
 
 

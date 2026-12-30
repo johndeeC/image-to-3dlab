@@ -41,7 +41,7 @@ from image_to_3dlab.host import AMD, APPLE, NVIDIA
 # rembg's own BiRefNet-lite file, which every install before 0.5.5 has. It cuts out just as
 # well as the lean file (it only takes more memory), so an engine card counts it as
 # installed rather than calling a working engine "partly downloaded". The remover's own
-# card still looks for the lean file only, so Setup & Status keeps offering the upgrade.
+# card still looks for the lean file only, so Setup keeps offering the upgrade.
 _OLDER_REMOVER = (_matte.model_file(_matte.LITE_MODEL),)
 
 _models_home.apply()   # a chosen models folder moves HF_HOME, so before reading it
@@ -1163,7 +1163,7 @@ def resolve(backend_id: str) -> Backend | None:
 def readiness(backend_id: str, host: str | None = None) -> dict[str, Any] | None:
     """Is this route installed, in the shape the Generate tab's readiness strip reads.
 
-    This is the catalogue's answer, derived from the same data the Setup & Status page
+    This is the catalogue's answer, derived from the same data the Setup page
     shows, so a route is never installed according to one screen and unknown to the other.
     Backends with a live probe of their own layer detail on top of this (which of three
     Hunyuan checkpoints is present, how many of nine GGUF files); everything else, and
@@ -1201,7 +1201,7 @@ def readiness(backend_id: str, host: str | None = None) -> dict[str, Any] | None
         "ready": bool(supported and built and not blocking),
         "warning": (
             f"{backend.label} needs its weights ({described['human_expected']}) before a run. "
-            "Download them from Setup & Status. Generation does not fetch them."
+            "Download them from Setup. Generation does not fetch them."
             if blocking and built and supported else None
         ),
         "supported_here": supported,

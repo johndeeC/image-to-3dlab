@@ -382,7 +382,7 @@ def test_rembgs_model_folder_is_a_known_place(tmp_path, monkeypatch):
 
 
 def test_the_remover_download_asks_nothing_twice():
-    """--yes because the Setup & Status dialog already asked."""
+    """--yes because the Setup dialog already asked."""
     assert dl.COMMANDS["matte"][-1] == "--yes"
     assert dl.COMMANDS["matte"][1].endswith("bootstrap_matte.py")
 

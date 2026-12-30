@@ -13,7 +13,7 @@ cut-out where rembg's copy of the same model needed 9.5 GB. Saved where rembg lo
 (`~/.u2net`, or `$U2NET_HOME`) and checked against its SHA-256 before it is kept.
 
 A machine that already has rembg's copy (224 MB) keeps working with it; `--check` reports it
-as not installed, so Setup & Status offers the lighter file. Installing the lighter file
+as not installed, so Setup offers the lighter file. Installing the lighter file
 removes the older copy once the new one loads, and running this again removes a leftover one.
 
 Nothing is fetched without an explicit yes: AGENTS.md forbids weight downloads the user

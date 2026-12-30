@@ -1,4 +1,4 @@
-// The progress panel on Setup & Status: what this setup is doing right now, what it became
+// The progress panel on Setup: what this setup is doing right now, what it became
 // of, and the state the panel is painted with.
 //
 // The title used to be written once, when the download was started, and never touched again

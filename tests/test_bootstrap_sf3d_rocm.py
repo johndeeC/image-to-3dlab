@@ -308,7 +308,7 @@ def test_a_marker_without_its_venv_is_not_a_build(monkeypatch, tmp_path):
 
 
 def test_a_gated_refusal_reads_as_a_sign_in_problem_in_setup(monkeypatch):
-    """Setup & Status explains a failed setup from its last lines (download_api._explain). The
+    """Setup explains a failed setup from its last lines (download_api._explain). The
     AMD refusal must use the wording it reads as a sign-in problem, or the user is shown a bare
     exit code instead of "sign in and accept the terms"."""
     import download_api

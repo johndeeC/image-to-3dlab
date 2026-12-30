@@ -36,7 +36,7 @@ def is_matted(image) -> bool:
 # generation pipeline must not load.
 #
 # Nothing here downloads lite: AGENTS.md forbids fetching weights without an explicit
-# choice, so it arrives only through scripts/bootstrap_matte.py / Setup & Status.
+# choice, so it arrives only through scripts/bootstrap_matte.py / Setup.
 #
 # LEAN is the same BiRefNet-lite weights, exported with ONNX's own DeformConv layer. rembg's
 # file spells every deformable convolution out as thousands of gather/scatter steps, and
@@ -86,7 +86,7 @@ def _ensure_model(model: str, allow_download: bool) -> None:
     # Whichever model was missing, the fix is the one Setup installs.
     raise RuntimeError(
         "The background remover is not installed. Install \"Background remover "
-        f"(BiRefNet-lite)\" on Setup & Status ({LEAN_BYTES / 1e6:.0f} MB), "
+        f"(BiRefNet-lite)\" on Setup ({LEAN_BYTES / 1e6:.0f} MB), "
         "or run scripts/bootstrap_matte.py."
     )
 
@@ -95,12 +95,12 @@ def fallback_note(model: str) -> str | None:
     """What to tell the user when a run used something other than the lean file, or None."""
     if model == LITE_MODEL:
         return (f"using the older background remover file, which needs about twice the memory; "
-                f"install the lighter BiRefNet-lite ({LEAN_BYTES / 1e6:.0f} MB) from Setup & Status "
+                f"install the lighter BiRefNet-lite ({LEAN_BYTES / 1e6:.0f} MB) from Setup "
                 f"or scripts/bootstrap_matte.py, and the old file ({LITE_BYTES / 1e6:.0f} MB) is removed")
     if model != FALLBACK_MODEL:
         return None
     return ("using u2net, which can eat thin or light-coloured parts; install "
-            f"BiRefNet-lite ({LEAN_BYTES / 1e6:.0f} MB) from Setup & Status or "
+            f"BiRefNet-lite ({LEAN_BYTES / 1e6:.0f} MB) from Setup or "
             "scripts/bootstrap_matte.py")
 
 
@@ -197,13 +197,13 @@ def _verified_model_file(model: str) -> Path:
     digests = {LEAN_MODEL: ("sha256", LEAN_SHA256), LITE_MODEL: ("md5", LITE_MD5),
                FALLBACK_MODEL: ("md5", FALLBACK_MD5)}
     if model not in digests:
-        raise RuntimeError(f"No verified offline background remover for {model!r}. Use Setup & Status.")
+        raise RuntimeError(f"No verified offline background remover for {model!r}. Use Setup.")
     algorithm, expected = digests[model]
     path = model_file(model)
     with path.open("rb") as stream:
         actual = hashlib.file_digest(stream, algorithm).hexdigest()
     if actual != expected:
-        raise RuntimeError(f"Background remover {model!r} is damaged. Reinstall it from Setup & Status.")
+        raise RuntimeError(f"Background remover {model!r} is damaged. Reinstall it from Setup.")
     return path
 
 
@@ -215,7 +215,7 @@ def _offline_rembg_session(model: str):
     path = _verified_model_file(model)
     session_class = next((cls for cls in sessions_class if cls.name() == model), None)
     if session_class is None:
-        raise RuntimeError(f"This rembg version cannot load {model!r}. Update it from Setup & Status.")
+        raise RuntimeError(f"This rembg version cannot load {model!r}. Update it from Setup.")
 
     class LocalSession(session_class):
         @classmethod

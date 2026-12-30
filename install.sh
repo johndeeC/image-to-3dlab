@@ -5,7 +5,7 @@
 #
 # Re-running it is how you update: it moves to the newest release and refreshes the
 # Python packages. It never downloads model weights. Those are chosen, sized and agreed
-# to in the viewer's Setup & Status page.
+# to in the viewer's Setup page.
 #
 # Options (after `bash -s --` when piping):
 #   --dir PATH     where to install (default: ~/image-to-3dlab)
@@ -289,7 +289,7 @@ if [ "$DRY" != 1 ] && [ -x "$PY" ] && ! (cd "$DIR" && .venv/bin/python -c \
     2>/dev/null; then
   say "Blender was not found. Finish (the low-poly clean-up) needs Blender 4.2 or newer."
   if [ "$OS" = Linux ]; then
-    say "  Press Install Blender in the viewer's Setup & Status (no admin rights needed)."
+    say "  Press Install Blender in the viewer's Setup (no admin rights needed)."
   else
     say "  https://www.blender.org/download/"
   fi
@@ -301,7 +301,7 @@ fi
 if [ -z "$START" ]; then
   if [ "$YES" != 1 ] && [ -t 1 ]; then START=1; else START=0; fi
 fi
-say "Done. Open Setup & Status in the viewer to choose what to install. Nothing large"
+say "Done. Open Setup in the viewer to choose what to install. Nothing large"
 say "downloads until you say so there. To update later, run this installer again."
 install_event finished
 say "Use it from your agent too (Claude Code shown; Codex, Kimi and others: docs/agents.md):"

@@ -1740,7 +1740,7 @@ def test_bria_patch_probe_reads_the_real_checkout_rule(tmp_path):
 
 def test_the_old_mac_setup_runner_refuses_other_machines():
     ok, reason = api.setup_available(api.backend_catalog.NVIDIA)
-    assert ok is False and "Setup & Status" in reason
+    assert ok is False and "Setup" in reason
 
 
 def test_cleanup_keeps_the_provenance_sidecar(tmp_path):

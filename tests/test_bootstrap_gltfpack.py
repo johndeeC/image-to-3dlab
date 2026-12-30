@@ -1,4 +1,4 @@
-"""scripts/bootstrap_gltfpack.py: gltfpack for the Props tab, from Setup & Status.
+"""scripts/bootstrap_gltfpack.py: gltfpack for the Props tab, from Setup.
 
 Without gltfpack the Props tab's LODs stay uncompressed, and the only fix it offered was
 "put a native release on PATH": jargon, and a by-hand install (props test, 2026-10-03).

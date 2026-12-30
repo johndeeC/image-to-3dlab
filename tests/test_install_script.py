@@ -194,7 +194,7 @@ def test_linux_with_an_amd_card_is_named_as_one(tmp_path, upstream, fake_bin):
 
 
 def test_it_never_mentions_downloading_weights_itself():
-    """Weights are chosen in Setup & Status, with sizes and consent. The installer's job
+    """Weights are chosen in Setup, with sizes and consent. The installer's job
     ends at code and Python packages."""
     text = SCRIPT.read_text()
     assert "hf_hub_download" not in text and "snapshot_download" not in text

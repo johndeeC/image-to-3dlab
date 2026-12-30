@@ -787,7 +787,7 @@ def test_an_engine_counts_the_older_remover_file_as_installed(tmp_path):
 
 def test_the_remover_card_still_offers_the_lean_file():
     """Only the engines accept the older file; the remover's own card keeps asking for the
-    lean one, so Setup & Status still offers the smaller, faster download."""
+    lean one, so Setup still offers the smaller, faster download."""
     (weight,) = bc.BY_ID["matte"].weights
     assert not weight.alt_paths
 

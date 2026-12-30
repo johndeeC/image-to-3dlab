@@ -2,7 +2,7 @@
 """Set up Hunyuan3D-MLX (Xiong, full pipeline): both Python environments, then the weights.
 
     python scripts/bootstrap_hunyuan_xiong.py          # says what it will do, then asks
-    python scripts/bootstrap_hunyuan_xiong.py --yes    # non-interactive (Setup & Status)
+    python scripts/bootstrap_hunyuan_xiong.py --yes    # non-interactive (Setup)
 
 Shape and paint each have their own venv (`hunyuan_mlx/shape`, `hunyuan_mlx/paint`). Setup
 used to run only the weight download, so a machine with the shape venv but no paint venv

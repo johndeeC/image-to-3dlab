@@ -513,7 +513,7 @@ def load_state(path: Path = STATE_FILE) -> dict[str, str] | None:
 
 def pair(*, ask: Callable[[str], str] = input, ask_hidden: Callable[[str], str] = getpass.getpass,
          say: Callable[[str], None] = print, path: Path = STATE_FILE, make=Worker) -> int:
-    say("On the Mac: Setup & Status, Helper machine, switch on Listen for helpers, then Add a helper.")
+    say("On the Mac: Setup, Helper machine, switch on Listen for helpers, then Add a helper.")
     try:
         address = check_address(ask("Address shown on the Mac (like http://192.168.1.20:8778): "))
         key = helper_auth.clean_key(ask_hidden("One-time key (it stays hidden as you type): "))

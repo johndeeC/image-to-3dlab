@@ -100,7 +100,7 @@ def device():
 def load(path: Path = WEIGHTS_FILE):
     if not path.is_file():
         raise FileNotFoundError(
-            "Real-ESRGAN is not installed: get it (67 MB) from Setup & Status or "
+            "Real-ESRGAN is not installed: get it (67 MB) from Setup or "
             "scripts/bootstrap_upscaler.py. Nothing was downloaded.")
     model = network()
     model.load_state_dict(state_dict(path))

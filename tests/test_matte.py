@@ -50,7 +50,7 @@ def test_lite_is_used_once_installed(tmp_path, monkeypatch):
 
 
 def test_falling_back_says_how_to_get_lite():
-    assert "Setup & Status" in mt.fallback_note("u2net")
+    assert "Setup" in mt.fallback_note("u2net")
     assert mt.fallback_note(mt.LEAN_MODEL) is None
 
 
@@ -129,7 +129,7 @@ def test_cut_out_refuses_to_download_without_consent(tmp_path, monkeypatch):
 
     message = str(exc.value)
     # Names what Setup installs, not the fallback: there is no "u2net" to find on Setup.
-    assert "BiRefNet-lite" in message and "Setup & Status" in message and "MB" in message
+    assert "BiRefNet-lite" in message and "Setup" in message and "MB" in message
 
 
 def test_new_session_refuses_to_download_without_consent(tmp_path, monkeypatch):
@@ -138,7 +138,7 @@ def test_new_session_refuses_to_download_without_consent(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError) as exc:
         mt.new_session(allow_download=False)
 
-    assert "Setup & Status" in str(exc.value)
+    assert "Setup" in str(exc.value)
 
 
 def test_cut_out_downloads_when_allowed(tmp_path, monkeypatch):
@@ -191,7 +191,7 @@ def test_the_lean_download_is_pinned_to_a_known_file():
 def test_the_lean_file_is_never_fetched_behind_the_users_back(tmp_path, monkeypatch):
     # rembg would download its own copy on allow_download; the lean file only comes from Setup.
     monkeypatch.setattr(mt, "model_home", lambda: tmp_path)
-    with pytest.raises(RuntimeError, match="Setup & Status"):
+    with pytest.raises(RuntimeError, match="Setup"):
         mt._ensure_model(mt.LEAN_MODEL, allow_download=True)
 
 
@@ -272,7 +272,7 @@ def test_nothing_is_removed_without_the_lighter_file(tmp_path, monkeypatch):
 
 def test_a_run_on_the_older_file_points_to_the_lighter_one():
     note = mt.fallback_note(mt.LITE_MODEL)
-    assert "Setup & Status" in note and "181 MB" in note and "removed" in note
+    assert "Setup" in note and "181 MB" in note and "removed" in note
     assert mt.fallback_note(mt.LEAN_MODEL) is None
 
 
@@ -289,7 +289,7 @@ def test_corrupt_existing_u2net_never_downloads_offline(tmp_path, monkeypatch, m
         downloads.append(args)
         raise RuntimeError("unexpected network attempt")
     monkeypatch.setattr(pooch.HTTPDownloader, "__call__", download)
-    with pytest.raises(RuntimeError, match="damaged.*Setup & Status"):
+    with pytest.raises(RuntimeError, match="damaged.*Setup"):
         mt.new_session(model, allow_download=False)
     assert downloads == []
 
