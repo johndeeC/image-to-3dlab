@@ -101,6 +101,12 @@ export const FIELDS = {
     ['file', '3D model', 'A model from your Library.', 'file'],
     ['goal', 'It is', 'Finish stands a character 1.8 m tall and a prop upright.', 'select', () => [['character', 'A character'], ['prop', 'A prop']]],
   ],
+  video: [
+    ['file', 'Video', 'An MP4, MOV or WEBM, up to 200 MB, showing all of one subject.', 'file'],
+    ['start', 'Start (s)', 'Where the part to copy begins. Its first frame becomes the picture.', 'number', [0, 3600]],
+    ['seconds', 'Length (s)', 'How much to copy, 1.5 to 10 seconds. Blank is 4, or what the video has.', 'number', [1.5, 10]],
+    ['goal', 'It is', 'Finish stands a character 1.8 m tall and a prop upright.', 'select', () => [['character', 'A character'], ['prop', 'A prop']], true],
+  ],
   back: [REDRAWN_BY],
   views: [REDRAWN_BY],
   parts: [
@@ -150,6 +156,12 @@ export const FIELDS = {
     ['speed', 'Speed', 'Faster or slower than the move\'s own pace (0.5 to 2).', 'number', [0.5, 2], true],
     ['in_place', 'Where', 'On the spot plays a walk or run without travelling.', 'select',
       () => [['', "The move's own"], ['true', 'On the spot'], ['false', 'Travels']], true],
+  ],
+  copyvideo: [
+    ['file', 'Video', 'Leave empty to copy the Video box at the start of this line. Or pick one here: the model should be standing like its first frame.', 'file'],
+    ['start', 'Start (s)', 'For a video picked here: where the part to copy begins.', 'number', [0, 3600], true],
+    ['seconds', 'Length (s)', 'For a video picked here: 1.5 to 10 seconds. 4 seconds takes about 3 minutes on an M3 Max.', 'number', [1.5, 10], true],
+    ['seed', 'Seed', 'The same seed gives the same result. Blank is a new try each run.', 'number', [0, 2147483647], true],
   ],
   export: [],
 };

@@ -24,6 +24,7 @@ from typing import Any
 from activity_api import SIDE_STEPS, Chain, ChainRunner
 
 from image_to_3dlab.agent_plan import FINISH_DETAILS, compose_prompt
+from image_to_3dlab.provenance import ACTIONMESH_USE_LIMIT as COPY_VIDEO_USE_LIMIT
 
 GRAPHS_NAME = ".graphs.json"
 GRAPH_ID = re.compile(r"^graph-[0-9a-f]{8}$")
@@ -37,38 +38,44 @@ TEXT_LIMIT = 2000
 NOTE_LIMIT = 300             # what is wrong with a try, said in a line or two
 PICTURE_FILES = (".png", ".jpg", ".jpeg", ".webp")
 # Boxes whose tries come out different each time they run: one of them can simply be made again.
-REMAKE = {"picture", "parts", "model", "repaint"}
+REMAKE = {"picture", "parts", "model", "repaint", "copyvideo"}
 KEEP_RUNS = 10               # runs remembered for a canvas to read back
 RECIPES = Path(__file__).resolve().parents[1] / "image_to_3dlab" / "prompt_recipes.json"
 _LOCK = threading.Lock()     # the server answers on threads; one write at a time
 
 # What each box is called, what it takes in, what it makes, and its runner step.
 # viewer/studio/canvas.js has the same table; tests/test_studio_canvas.py checks they agree.
-LABELS = {"picture": "Picture", "asset": "Your 3D model", "back": "Front + back", "parts": "Pick out parts", "model": "3D model", "repaint": "Repaint",
+LABELS = {"picture": "Picture", "asset": "Your 3D model", "video": "Video", "back": "Front + back", "parts": "Pick out parts", "model": "3D model", "repaint": "Repaint",
           "cutout": "Cut out background", "remesh": "Quad remesh", "unwrap": "UV unwrap", "saveas": "Save as",
           "combine": "Put together", "views": "Four views",
-          "split": "Split into props", "finish": "Finish", "rig": "Rig", "move": "Move", "export": "Export"}
-TAKES = {"picture": (), "asset": (), "back": ("picture",), "parts": ("picture",), "views": ("picture",),
+          "split": "Split into props", "finish": "Finish", "rig": "Rig", "move": "Move", "copyvideo": "Copy a video",
+          "export": "Export"}
+TAKES = {"picture": (), "asset": (), "video": (), "back": ("picture",), "parts": ("picture",), "views": ("picture",),
          "model": ("picture", "pair", "views"),
          "repaint": ("model", "finished", "props"), "cutout": ("picture",),
          "remesh": ("model", "finished", "props"), "unwrap": ("model", "finished", "props"),
          "saveas": ("model", "finished", "rigged", "animated", "props"), "combine": ("model", "finished", "props"), "split": ("model",),
          "finish": ("model",), "rig": ("model", "finished", "props"), "move": ("rigged",),
+         "copyvideo": ("model", "finished"),
          "export": ("model", "finished", "rigged", "animated", "props")}
-MAKES = {"picture": "picture", "asset": "model", "back": "pair", "parts": "picture", "model": "model", "repaint": "model",
+MAKES = {"picture": "picture", "asset": "model", "video": "picture", "back": "pair", "parts": "picture", "model": "model", "repaint": "model",
          "cutout": "picture", "remesh": "model", "unwrap": "model", "saveas": None, "combine": "model", "views": "views", "split": "props",
-         "finish": "finished", "rig": "rigged", "move": "animated", "export": None}
+         "finish": "finished", "rig": "rigged", "move": "animated", "copyvideo": "animated", "export": None}
 STEP = {"picture": "picture", "back": "back", "parts": "part", "model": "model", "repaint": "repaint",
         "cutout": "cutout", "remesh": "remesh", "unwrap": "unwrap", "saveas": "export", "combine": "combine",
         "views": "views",   # three runner steps: left, back, right (VIEW_STEPS)
         "split": "split", "finish": "finished",
-        "rig": "rigged", "move": "animated"}
+        "rig": "rigged", "move": "animated",
+        "video": "frame", "copyvideo": "copied"}   # a video's first frame, cut out; a model made to move as the video does
 # the runner's `made` key each box's file lands under (split: the folder its props went to)
 MADE_KEY = {"picture": "picture", "asset": "model", "back": "back", "parts": "picture", "model": "model", "repaint": "model",
             "cutout": "picture", "remesh": "model", "unwrap": "model", "saveas": "export", "combine": "model",
             "views": "left", "split": "split",
-            "finish": "finished", "rig": "rigged", "move": "animated"}
-ROOTS = ("picture", "asset")
+            "finish": "finished", "rig": "rigged", "move": "animated", "video": "picture", "copyvideo": "animated"}
+ROOTS = ("picture", "asset", "video")
+GIVEN = ("picture", "asset")   # roots that hand on the very file they were given; a Video hands on a picture it makes
+# Copy a video (viewer/actionmesh_api.py keeps the limits; a test checks these agree with them)
+VIDEO_START, VIDEO_SECONDS, MAX_SEED = (0.0, 3600.0), (1.5, 10.0), 2**31 - 1
 # Boxes whose results all carry on, each its own run below: a Split's props, a Pick out parts' parts.
 # The key each one's result lands under in the runs below it.
 FANS = {"split": "finished", "parts": "picture"}
@@ -86,6 +93,10 @@ SETTINGS: dict[str, dict[str, tuple]] = {
     "picture": {"prompt": ("text",), "goal": ("choice", *GOALS), "file": ("path",), "picture_engine": ("text",),
                 "count": ("int", 1, 4), "shape": ("choice", *SHAPES)},
     "asset": {"file": ("path",), "goal": ("choice", "character", "prop")},
+    "video": {"file": ("path",), "start": ("float", *VIDEO_START), "seconds": ("float", *VIDEO_SECONDS),
+              "goal": ("choice", "character", "prop")},
+    "copyvideo": {"file": ("path",), "start": ("float", *VIDEO_START), "seconds": ("float", *VIDEO_SECONDS),
+                  "seed": ("int", 0, MAX_SEED)},
     "back": {"picture_engine": ("text",)},
     "parts": {"names": ("text",), "picture_engine": ("text",)},
     "repaint": {"file": ("path",)},
@@ -347,6 +358,8 @@ class Stage:
     split_settings: dict[str, Any] = field(default_factory=dict)
     rig_settings: dict[str, Any] = field(default_factory=dict)
     move_settings: dict[str, Any] = field(default_factory=dict)
+    video_settings: dict[str, Any] = field(default_factory=dict)   # a Video box: its video and where the part starts
+    copy_settings: dict[str, Any] = field(default_factory=dict)    # Copy a video: the video, the part of it, the seed
     made: dict[str, str] = field(default_factory=dict)        # a file already made, for a first stage
     seeds: list[dict[str, Any]] | None = None                 # runs to start from (one box run on its own)
     waits_for_pick: bool = False                              # follows a Picture with options to pick from
@@ -432,6 +445,8 @@ def _check(raw: Any, keep: set[str] | None = None, above: set[str] = frozenset()
             raise ValueError("Picture: describe it, or pick a picture already made.")
         if kind == "asset" and not s.get("file"):
             raise ValueError("Your 3D model: pick one from the Library.")
+        if kind == "video" and not s.get("file"):
+            raise ValueError("Video: pick a video.")
         if kind == "model" and not s.get("engine"):
             raise ValueError("3D model: pick an engine.")
         if kind == "model" and parent.get(i) in nodes and nodes[parent[i]]["type"] == "views" \
@@ -461,8 +476,11 @@ def _check(raw: Any, keep: set[str] | None = None, above: set[str] = frozenset()
             while at is not None:
                 up.append(nodes[at]["type"])
                 at = parent.get(at)
-            if root["type"] != "picture" or "split" in up:
+            if root["type"] not in ("picture", "video") or "split" in up:
                 raise ValueError("Repaint: pick a picture to paint it from (its line has none to give it).")
+        if n["type"] == "copyvideo" and i not in above and not n["settings"].get("file") and root["type"] != "video":
+            raise ValueError("Copy a video: there is no video to copy. Pick one on this box, or start its line "
+                             "with a Video box.")
         if n["type"] == "split" and root["type"] == "picture" and not root["settings"].get("file") \
                 and root["settings"].get("goal", "character") != "set":
             raise ValueError("Split into props needs a sheet of nine: set its Picture to a sheet of nine.")
@@ -574,6 +592,10 @@ class _Planner:
             elif kind == "move":
                 stage.first_move = s["move"]
                 stage.move_settings = {k: s[k] for k in ("speed", "in_place") if k in s}
+            elif kind == "video":
+                stage.video_settings = {"video": s["file"], **({"start": s["start"]} if "start" in s else {})}
+            elif kind == "copyvideo":
+                stage.copy_settings = copy_settings(s, root["settings"] if root["type"] == "video" else {})
             nexts = self.step_children(at)
             if single or kind in FANS or stage.count > 1 or len(nexts) != 1 or g.nodes[nexts[0]]["type"] in ("parts", "combine"):
                 break     # Pick out parts runs once per part and Put together once for all: each a stage of its own
@@ -622,7 +644,7 @@ def _chosen(g: _Graph, node_id: str, results: dict[str, list[dict[str, Any]]], c
     """The one file a box hands on to `child`: what it was given, the try dragged onto that line,
     the result picked on the box, or its only result."""
     n = g.nodes[node_id]
-    if n["type"] in ROOTS and n["settings"].get("file"):
+    if n["type"] in GIVEN and n["settings"].get("file"):
         return n["settings"]["file"]
     done = [r["file"] for r in results.get(node_id, []) if r.get("status") == "done" and r.get("file")]
     if g.picks.get((node_id, child)) in done:
@@ -749,6 +771,17 @@ def plan_redo(raw: Any, node_id: str, file: str, note: str | None, results: dict
     return plan
 
 
+def copy_settings(box: dict[str, Any], video_box: dict[str, Any]) -> dict[str, Any]:
+    """What a Copy a video box copies: its own video and the part it names, or, with no video
+    of its own, the Video box's at the head of its line, part and all (the model was built from
+    that part's first frame, so that is the part it stands like). The seed is the box's own."""
+    source = box if box.get("file") else video_box
+    out = {"video": source["file"], **{k: source[k] for k in ("start", "seconds") if k in source}}
+    if "seed" in box:
+        out["seed"] = box["seed"]
+    return out
+
+
 def doing(line: str) -> str:
     """A plan line as what is happening: "Run 2, once for each part from run 1: 3D model" reads
     "3D model, once for each part from run 1" (canvas.js runBanner says it the same way)."""
@@ -794,6 +827,9 @@ def describe_plan(plan: Plan) -> list[str]:
             lines.append(f"{run}, from what run {index[after.id]} made: {names}")
         else:
             lines.append(f"{run}: {names}")
+    if any("copied" in stage.steps for stage in plan.stages):
+        # said before the run, not found out after. Last: the lines above are one per stage, in order
+        lines.append(f"Copy a video: {COPY_VIDEO_USE_LIMIT}")
     return lines
 
 
@@ -1172,6 +1208,9 @@ class GraphRunner:
                           picture_settings=picture, finish_settings=dict(stage.finish_settings),
                           split_settings=dict(stage.split_settings), rig_settings=dict(stage.rig_settings),
                           move_settings=dict(stage.move_settings), made=made, client=client,
+                          video_settings=dict(stage.video_settings),
+                          # a new seed each run unless the box names one: making it again is another try
+                          copy_settings=({"seed": self.random(), **stage.copy_settings} if stage.copy_settings else {}),
                           part_name=job.get("part"), tool_settings=dict(stage.tool_settings),
                           gather=list(job.get("gather") or []), four_views=stage.four_views, fix_note=stage.fix_note,
                           redraw_engines=dict(stage.redraw_engines),
@@ -1286,7 +1325,14 @@ def box_types() -> dict[str, Any]:
         return spec[0]
     return {"types": {t: {"label": LABELS[t], "takes": list(TAKES[t]), "makes": MAKES[t],
                           "settings": {k: kind(v) for k, v in SETTINGS[t].items()}} for t in LABELS},
-            "notes": ["A canvas starts at a picture or asset box; every other box has exactly one line in.",
+            "notes": ["A canvas starts at a picture, asset or video box; every other box has exactly one line in.",
+                      ("A video box holds an uploaded video (MP4, MOV or WEBM, up to 200 MB) and makes a picture: the "
+                       "first frame of the part that starts at `start`, cut out. A 3D model built from it stands as "
+                       "the video starts."),
+                      ("A copyvideo box makes a model or a finished model move as the subject in a video moves. With "
+                       "no `file` of its own it copies the video box at the head of its line, part and all. The model "
+                       "must be standing like the first frame. " + COPY_VIDEO_USE_LIMIT + " That covers what it "
+                       "makes: tell the user before running it."),
                       "A Picture with count 2-4 makes options; the boxes below wait until one is picked.",
                       "A box after a split runs once for each prop.",
                       ("Save as format fbx_unreal is FBX for Unreal. Sized and turned for Unreal Engine, so moves play "

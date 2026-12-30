@@ -2,11 +2,24 @@
 // a graph into ordinary runs; this file only edits the graph and reads a run back.
 // No DOM here, so Node tests import this exact file.
 
+/** What a person is told about anything Copy a video makes (image_to_3dlab/provenance.py
+ *  ACTIONMESH_USE_LIMIT, word for word; tests/test_canvas_copy_video.py checks). */
+export const COPY_VIDEO_USE_LIMIT = "Research and learning use only, never for money. Meta's licence does not let you sell this, or use it in a game you make money from.";
+
+/** What kind of file each box's file field holds: it decides what Upload accepts, and whether
+ *  the Library has any to offer (it keeps pictures and models, not videos). */
+export const FILE_KINDS = { picture: 'picture', repaint: 'picture', asset: 'model', video: 'video', copyvideo: 'video' };
+export const UPLOAD_ACCEPT = {
+  picture: 'image/png,image/jpeg,image/webp', model: '.glb,model/gltf-binary',
+  video: '.mp4,.mov,.webm,video/mp4,video/quicktime,video/webm',
+};
+
 /** Every node: its name, its one-line hint, what it takes in, what it makes, and its runner step.
  *  tests/test_studio_canvas.py checks takes/makes/step against graph_api.py. */
 export const NODES = {
   picture: { tone: 'draw', label: 'Picture', hint: 'Draws a picture from your words, or uses one you already made.', takes: [], makes: 'picture', step: 'picture' },
   asset: { tone: 'source', label: 'Your 3D model', hint: 'Starts from a 3D model already in your Library.', takes: [], makes: 'model', step: null },
+  video: { tone: 'source', label: 'Video', hint: 'Holds a video you upload. Hands on its first frame, cut out, so a 3D model built from it stands as the video starts.', takes: [], makes: 'picture', step: 'frame' },
   back: { tone: 'draw', label: 'Front + back', hint: 'Draws the back too, so the 3D model is right all round. Best detail engine only.', takes: ['picture'], makes: 'pair', step: 'back' },
   parts: { tone: 'draw', label: 'Pick out parts', hint: 'Redraws each part you name (head, hair, hands) on its own, so each can become its own 3D model.', takes: ['picture'], makes: 'picture', step: 'part' },
   views: { tone: 'draw', label: 'Four views', hint: 'Draws its left, back and right too, so the 3D model is built from all four sides. Needs the Fast and clean engine.', takes: ['picture'], makes: 'views', step: 'views' },
@@ -21,6 +34,7 @@ export const NODES = {
   finish: { tone: 'finish', label: 'Finish', hint: 'Makes the model game-ready: cleaner shape, lighter file.', takes: ['model'], makes: 'finished', step: 'finished' },
   rig: { tone: 'move', label: 'Rig', hint: 'Adds a skeleton so it can move. Humanoids work best.', takes: ['model', 'finished', 'props'], makes: 'rigged', step: 'rigged' },
   move: { tone: 'move', label: 'Move', hint: 'Plays a move on the rigged model.', takes: ['rigged'], makes: 'animated', step: 'animated' },
+  copyvideo: { tone: 'move', label: 'Copy a video', hint: `Makes the model move the way the subject in a video moves. ${COPY_VIDEO_USE_LIMIT}`, takes: ['model', 'finished'], makes: 'animated', step: 'copied' },
   export: { tone: 'source', label: 'Export', hint: 'Lists the files to take into your game.', takes: ['model', 'finished', 'rigged', 'animated', 'props'], makes: null, step: null },
 };
 
@@ -384,7 +398,7 @@ export function tagText(node, count = 0) {
 }
 
 /** Boxes whose tries come out different each time: one can simply be made again (graph_api.REMAKE). */
-export const REMAKE = ['picture', 'parts', 'model', 'repaint'];
+export const REMAKE = ['picture', 'parts', 'model', 'repaint', 'copyvideo'];
 
 /** What can be done over for one try of box `id`: `note` (say what is wrong: pictures only, a 3D
  *  engine reads no words) and `again` (the same box, a new seed). A file you gave takes neither. */

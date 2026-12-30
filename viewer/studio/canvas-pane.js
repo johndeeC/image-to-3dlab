@@ -3,7 +3,7 @@
 // turns events into those calls and patches the boxes by id. The runs happen on the server
 // (/api/graphs, docs/canvas.md). Boxes reuse the kit pane's node look.
 
-import { NODES, NODE_W, PORT_Y, newGraph, addNode, removeNodes, moveNodes, setSetting, connect, canConnect, removeEdge,
+import { NODES, FILE_KINDS, UPLOAD_ACCEPT, NODE_W, PORT_Y, newGraph, addNode, removeNodes, moveNodes, setSetting, connect, canConnect, removeEdge,
   edgePath, starter, nodeState, runningNode, takersOf, addConnected, connectSelected, group, ungroup, renameGroup,
   groupBounds, pickResult, downstreamOf, isChoice, edgeFile, useResult, addFromResult, tileFace, tagText,
   optionTiles, makeRoom, curve, OPTION_W, OPTION_OFFSET, redoChoices, mergeRun, finishRun, runBanner, lineStarts, queuedBoxes, downloads } from './canvas.js';
@@ -181,7 +181,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       const file = node.settings[box.dataset.fileField];
       const html = file
         ? `<span class="hint" title="${esc(file)}">${esc(file.split('/').pop())}</span><button type="button" class="x" data-clear-file aria-label="Stop using this file">×</button>`
-        : `<button type="button" class="ghost small" data-library>From Library</button>${['picture', 'repaint', 'asset'].includes(node.type) ? '<button type="button" class="ghost small" data-upload>Upload</button>' : ''}`;
+        : `${FILE_KINDS[node.type] === 'video' ? '' : '<button type="button" class="ghost small" data-library>From Library</button>'}${FILE_KINDS[node.type] ? '<button type="button" class="ghost small" data-upload>Upload</button>' : ''}`;
       if (box.dataset.shown !== html) { box.innerHTML = html; box.dataset.shown = html; }
     }
   }
@@ -699,8 +699,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   function upload(id) {
     const input = document.createElement('input');
     input.type = 'file';
-    const model = graph.nodes.find((n) => n.id === id)?.type === 'asset';
-    input.accept = model ? '.glb,model/gltf-binary' : 'image/png,image/jpeg,image/webp';
+    input.accept = UPLOAD_ACCEPT[FILE_KINDS[graph.nodes.find((n) => n.id === id)?.type] || 'picture'];
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return;

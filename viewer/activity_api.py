@@ -26,9 +26,9 @@ HISTORY_NAME = ".activity.jsonl"
 TERMINAL = {"done", "error", "cancelled"}
 STALL_SECONDS = 180
 STEPS = ("picture", "back", "model", "finished", "split", "rigged", "animated", "part", "repaint",
-         "cutout", "remesh", "unwrap", "export", "combine", "left", "right", "fix")
+         "cutout", "remesh", "unwrap", "export", "combine", "left", "right", "fix", "frame", "copied")
 # The short tool jobs (viewer/tool_jobs.py): what each reads from `made`, in order of preference.
-TOOL_STEPS = {"cutout", "remesh", "unwrap", "export", "combine"}
+TOOL_STEPS = {"cutout", "remesh", "unwrap", "export", "combine", "frame"}
 # A chain of only these runs beside one that uses a big model (a picture, a 3D build...): Blender
 # and the background remover barely touch what those need. One such side chain at a time.
 SIDE_STEPS = TOOL_STEPS
@@ -36,19 +36,23 @@ LABELS = {"picture": "Picture", "back": "Back picture", "model": "3D model", "fi
           "split": "Split into props", "rigged": "Rig", "animated": "Animate", "skin": "Skin",
           "part": "Pick out a part", "repaint": "Repaint", "cutout": "Cut out background",
           "remesh": "Quad remesh", "unwrap": "UV unwrap", "export": "Save as", "combine": "Put together",
-          "left": "Left view", "right": "Right view", "fix": "Fix the picture"}
+          "left": "Left view", "right": "Right view", "fix": "Fix the picture",
+          # a video's first frame, cut out; and a model made to move as the video does (viewer/actionmesh_api.py)
+          "frame": "First frame", "copied": "Copy a video"}
 KIND = {"picture": "image", "back": "image", "model": "generate", "finished": "finish", "split": "props",
         "rigged": "animate", "animated": "animate", "part": "image", "repaint": "generate",
-        **{step: "tool" for step in ("cutout", "remesh", "unwrap", "export", "combine")},
-        "left": "image", "right": "image", "fix": "image"}
+        **{step: "tool" for step in ("cutout", "remesh", "unwrap", "export", "combine", "frame")},
+        "left": "image", "right": "image", "fix": "image", "copied": "animate"}
 # The `made` key each step's file lands under. Several steps write the same one (a remesh, then an
 # unwrap, each "model"), so what each step made is also kept apart, in Chain.step_made.
 STEP_MADE = {"picture": "picture", "back": "back", "model": "model", "finished": "finished", "rigged": "rigged",
              "animated": "animated", "split": "split", "part": "picture", "repaint": "model", "cutout": "picture",
              "remesh": "model", "unwrap": "model", "combine": "model", "export": "export", "left": "left", "right": "right",
-             "fix": "picture"}
+             "fix": "picture", "frame": "picture", "copied": "animated"}
 # The Finish choices a plan may carry (the same ones the Steps panel's Finish sends).
 MOVE_KEYS = ("speed", "arm_spread", "in_place")
+VIDEO_KEYS = ("video", "start")                  # what a plan may tell the first-frame job
+COPY_KEYS = ("video", "start", "seconds", "seed")   # ...and Copy a video (viewer/actionmesh_api.py checks them)
 SPLIT_KEYS = ("names",)       # what a plan may tell the props job (props_api.normalise_names checks them)
 RIG_KEYS = ("bone_names",)   # what a plan may tell the rig job (autorig_api checks the value)
 # Every Detail choice the studio and agents offer must be able to pass (mcp_server.FINISH_DETAILS):
@@ -145,6 +149,8 @@ class Chain:
     move_settings: dict[str, Any] = field(default_factory=dict)      # speed, arm_spread, in_place (the animate job checks them)
     rig_settings: dict[str, Any] = field(default_factory=dict)       # bone_names (the rig job checks it)
     split_settings: dict[str, Any] = field(default_factory=dict)     # names of the props (the props job checks them)
+    video_settings: dict[str, Any] = field(default_factory=dict)     # a "frame" step: the video and where its part starts
+    copy_settings: dict[str, Any] = field(default_factory=dict)      # a "copied" step: the video, the part of it, the seed
     made: dict[str, str | None] = field(default_factory=dict)       # picture/model/finished/rigged paths
     upload: tuple[str, bytes] | None = None                          # (file name, bytes) when the user gave a file
     back_upload: tuple[str, bytes] | None = None                     # the user's own back picture, for front + back
@@ -372,8 +378,10 @@ class ChainRunner:
             # the new model is the model from here on; an older finished one would be rigged instead
             chain.made["model"] = final.get("model")
             chain.made.pop("finished", None)
-        elif step == "cutout":
+        elif step in ("cutout", "frame"):
             chain.made["picture"] = final.get("picture")
+        elif step == "copied":
+            chain.made["animated"] = event.get("path")
         elif step == "export":
             chain.made["export"] = final.get("file")
         elif step == "model":
@@ -539,6 +547,12 @@ class ChainRunner:
             body = json.dumps({"model": chain.made["rigged"], "preset": chain.first_move,
                                **chain.move_settings}).encode()
             return kind, self._post("/api/animate/play", body, "application/json")
+        if step == "copied":
+            model = chain.made.get("finished") or chain.made.get("model")
+            if not model or not chain.copy_settings.get("video"):
+                raise ValueError("Copy a video needs a 3D model and a video")
+            body = json.dumps({"model": model, **{k: v for k, v in chain.copy_settings.items() if k in COPY_KEYS}}).encode()
+            return kind, self._post("/api/copy-video", body, "application/json")
         if step == "split":
             if not chain.made.get("model"):
                 raise ValueError("Splitting needs the prop sheet's 3D model")
@@ -562,6 +576,10 @@ class ChainRunner:
             if not made.get("picture"):
                 raise ValueError("Cutting out needs a picture, and there is none yet")
             return {"picture": made["picture"]}
+        if step == "frame":
+            if not chain.video_settings.get("video"):
+                raise ValueError("This step needs a video, and there is none yet")
+            return {k: v for k, v in chain.video_settings.items() if k in VIDEO_KEYS}
         if step == "combine":
             if len(chain.gather) < 2:
                 raise ValueError("Putting together needs two or more models")
@@ -665,6 +683,8 @@ def chain_from_form(form: dict[str, dict[str, Any]]) -> Chain:
         finish = json.loads(text("finish_settings") or "{}")
         move = json.loads(text("move_settings") or "{}")
         rig = json.loads(text("rig_settings") or "{}")
+        video = json.loads(text("video_settings") or "{}")
+        copy = json.loads(text("copy_settings") or "{}")
         back_settings = json.loads(text("back_settings") or "{}")
     except ValueError as exc:
         raise ValueError(f"the plan is not readable: {exc}") from exc
@@ -693,6 +713,8 @@ def chain_from_form(form: dict[str, dict[str, Any]]) -> Chain:
         finish_settings={k: finish[k] for k in FINISH_KEYS if k in finish} if isinstance(finish, dict) else {},
         move_settings={k: move[k] for k in MOVE_KEYS if k in move} if isinstance(move, dict) else {},
         rig_settings={k: rig[k] for k in RIG_KEYS if k in rig} if isinstance(rig, dict) else {},
+        video_settings={k: video[k] for k in VIDEO_KEYS if k in video} if isinstance(video, dict) else {},
+        copy_settings={k: copy[k] for k in COPY_KEYS if k in copy} if isinstance(copy, dict) else {},
         made={k: str(v) for k, v in made.items() if k in ("picture", "back", "model", "finished", "rigged") and v},
         upload=(upload.get("filename") or "upload", upload["data"]) if upload and upload.get("filename") and upload.get("data") else None,
         back_upload=back_upload,
