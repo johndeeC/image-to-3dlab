@@ -123,7 +123,7 @@ def test_the_catalogue_card_quotes_the_same_download_and_the_same_words():
     assert card.license_url == actionmesh_api.ACTIONMESH.licence.license_url
     assert card.caveat == provenance.ACTIONMESH_USE_LIMIT and provenance.ACTIONMESH_USE_LIMIT in card.tradeoff
     assert "not only running it" in card.tradeoff and "ready-made moves cannot be played on it" in card.tradeoff
-    assert "we have not run it yet" in card.tradeoff
+    assert "smaller Macs are untested" in card.tradeoff
     listed = {b["id"]: b for b in backend_catalog.catalog_status(backend_catalog.APPLE)["backends"]}
     assert listed["copy-video"]["kind"] == "tool" and listed["copy-video"]["supported_here"] is True
     elsewhere = backend_catalog.BY_ID["copy-video"].describe(backend_catalog.NVIDIA)

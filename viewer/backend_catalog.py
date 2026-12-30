@@ -1119,9 +1119,9 @@ CATALOG: tuple[Backend, ...] = (
         tradeoff=(f"{COPY_VIDEO_USE_LIMIT} That covers what it makes, not only running it, so every "
                   "model it animates is recorded research-only. The model must be standing like the "
                   "subject in the first frame, and it copies 1.5 to 10 seconds of video. It moves by "
-                  "many loose joints, not a skeleton, so ready-made moves cannot be played on it. Its "
-                  "author measured about 100 seconds for 4 seconds of video, and 11 GB of memory, on "
-                  "an M3 Max; we have not run it yet."),
+                  "many loose joints, not a skeleton, so ready-made moves cannot be played on it. 4 "
+                  "seconds of video take about a minute on an M5 Max and three on an M3 Max, with about "
+                  "11 GB of memory; smaller Macs are untested."),
         license_name="FAIR Noncommercial Research License v1 (Meta)",
         license_url=COPY_VIDEO_LICENSE_URL,
         install="scripts/bootstrap_actionmesh.py",

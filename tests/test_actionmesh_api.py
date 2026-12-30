@@ -124,18 +124,21 @@ def test_the_part_follows_the_video_and_a_part_that_does_not_fit_says_how_long_t
         api.fit_part(asked, {"seconds": 3.0})
     assert api.fit_part(asked, {"seconds": 4.0}) == {
         "start": 1.0, "seconds": 3.0, "frames": 37, "estimate_seconds": api.estimate_seconds(37),
-        "estimate": api.estimate_words(api.estimate_seconds(37))}
+        "estimate": api.estimate_words(37)}
 
 
-def test_the_estimate_comes_from_the_author_s_timing_and_says_whose_mac():
+def test_the_estimate_comes_from_two_timed_macs_and_says_whose():
     assert [api.windows(n) for n in (16, 17, 31, 32, 46, 121)] == [1, 2, 2, 3, 3, 8]
-    # the author's run: 46 frames, 3 stretches of 15 passes, 100 s in all
-    assert 93 <= api.STEP_SECONDS * ENGINE.steps * api.windows(46) <= 94
-    assert 140 <= api.estimate_seconds(46) <= 160                  # ...plus loading, the shape and our cut-out
-    assert api.estimate_words(150) == ("About 2 minutes on an M3 Max. Other Macs take longer, and it uses "
-                                       "about 11 GB of memory.")
-    assert api.estimate_words(65).startswith("About 1 minute on") and api.estimate_words(40).startswith("About 40 seconds")
-    assert api.estimate_seconds(121) < 7 * 60                      # the longest part: about six minutes there
+    ours, author = api.TIMINGS
+    assert (ours.mac, author.mac) == ("an M5 Max", "an M3 Max")
+    assert 65 <= api.estimate_seconds(48) <= 75                    # our run: 48 frames, 70 s in all
+    # the author's: 46 frames, 3 stretches of 15 passes, 93 s of them; ours adds the cut-out
+    assert 93 <= author.step * ENGINE.steps * api.windows(46) <= 94
+    assert 140 <= api.estimate_seconds(46, on=author) <= 160
+    assert api.estimate_words(49) == ("About 1 minute on an M5 Max, about 3 minutes on an M3 Max. "
+                                      "It uses about 11 GB of memory.")
+    assert api.estimate_words(19).startswith("About 30 seconds on an M5 Max, about 2 minutes on")
+    assert api.estimate_seconds(121, on=author) < 7 * 60           # the longest part: about six minutes there
 
 
 def test_a_copied_move_is_named_from_its_video_with_dashes_only():

@@ -19,8 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   use it in a game you make money from.** The result is a new version in the Library and Save
   as takes it. It moves by many loose joints, not a skeleton, so ready-made moves cannot be
   played on it. Needs the Copy a video engine (Meta ActionMesh V2, 5.35 GB) from Setup; Apple
-  Silicon only. **Not run on our machine yet**: built and tested with a stand-in, so the
-  timings are the port author's. See `docs/copy-video.md`.
+  Silicon only. 4 seconds of video take about a minute on an M5 Max. See `docs/copy-video.md`.
 - Canvas: two new boxes. **Video** holds an uploaded video and hands on its first frame, cut
   out, as a picture. **Copy a video** takes a model or a game-ready model and makes it move;
   with no video of its own it copies the Video box at the start of its line, so

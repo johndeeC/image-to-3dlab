@@ -55,7 +55,8 @@ export function fromVideoPlan({ video, name, start, seconds, seed, engine, want 
     description: name || 'From a video',
     videoSettings: { video, ...(part.start != null ? { start: part.start } : {}) },
     copySettings: part,
-    finishSettings: want === 'character' ? { height_m: 1.8 } : { upright: true },
+    // never stood upright: the model must stay in the pose the video starts in
+    finishSettings: want === 'character' ? { height_m: 1.8 } : {},
   };
 }
 
@@ -63,7 +64,8 @@ export function fromVideoPlan({ video, name, start, seconds, seed, engine, want 
 export function partWords(plan) {
   if (!plan) return '';
   const from = Number(plan.start) ? ` from ${Number(plan.start)} s` : '';
-  return `Copies ${Number(plan.seconds)} s${from} of a ${Number(plan.video?.seconds ?? plan.seconds)} s video. ${plan.estimate}`;
+  const whole = Math.round(Number(plan.video?.seconds ?? plan.seconds) * 10) / 10;
+  return `Copies ${Number(plan.seconds)} s${from} of a ${whole} s video. ${plan.estimate}`;
 }
 
 /** A job update as the form says it. */
@@ -81,7 +83,8 @@ export function useLimitHtml(words) {
 /** The fields both forms share: the video, the part of it, the seed. `p` prefixes the data keys. */
 function partFields(tool) {
   const l = tool.limits;
-  return `<label class="field"><span>Video</span><input type="file" data-cv="file" accept="${esc(tool.accept)}">
+  return `<label class="drop" data-cv="drop"><input type="file" class="vh" data-cv="file" accept="${esc(tool.accept)}" aria-label="Video">
+      <span data-cv="picked">Drop a video here, or click to choose</span>
       <small class="hint">${esc(tool.kinds.join(', '))}, up to ${esc(l.upload_mb)} MB. Show all of one subject, the whole way through.</small></label>
     <div class="row">
       <label class="field"><span>Start (s)</span><input type="number" data-cv="start" min="0" step="0.1" placeholder="0"></label>
@@ -156,7 +159,7 @@ async function postJson(fetchImpl, url, body) {
 /** Wire the shared fields. A picked video is sent and looked at straight away, so a video that
  *  cannot be used is refused now, in words, and a good one shows the part and the estimate
  *  before anything runs. Returns { ready(): the checked request or null, forget() }. */
-export function wirePart(root, tool, { model = null, fetchImpl = fetch } = {}) {
+export function wirePart(root, tool, { model = null, more = '', fetchImpl = fetch } = {}) {
   const at = (key) => root.querySelector(`[data-cv="${key}"]`);
   const say = (text) => { at('say').textContent = text; };
   let kept = null, checked = null, turn = 0;
@@ -169,12 +172,13 @@ export function wirePart(root, tool, { model = null, fetchImpl = fetch } = {}) {
       const plan = await postJson(fetchImpl, '/api/copy-video/check', model ? copyVideoRequest(asked(), model) : partRequest(asked()));
       if (mine !== turn) return;   // a newer look is on its way
       checked = plan;
-      say(partWords(plan));
+      say(partWords(plan) + more);
     } catch (error) { if (mine === turn) say(error.message); }
   };
   at('file').onchange = async () => {
     kept = checked = null;
     const file = at('file').files?.[0];
+    at('picked').textContent = file?.name || 'Drop a video here, or click to choose';
     const problem = videoFileProblem(file, tool);
     if (problem) { say(problem); return; }
     say('Looking at the video…');
@@ -189,6 +193,14 @@ export function wirePart(root, tool, { model = null, fetchImpl = fetch } = {}) {
     } catch (error) { say(error.message); }
   };
   at('start').onchange = at('seconds').onchange = check;
+  const drop = at('drop');
+  drop.ondragover = (event) => event.preventDefault();
+  drop.ondrop = (event) => {
+    event.preventDefault();
+    if (!event.dataTransfer?.files?.length) return;
+    at('file').files = event.dataTransfer.files;
+    at('file').onchange();
+  };
   return {
     say,
     name: () => at('file').files?.[0]?.name?.replace(/\.[^.]+$/, '') || '',
@@ -240,7 +252,7 @@ export function openFromVideo({ stage, tool, engines, onStart, onBack = () => {}
   at('back').onclick = () => onBack();
   const go = at('go');
   if (go) {
-    const part = wirePart(sheet, tool, { fetchImpl });
+    const part = wirePart(sheet, tool, { fetchImpl, more: ' Building the 3D model comes first, and takes a few minutes more.' });
     sheet.querySelector('form').onsubmit = (event) => {
       event.preventDefault();
       const asked = part.ready();

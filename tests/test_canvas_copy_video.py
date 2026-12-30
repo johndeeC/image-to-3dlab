@@ -71,6 +71,15 @@ def test_video_to_model_to_finish_to_copy_works_with_nothing_else_to_set():
     assert lines[-1] == f"Copy a video: {provenance.ACTIONMESH_USE_LIMIT}"      # said before the run
 
 
+def test_a_prop_built_from_a_video_is_not_stood_upright_unless_asked():
+    """Standing it upright would tilt it out of the pose the video starts in."""
+    def finish_of(**box):
+        line = graph([node("v1", "video", file=VIDEO, goal="prop"), node("m1", "model", engine="pixal3d"), node("f1", "finish", **box),
+                      node("c1", "copyvideo")], [("v1", "m1"), ("m1", "f1"), ("f1", "c1")])
+        return ga.plan_graph(line, RECIPES).stages[0].finish_settings
+    assert finish_of() == {} and finish_of(upright=True) == {"upright": True}
+
+
 def test_a_video_picked_on_the_copy_box_wins_with_its_own_part():
     own = graph([node("a1", "asset", file="finish/k/knight.glb"),
                  node("c1", "copyvideo", file="videos/uploads/dance__00000000.mov", start=2, seconds=5, seed=9)],
@@ -241,5 +250,5 @@ def test_the_fields_are_few_plain_and_say_how_the_model_should_stand():
     assert "Leave empty to copy the Video box at the start of this line" in by_key["file"][2]
     assert "standing like its first frame" in by_key["file"][2]
     assert by_key["seed"][5] is True and by_key["start"][5] is True          # under More settings
-    assert "about 3 minutes on an M3 Max" in by_key["seconds"][2]
+    assert "about 1 minute on an M5 Max, 3 on an M3 Max" in by_key["seconds"][2]
     assert by_key["seconds"][4] == [1.5, 10] and fields["video"][2][4] == [1.5, 10]

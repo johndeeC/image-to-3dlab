@@ -56,7 +56,7 @@ def test_the_form_on_a_model_reads_in_plain_words_and_says_the_limit_before_the_
     assert words_of(html) == (
         "Copy a video Makes a 3D model move the way the subject in a video moves. "
         "The model should be standing like the subject in the first frame of the part you pick. "
-        "Video MP4, MOV, WEBM, up to 200 MB. Show all of one subject, the whole way through. "
+        "Drop a video here, or click to choose MP4, MOV, WEBM, up to 200 MB. Show all of one subject, the whole way through. "
         "Start (s) Length (s) Which part to copy: 1.5 to 10 seconds. "
         "Advanced Seed The same seed gives the same result. "
         f"{LIMIT} Copy the video Cancel")
@@ -125,10 +125,12 @@ def test_from_a_video_is_a_plan_the_studio_s_own_run_takes(monkeypatch):
     assert out["steps"] == ["frame", "model", "finished", "copied"] and out["plan"]["steps"] == out["steps"]
     assert out["plan"]["videoSettings"] == {"video": "videos/uploads/hop.mp4", "start": 0.5}
     assert out["plan"]["copySettings"] == {"video": "videos/uploads/hop.mp4", "start": 0.5}
+    assert _run("console.log(JSON.stringify(m.fromVideoPlan({ video: 'v.mp4', want: 'prop' }).finishSettings))") == {}   # never tilted out of its pose
     assert out["plan"]["engine"] == "pixal3d" and out["plan"]["finishSettings"] == {"height_m": 1.8}
     words = words_of(out["html"])
     assert words.startswith("Create Start from a video Builds the 3D model from the first frame of the part you pick, so it "
-                            "starts in the right pose, then makes it copy the video.")
+                            "starts in the right pose, then makes it copy the video. Start where arms, legs and tail are "
+                            "clear of each other: parts that touch in that frame are built joined, and stretch when they part.")
     assert "What is it? Kind A character A prop 3D engine Best detail" in words     # the engine by the name Create uses
     assert "Builds the model from the first frame." in words
     assert words.endswith(f"{LIMIT} Back Make it")                                  # the limit sits beside the button
@@ -173,7 +175,7 @@ def test_picking_a_video_sends_it_checks_it_and_says_what_is_wrong_before_anythi
     told = tool(monkeypatch)
     out = _run("""
       const el = (extra = {}) => ({ value: '', textContent: '', hidden: false, disabled: false, files: [], ...extra });
-      const parts = { file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({ hidden: true }) };
+      const parts = { file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({ hidden: true }), picked: el(), drop: el() };
       const form = { querySelector: (sel) => parts[sel.match(/data-cv="(\\w+)"/)[1]] };
       const card = { querySelector: (sel) => (sel.includes('"form"') ? form : null) };
       const sent = [];
@@ -221,6 +223,7 @@ def test_the_page_is_wired_with_few_lines_and_asks_the_server_for_the_words():
     assert "/api/copy-video/defaults" in app and "get copyVideo()" in app and "openFromVideo(" in app
     create = (STUDIO / "create.js").read_text(encoding="utf-8")
     assert ">A video</button>" in create and "onFromVideo = null" in create           # a fourth "Start from"
+    assert "place === 'asset' && !current?.copied_video ? viewer.currentClip()" in app     # no Footsteps: it has no feet to find
     steps = (STUDIO / "steps.js").read_text(encoding="utf-8")
     assert "copyVideoHtml(ctx.copyVideo, asset)" in steps and "wireCopyVideo(card, asset, ctx)" in steps
     module = (STUDIO / "copy-video.js").read_text(encoding="utf-8")

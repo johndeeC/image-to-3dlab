@@ -109,7 +109,7 @@ export const FIELDS = {
   ],
   video: [
     ['file', 'Video', 'An MP4, MOV or WEBM, up to 200 MB, showing all of one subject.', 'file'],
-    ['start', 'Start (s)', 'Where the part to copy begins. Its first frame becomes the picture.', 'number', [0, 3600]],
+    ['start', 'Start (s)', 'Where the part to copy begins. Its first frame becomes the picture: pick a moment where arms and legs are clear of each other.', 'number', [0, 3600]],
     ['seconds', 'Length (s)', 'How much to copy, 1.5 to 10 seconds. Blank is 4, or what the video has.', 'number', [1.5, 10]],
     ['goal', 'It is', 'Finish stands a character 1.8 m tall and a prop upright.', 'select', () => [['character', 'A character'], ['prop', 'A prop']], true],
   ],
@@ -166,7 +166,7 @@ export const FIELDS = {
   copyvideo: [
     ['file', 'Video', 'Leave empty to copy the Video box at the start of this line. Or pick one here: the model should be standing like its first frame.', 'file'],
     ['start', 'Start (s)', 'For a video picked here: where the part to copy begins.', 'number', [0, 3600], true],
-    ['seconds', 'Length (s)', 'For a video picked here: 1.5 to 10 seconds. 4 seconds takes about 3 minutes on an M3 Max.', 'number', [1.5, 10], true],
+    ['seconds', 'Length (s)', 'For a video picked here: 1.5 to 10 seconds. 4 seconds takes about 1 minute on an M5 Max, 3 on an M3 Max.', 'number', [1.5, 10], true],
     ['seed', 'Seed', 'The same seed gives the same result. Blank is a new try each run.', 'number', [0, 2147483647], true],
   ],
   export: [],

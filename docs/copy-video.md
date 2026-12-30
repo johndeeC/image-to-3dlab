@@ -11,10 +11,6 @@ for now: Meta's own code needs an NVIDIA card and is not set up here.
 > this, or use it in a game you make money from.** That covers what it makes, not only running
 > it. See [the licence](#the-licence) below.
 
-**Not run here yet.** Everything below is built and tested with a stand-in for the engine.
-The weights have not been downloaded on our machine, so the timings are the port author's and
-the first real run is still to do ([what a real run will tell us](#what-only-a-real-run-can-tell-us)).
-
 ## Two ways in
 
 **On a model you have.** Open a model in the studio. Under **Rig**, open **Copy a video**, pick
@@ -22,10 +18,11 @@ a video, and press **Copy the video**. The model should be **standing like the s
 first frame** of the part you pick; the engine starts from that pose and cannot guess another.
 The result is a new version of the asset in the Library, playing in the 3D view.
 
-**From a video alone.** In Create, under **Start from**, pick **A video**. The first frame of the part you pick
-becomes the picture, its background is cut out, the 3D engine you choose builds the model from
-it, Finish makes it game-ready, and then it copies the video. Because the model is built from
-the first frame, it starts in the right pose.
+**From a video alone.** In Create, under **Start from**, pick **A video**. The first frame of the
+part you pick becomes the picture, its background is cut out, the 3D engine you choose builds
+the model from it, Finish makes it game-ready, and then it copies the video. Because the model
+is built from the first frame, it starts in the right pose. Finish never stands a prop upright
+here, as it does elsewhere: that would tilt it out of that pose.
 
 On the canvas it is two boxes, **Video** and **Copy a video**: see [canvas](canvas.md).
 
@@ -53,19 +50,18 @@ A video it cannot follow is refused in seconds, in words, before the long part:
 
 ## How long it takes
 
-The port's author measured 100 seconds for 46 frames on an M3 Max, almost all of it in the
-part that works out the movement: 15 passes over each stretch of 16 frames, about 2 seconds a
-pass. The studio says its estimate before the run, from those numbers:
+We timed it on an M5 Max: 4 seconds of video took 70 seconds, 41 of them our own background
+remover clearing 48 frames. The port's author measured 100 seconds for 46 frames on an M3 Max
+without the remover. The studio says its estimate before the run, for both:
 
-| Length | Frames | About, on an M3 Max |
-|---|---|---|
-| 1.5 s | 19 | 1 minute |
-| 4 s | 49 | 3 minutes |
-| 10 s | 121 | 6 minutes |
+| Length | Frames | On an M5 Max | On an M3 Max |
+|---|---|---|---|
+| 1.5 s | 19 | 35 seconds | 1 minute and a half |
+| 4 s | 49 | 1 minute and a quarter | 3 minutes |
+| 10 s | 121 | 2 minutes and a half | 6 minutes |
 
-It used 10.8 GB of memory at its peak there. Other Macs take longer; a 16 GB Mac is tight.
-One second of each frame's estimate is our own background remover, which we have not timed
-for this job.
+It uses about 11 GB of memory at its peak; a 16 GB Mac is tight. Smaller Macs are untested.
+From a video alone, building the 3D model comes first and takes a few minutes more.
 
 ## What you get
 
@@ -155,18 +151,14 @@ video)` says what would run and what the licence allows, and starts nothing; `co
 starts it, once you have said yes. `copy_video_status` follows it. On a canvas the boxes are
 `video` and `copyvideo`. No tool downloads the engine: `install_backend("copy-video")` asks first.
 
-## What only a real run can tell us
+## How well it follows
 
-The engine has never run here. Once the download is approved:
+Checked by eye on 2026-12-30, on three runs beside their videos:
 
-1. `python scripts/bootstrap_actionmesh.py` and say yes. Does every pinned package install
-   together on Python 3.11? `--verify` afterwards names any package uv added that the list
-   does not pin, and any file whose SHA-256 is off.
-2. `python scripts/bootstrap_actionmesh.py --verify`.
-3. Copy a 4 second video onto a finished Pixal3D model in the studio. This tests the one thing
-   the stand-in cannot: our models say they need `EXT_texture_webp`, the port refuses any
-   required extension, so the studio takes that line out of a copy and puts it back after.
-   Does the port's own loader read that copy, and does the result still show its pictures?
-4. Time it, and watch memory. Is the estimate near? Is the remover a second a frame?
-5. Try **From a video**: is a model built from the first frame close enough in pose?
-6. Save the result as FBX, FBX for Unreal and USDZ, and open each where it is going.
+- Meta's own sample, a hopping kangaroo: the legs, body and tail keep time with the video.
+- Our knight copying a video of a raised arm: the arm goes up, holds and comes down with it,
+  armour, cape and pictures intact. He stood in an A-pose and the video began with arms down,
+  so a near miss in the starting pose can still work. A far one is untried.
+- FROMVIDEO
+
+Not tried: a real filmed video with a busy background, or a subject that turns right round.

@@ -493,9 +493,11 @@ def _names(text: str) -> str:
     return "\n".join("-".join(p.split()) for p in parts if p)
 
 
-def _finish(settings: dict[str, Any], goal: str) -> dict[str, Any]:
-    """A Finish box's choices as the finish job takes them; the goal's defaults first, as Create's."""
-    out: dict[str, Any] = {"height_m": 1.8} if goal == "character" else {"upright": True}
+def _finish(settings: dict[str, Any], goal: str, *, posed: bool = False) -> dict[str, Any]:
+    """A Finish box's choices as the finish job takes them; the goal's defaults first, as Create's.
+    `posed`: the model was built from a video's first frame and must stay in that pose, so it is
+    stood upright only when the box asks for it."""
+    out: dict[str, Any] = {"height_m": 1.8} if goal == "character" else {} if posed else {"upright": True}
     out.update(FINISH_DETAILS.get(settings.get("detail", ""), {}))
     if settings.get("pixel_match") is False:
         out["skip_photo"] = True
@@ -586,7 +588,7 @@ class _Planner:
                 if s.get("names"):
                     stage.split_settings = {"names": _names(s["names"])}
             elif kind == "finish":
-                stage.finish_settings = _finish(s, "prop" if props else goal)
+                stage.finish_settings = _finish(s, "prop" if props else goal, posed=root["type"] == "video")
             elif kind == "rig" and s.get("bone_names"):
                 stage.rig_settings = {"bone_names": s["bone_names"]}
             elif kind == "move":
@@ -1328,7 +1330,7 @@ def box_types() -> dict[str, Any]:
             "notes": ["A canvas starts at a picture, asset or video box; every other box has exactly one line in.",
                       ("A video box holds an uploaded video (MP4, MOV or WEBM, up to 200 MB) and makes a picture: the "
                        "first frame of the part that starts at `start`, cut out. A 3D model built from it stands as "
-                       "the video starts."),
+                       "the video starts. Pick a start where the limbs are clear of each other: parts that touch come out joined."),
                       ("A copyvideo box makes a model or a finished model move as the subject in a video moves. With "
                        "no `file` of its own it copies the video box at the head of its line, part and all. The model "
                        "must be standing like the first frame. " + COPY_VIDEO_USE_LIMIT + " That covers what it "

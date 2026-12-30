@@ -445,7 +445,8 @@ function showInView(asset, stepId, prop = 0) {
 const stepsCtx = {
   url: (relative) => url(relative),
   clip: () => {
-    const shown = openStep === 'animated' && place === 'asset' ? viewer.currentClip() : null;
+    // a model that copies a video has loose joints and no feet to find
+    const shown = openStep === 'animated' && place === 'asset' && !current?.copied_video ? viewer.currentClip() : null;
     return (shown && current?.clips?.find((c) => clipName(c.name) === shown.name)) || null;
   },
   viewer: { onFrame: (listener) => viewer.onFrame(listener), replay: () => viewer.replay() },

@@ -26,8 +26,8 @@ from, and everything made from it stays so (`provenance.mixed_class`). The words
 shown are `provenance.ACTIONMESH_USE_LIMIT`, the same in the studio, the agent tools and the
 command line.
 
-Timing is its author's, on an M3 Max: 100 s for 46 frames, 10.8 GB at its peak. Ours is
-untested until the weights are on disk. Limits refuse and never clip, as everywhere else.
+First run for real on 2026-12-30, on an M5 Max: 4 seconds of video in 70 s, over half of it our own
+background remover (`TIMINGS`). Limits refuse and never clip, as everywhere else.
 """
 
 from __future__ import annotations
@@ -70,7 +70,8 @@ ENGINE_NAME = "ActionMesh V2"          # named on Setup and in the docs, never o
 HINT = "Makes a 3D model move the way the subject in a video moves."
 MODEL_HINT = "The model should be standing like the subject in the first frame of the part you pick."
 FROM_VIDEO_HINT = ("Builds the 3D model from the first frame of the part you pick, so it starts in the "
-                   "right pose, then makes it copy the video.")
+                   "right pose, then makes it copy the video. Start where arms, legs and tail are clear of "
+                   "each other: parts that touch in that frame are built joined, and stretch when they part.")
 NOT_A_SKELETON = ("It moves by many loose joints, not a skeleton: ready-made moves cannot be played on it. "
                   "Save as takes it.")
 APPLE_ONLY = "Copy a video runs on Apple Silicon Macs only for now."
@@ -171,7 +172,7 @@ ACTIONMESH = CopyEngine(
     # Meta's own examples are rendered at 12 frames a second; the engine wants a moderate rate.
     fps=12.0, min_frames=16, window=16, steps=15,
     # 1.5 s is 19 frames, clear of the engine's floor of 16. 10 s is 121 frames: about six minutes
-    # on the author's M3 Max by `estimate_seconds`, and as long as we will promise untested.
+    # on the author's M3 Max by `estimate_seconds`.
     min_seconds=1.5, max_seconds=10.0, default_seconds=4.0,
 )
 
@@ -235,11 +236,21 @@ def is_installed(engine: CopyEngine = ACTIONMESH, hub: Path | None = None) -> bo
 
 # ----------------------------------------------------------------------------- how long it takes
 
-LOAD_SECONDS = 5.0        # the author: 2.5 s to load; a first run reads 5 GB from disk
-SHAPE_SECONDS = 6.0       # ...3.4 s to read the model's shape, 2.4 s to fit the skin
-STEP_SECONDS = 2.07       # ...2,066.7 ms a pass on an M3 Max, and that is nearly all of the run
-CUT_SECONDS = 1.0         # our remover on one frame. Not measured for this job: a guess, said as one
-MEASURED_ON = "an M3 Max"
+@dataclass(frozen=True)
+class Timing:
+    """What each stage of a run took on one Mac, in seconds."""
+
+    mac: str
+    load: float        # reading the engine from disk
+    shape: float       # reading the model's shape and fitting the skin
+    cut: float         # our background remover, one frame
+    step: float        # one pass over one stretch: nearly all of the engine's own time
+
+
+# The first is ours: 48 frames in 70 s and 46 in 28 s without the cut-out, 2026-12-30. The second
+# is the port author's (2,066.7 ms a pass), with a second a frame for the cut-out, a guess there.
+TIMINGS = (Timing("an M5 Max", load=2.2, shape=4.0, cut=0.86, step=0.41),
+           Timing("an M3 Max", load=5.0, shape=6.0, cut=1.0, step=2.07))
 
 
 def windows(frames: int, window: int = ACTIONMESH.window) -> int:
@@ -248,18 +259,21 @@ def windows(frames: int, window: int = ACTIONMESH.window) -> int:
     return 1 + max(0, math.ceil((int(frames) - window) / (window - 1)))
 
 
-def estimate_seconds(frames: int, engine: CopyEngine = ACTIONMESH) -> float:
-    """About how long a run of `frames` takes on the Mac it was measured on."""
-    return round(LOAD_SECONDS + SHAPE_SECONDS + CUT_SECONDS * frames
-                 + STEP_SECONDS * engine.steps * windows(frames, engine.window), 1)
+def estimate_seconds(frames: int, engine: CopyEngine = ACTIONMESH, on: Timing = TIMINGS[0]) -> float:
+    """About how long a run of `frames` takes on one of the Macs it was measured on."""
+    return round(on.load + on.shape + on.cut * frames + on.step * engine.steps * windows(frames, engine.window), 1)
 
 
-def estimate_words(seconds: float) -> str:
-    """The estimate as a person reads it, before the run: never promised for their Mac."""
-    minutes = seconds / 60.0
-    about = (f"About {max(1, round(minutes))} minute{'s' if round(minutes) > 1 else ''}" if seconds >= 50
-             else f"About {int(round(seconds, -1)) or 10} seconds")
-    return f"{about} on {MEASURED_ON}. Other Macs take longer, and it uses about 11 GB of memory."
+def _about(seconds: float) -> str:
+    minutes = max(1, round(seconds / 60.0))
+    return (f"about {minutes} minute{'s' if minutes > 1 else ''}" if seconds >= 50
+            else f"about {int(round(seconds, -1)) or 10} seconds")
+
+
+def estimate_words(frames: int, engine: CopyEngine = ACTIONMESH) -> str:
+    """The estimate as a person reads it, before the run: whose Mac each figure is from."""
+    said = ", ".join(f"{_about(estimate_seconds(frames, engine, on))} on {on.mac}" for on in TIMINGS)
+    return f"{said[0].upper()}{said[1:]}. It uses about 11 GB of memory."
 
 
 # ----------------------------------------------------------------------------- what was asked
@@ -338,9 +352,9 @@ def fit_part(request: dict[str, Any], video: dict[str, Any], engine: CopyEngine 
     frames = video_frames.frame_count(seconds, engine.fps)
     if frames < engine.min_frames:      # the limits above already keep this from happening; the engine's floor is said anyway
         raise video_frames.VideoProblem(f"That part is {frames} pictures long and the engine needs {engine.min_frames}.")
-    took = estimate_seconds(frames, engine)
+    took = estimate_seconds(frames, engine)      # on the fastest Mac we timed
     return {"start": start, "seconds": round(seconds, 1), "frames": frames,
-            "estimate_seconds": took, "estimate": estimate_words(took)}
+            "estimate_seconds": took, "estimate": estimate_words(frames, engine)}
 
 
 def clip_name(video: str, name: str = "") -> str:

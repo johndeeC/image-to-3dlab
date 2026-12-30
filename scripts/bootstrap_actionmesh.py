@@ -61,9 +61,9 @@ PYTHON_VERSION = "3.11"
 # The port's own list, less imageio-ffmpeg, and everything those pull in, each at the newest
 # version PyPI listed on 2026-12-30 (read from its JSON, nothing downloaded), except Hugging Face's
 # library and what it pulls in: those are the versions the move maker already runs on
-# (bootstrap_moves.PACKAGES), not one published the same day. NOT YET INSTALLED ANYWHERE: the
-# first real install is the test of this list, and `--verify` names anything uv added that is
-# not pinned here.
+# (bootstrap_moves.PACKAGES), not one published the same day. Installed
+# together and run for the first time that day. `--verify` names anything uv added that is not
+# pinned here.
 PACKAGES = [
     "mlx==0.33.0", "mlx-metal==0.33.0", "numpy==2.4.6", "scipy==1.17.1", "pillow==13.0.0", "trimesh==5.2.6",
     "safetensors==0.8.0", "huggingface-hub==1.33.0", "hf-xet==1.8.2", "tqdm==4.70.1", "imageio==2.39.0",
@@ -72,7 +72,7 @@ PACKAGES = [
     "pyyaml==6.0.4", "typing-extensions==4.16.0", "httpx==0.29.0", "httpcore==1.0.9", "certifi==2026.11.20",
     "h11==0.16.0", "anyio==4.16.0", "idna==3.22", "click==8.5.1",
 ]
-PACKAGES_SIZE = "about 0.4 GB"          # an estimate from the wheels' listed sizes: not measured yet
+PACKAGES_SIZE = "about 0.4 GB"          # measured: 428 MB on disk
 CODE_SIZE = "under 1 MB"                # measured: 464 KB as a full clone; this fetches one commit
 # Never in this environment. imageio-ffmpeg ships a GPL ffmpeg binary. The others are what Meta's
 # own code runs on (PyTorch and friends) or a background remover: the port needs none of them,
