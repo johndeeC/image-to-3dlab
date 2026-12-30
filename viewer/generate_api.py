@@ -56,7 +56,7 @@ import tool_jobs
 import usage_api
 import voice_api
 from activity_api import ChainRunner, chain_from_form, read_history
-from assets_api import assets_payload, list_assets
+from assets_api import assets_payload, list_assets, thumbnail_size
 from assets_api import delete_version as delete_asset_version
 from assets_api import plan_delete as plan_asset_delete
 from assets_api import set_hidden as set_asset_hidden
@@ -4192,9 +4192,10 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json(200 if chain else 404, chain.to_dict() if chain else {"error": "no such run"})
             return
         if parts == ["api", "thumb"]:
-            relative = parse_qs(urlparse(self.path).query).get("path", [""])[0]
+            query = parse_qs(urlparse(self.path).query)
+            relative = query.get("path", [""])[0]
             try:
-                data = asset_thumbnail(OUTPUT_ROOT, relative).read_bytes()
+                data = asset_thumbnail(OUTPUT_ROOT, relative, thumbnail_size(query.get("size", [""])[0])).read_bytes()
             except (ValueError, OSError) as exc:
                 self._send_json(404, {"error": str(exc)})
                 return

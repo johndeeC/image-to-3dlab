@@ -245,6 +245,16 @@ def test_thumbnails_are_small_made_once_and_never_reach_outside_output(tmp_path)
         aa.thumbnail(tmp_path, "missing.png")
 
 
+def test_a_page_can_ask_for_a_bigger_thumbnail_but_only_the_sizes_we_keep(tmp_path):
+    assert [aa.thumbnail_size(asked) for asked in ("", "128", "384", "4096", "-1", "big")] == [128, 128, 384, 128, 128, 128]
+    from PIL import Image
+    Image.new("RGBA", (1024, 1024), (200, 80, 20, 255)).save(tmp_path / "big.png")
+    small, card = aa.thumbnail(tmp_path, "big.png"), aa.thumbnail(tmp_path, "big.png", 384)
+    assert small != card      # each size is kept beside the other
+    with Image.open(card) as image:
+        assert max(image.size) == 384
+
+
 def test_a_rename_changes_only_the_label_and_an_empty_name_restores_the_old_one(output):
     knight = _by_name(aa.list_assets(output))["a chunky knight"]
     files_before = sorted(p for p in output.rglob("*") if p.is_file() and not p.name.startswith("."))

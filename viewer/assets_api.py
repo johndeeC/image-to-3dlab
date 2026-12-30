@@ -670,6 +670,13 @@ def assets_payload(output: Path) -> dict[str, Any]:
 
 
 THUMBS_DIR = ".thumbs"
+THUMB_SIZES = (128, 384)   # a small square in a list, and a card in the Library
+
+
+def thumbnail_size(asked: str) -> int:
+    """The thumbnail size a page asked for, held to the sizes we keep, so a link cannot fill
+    output/.thumbs with a copy of every picture at every size."""
+    return next((size for size in THUMB_SIZES if str(size) == asked), THUMB_SIZES[0])
 
 
 def thumbnail(output: Path, relative: str, size: int = 128) -> Path:
