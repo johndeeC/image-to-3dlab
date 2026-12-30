@@ -85,3 +85,192 @@ def walking_glb(*, seconds: float = 1.0, lift: float = 0.1, fps: int = 30) -> by
                 "animations": [{"name": "walk", "samplers": samplers, "channels": channels}],
                 "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accessors}
     return build_glb(document, bytes(blob))
+
+
+def _tiny_png(side: int = 8) -> bytes:
+    """A small colour picture, written by hand: a checker of two colours."""
+    import zlib
+
+    rows = b"".join(b"\x00" + b"".join(bytes((200, 120, 60) if (x + y) % 2 else (60, 120, 200)) for x in range(side))
+                    for y in range(side))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", side, side, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def copied_video_glb(path, *, joints: int = 1024, frames: int = 20, fps: float = 12.0, seed: int = 0,
+                     rings: int = 61, around: int = 64) -> dict:
+    """Write the kind of animated GLB "Copy a video" makes, and answer what it should look like moving.
+
+    One mesh with one primitive (a standing tube about 1.7 m tall, Y up, with UVs and a small
+    picture), and a skin of many loose joints instead of a skeleton: a top node "joints" with
+    `joints` children "joint_<m>", each resting on the surface. The skin lists the top node
+    first, so a vertex's joint 0 is the top node, which never moves and holds whatever weight
+    is left over. Four joints a vertex. One move, "deformation": every child joint has a place
+    and a turn keyed on every frame, `fps` frames a second. Here the tube bends and twists.
+
+    Returns the truth to check a reader against, in the file's own axes (Y up): `rest`
+    [joints, 3], `translations` [frames, joints, 3], `rotations` [frames, joints, 4] (x, y, z, w),
+    `vertices` [V, 3], `expected` [frames, V, 3] (each vertex where linear-blend skinning puts
+    it), `joint_index` and `weights` [V, 4], `names`, and `path`, `joints`, `frames`, `fps`."""
+    import numpy as np
+
+    if joints < 1 or frames < 2:
+        raise ValueError("a copied video has at least one joint and two frames")
+    rng = np.random.default_rng(seed)
+    height, radius = 1.7, 0.22
+    up = np.linspace(0.0, height, rings)
+    turn = np.arange(around + 1) * (2 * np.pi / around)          # the seam's column is there twice, for the UVs
+    wide = radius * (0.55 + 0.45 * np.sin(np.pi * up / height))  # narrow at the feet and the head
+    vertices = np.stack([np.outer(wide, np.cos(turn)), np.repeat(up[:, None], around + 1, axis=1),
+                         np.outer(wide, np.sin(turn))], axis=-1).reshape(-1, 3).astype("<f4")
+    uvs = np.stack([np.tile(turn / (2 * np.pi), rings), 1.0 - np.repeat(up / height, around + 1)], axis=-1).astype("<f4")
+    normals = np.stack([np.tile(np.cos(turn), rings), np.zeros(len(vertices)), np.tile(np.sin(turn), rings)], axis=-1).astype("<f4")
+    a = (np.arange(rings - 1)[:, None] * (around + 1) + np.arange(around)[None, :]).reshape(-1)
+    b, c, d = a + 1, a + around + 1, a + around + 2
+    faces = np.stack([a, c, b, b, c, d], axis=-1).reshape(-1, 3).astype("<u4")
+
+    joints = min(joints, len(vertices))
+    rest = vertices[np.sort(rng.choice(len(vertices), joints, replace=False))].astype("<f4")
+    near = min(3, joints)
+    gaps = np.linalg.norm(vertices[:, None, :].astype(np.float64) - rest[None, :, :], axis=-1) if joints <= 64 else None
+    if gaps is None:                                             # many joints: in slices, to keep it small
+        gaps = np.concatenate([np.linalg.norm(part[:, None, :].astype(np.float64) - rest[None], axis=-1)
+                               for part in np.array_split(vertices, 16)])
+    nearest = np.argsort(gaps, axis=1, kind="stable")[:, :near]
+    pull = 1.0 / (np.take_along_axis(gaps, nearest, axis=1) + 0.02)
+    pull = 0.95 * pull / pull.sum(axis=1, keepdims=True)         # the last 5% stays on the still top node
+    joint_index = np.zeros((len(vertices), 4), dtype="<u2")
+    weights = np.zeros((len(vertices), 4), dtype=np.float64)
+    joint_index[:, :near], weights[:, :near] = nearest + 1, pull
+    weights[:, near] = 1.0 - weights[:, :near].sum(axis=1)       # joint 0, the top node
+    order = np.argsort(-weights, axis=1, kind="stable")          # heaviest first
+    joint_index = np.take_along_axis(joint_index, order, axis=1)
+    weights = np.take_along_axis(weights, order, axis=1).astype("<f4")
+
+    # the move: the tube leans over (a turn about Z that grows with height) and twists (about Y)
+    beat = np.sin(2 * np.pi * np.arange(frames) / max(frames - 1, 1))
+    lean = 0.9 * beat[:, None] * (rest[None, :, 1] / height)
+    twist = 0.7 * (1 - np.cos(2 * np.pi * np.arange(frames) / max(frames - 1, 1)))[:, None] * (rest[None, :, 1] / height) / 2
+    qz = np.stack([0 * lean, 0 * lean, np.sin(lean / 2), np.cos(lean / 2)], axis=-1)
+    qy = np.stack([0 * twist, np.sin(twist / 2), 0 * twist, np.cos(twist / 2)], axis=-1)
+
+    def times(p, q):                                             # two turns as one: q first, then p
+        px, py, pz, pw = np.moveaxis(p, -1, 0)
+        qx, qy_, qz_, qw = np.moveaxis(q, -1, 0)
+        return np.stack([pw * qx + px * qw + py * qz_ - pz * qy_, pw * qy_ - px * qz_ + py * qw + pz * qx,
+                         pw * qz_ + px * qy_ - py * qx + pz * qw, pw * qw - px * qx - py * qy_ - pz * qz_], axis=-1)
+
+    def matrices(q):
+        x, y, z, w = np.moveaxis(q.astype(np.float64), -1, 0)
+        return np.stack([np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], axis=-1),
+                         np.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], axis=-1),
+                         np.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], axis=-1)], axis=-2)
+
+    rotations = times(qz, qy)
+    rotations = (rotations / np.linalg.norm(rotations, axis=-1, keepdims=True)).astype("<f4")
+    turned = matrices(rotations)                                 # [frames, joints, 3, 3], from the numbers as stored
+    sway = np.stack([0.15 * beat, 0 * beat, 0.05 * beat], axis=-1)[:, None, :]
+    translations = (np.einsum("tmij,mj->tmi", matrices(qz), rest.astype(np.float64)) + sway).astype("<f4")
+
+    held = np.concatenate([np.zeros((1, 3)), rest.astype(np.float64)])
+    expected = np.empty((frames, len(vertices), 3), dtype=np.float64)
+    for t in range(frames):
+        turns = np.concatenate([np.eye(3)[None], turned[t]])
+        places = np.concatenate([np.zeros((1, 3)), translations[t].astype(np.float64)])
+        posed = np.zeros((len(vertices), 3))
+        for k in range(4):
+            j = joint_index[:, k]
+            moved = np.einsum("vij,vj->vi", turns[j], vertices.astype(np.float64) - held[j]) + places[j]
+            posed += weights[:, k:k + 1].astype(np.float64) * moved
+        expected[t] = posed
+
+    blob, views, accessors = bytearray(), [], []
+
+    def add(values, kind: str, component: int, target: int | None = None, bounds: bool = False) -> int:
+        values = np.ascontiguousarray(values)
+        blob.extend(b"\x00" * ((4 - len(blob) % 4) % 4))
+        view = {"buffer": 0, "byteOffset": len(blob), "byteLength": values.nbytes}
+        if target:
+            view["target"] = target
+        views.append(view)
+        blob.extend(values.tobytes())
+        accessor = {"bufferView": len(views) - 1, "componentType": component, "type": kind,
+                    "count": values.size if kind == "SCALAR" else len(values)}
+        if bounds:
+            flat = values.reshape(accessor["count"], -1)
+            accessor["min"], accessor["max"] = flat.min(axis=0).tolist(), flat.max(axis=0).tolist()
+        accessors.append(accessor)
+        return len(accessors) - 1
+
+    attributes = {"POSITION": add(vertices, "VEC3", 5126, 34962, bounds=True), "NORMAL": add(normals, "VEC3", 5126, 34962),
+                  "TEXCOORD_0": add(uvs, "VEC2", 5126, 34962), "JOINTS_0": add(joint_index, "VEC4", 5123, 34962),
+                  "WEIGHTS_0": add(weights, "VEC4", 5126, 34962)}
+    indices = add(faces.reshape(-1), "SCALAR", 5125, 34963)
+    binds = np.tile(np.eye(4, dtype="<f4"), (joints + 1, 1, 1))
+    binds[1:, :3, 3] = -rest                                     # a pure slide back to the middle
+    inverse_binds = add(binds.transpose(0, 2, 1).reshape(-1, 16), "MAT4", 5126)   # glTF keeps a matrix column by column
+    keys = add((np.arange(frames, dtype="<f4") / np.float32(fps)).astype("<f4"), "SCALAR", 5126, bounds=True)
+    names = ["joints", *(f"joint_{m}" for m in range(joints))]
+    nodes = [{"name": "body", "mesh": 0, "skin": 0}, {"name": names[0], "children": list(range(2, joints + 2))}]
+    nodes += [{"name": names[m + 1], "translation": rest[m].tolist()} for m in range(joints)]
+    samplers, channels = [], []
+    for path_name, values, kind in (("translation", translations, "VEC3"), ("rotation", rotations, "VEC4")):
+        for m in range(joints):
+            samplers.append({"input": keys, "output": add(values[:, m], kind, 5126), "interpolation": "LINEAR"})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": m + 2, "path": path_name}})
+    picture = _tiny_png()
+    blob.extend(b"\x00" * ((4 - len(blob) % 4) % 4))
+    views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(picture)})
+    blob.extend(picture)
+    blob.extend(b"\x00" * ((4 - len(blob) % 4) % 4))
+    document = {
+        "asset": {"version": "2.0", "generator": "test copied video"}, "scene": 0, "scenes": [{"nodes": [0, 1]}],
+        "nodes": nodes,
+        "meshes": [{"name": "body", "primitives": [{"attributes": attributes, "indices": indices, "material": 0, "mode": 4}]}],
+        "materials": [{"name": "skin", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0,
+                                                                "roughnessFactor": 0.8}}],
+        "textures": [{"source": 0, "sampler": 0}], "samplers": [{"magFilter": 9728, "minFilter": 9728}],
+        "images": [{"name": "skin", "mimeType": "image/png", "bufferView": len(views) - 1}],
+        "skins": [{"joints": list(range(1, joints + 2)), "inverseBindMatrices": inverse_binds, "skeleton": 1}],
+        "animations": [{"name": "deformation", "samplers": samplers, "channels": channels}],
+        "buffers": [{"byteLength": len(blob)}], "bufferViews": views, "accessors": accessors,
+    }
+    payload = json.dumps(document, separators=(",", ":")).encode()
+    payload += b" " * ((4 - len(payload) % 4) % 4)
+    body = (struct.pack("<II", len(payload), JSON_CHUNK) + payload + struct.pack("<II", len(blob), BIN_CHUNK) + bytes(blob))
+    from pathlib import Path
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(struct.pack("<III", GLB_MAGIC, 2, 12 + len(body)) + body)
+    return {"path": path, "joints": joints, "frames": frames, "fps": float(fps), "names": names, "rest": rest,
+            "translations": translations, "rotations": rotations, "vertices": vertices, "faces": faces,
+            "joint_index": joint_index, "weights": weights, "expected": expected.astype(np.float32)}
+
+
+def plain_model_glb(*, required: tuple[str, ...] = (), node: dict | None = None, pieces: int = 1) -> bytes:
+    """A small still model as the studio's engines write one: one mesh, one triangle, no
+    skeleton. `required` are extensions it says a reader must understand (our models: WebP
+    pictures); `node` adds settings to the node that holds the mesh; `pieces` how many
+    primitives the mesh has."""
+    import numpy as np
+
+    from image_to_3dlab.glb_turn import build_glb
+
+    points = np.array([[0, 0, 0], [0.5, 0, 0], [0, 1.7, 0]], dtype=np.float32)
+    primitive = {"attributes": {"POSITION": 0}, "mode": 4}
+    document = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0, **(node or {})}],
+                "meshes": [{"primitives": [dict(primitive) for _ in range(pieces)]}],
+                "buffers": [{"byteLength": points.nbytes}],
+                "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": points.nbytes}],
+                "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                               "min": [0, 0, 0], "max": [0.5, 1.7, 0]}]}
+    if required:
+        document["extensionsRequired"] = list(required)
+        document["extensionsUsed"] = list(required)
+    return build_glb(document, points.tobytes())
