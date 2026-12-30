@@ -1,11 +1,12 @@
 // Copy a video: make a 3D model move the way the subject in a video moves (viewer/actionmesh_api.py).
-// Two ways in. On a model you have: a folded form under the Rig step. From a video alone: a
-// sheet that builds the model from the video's first frame, then copies the video onto it.
+// Two ways in. On a model you have: a folded form under the Rig step. From a video alone: Create,
+// Start from A video, which builds the model from the video's first frame, then copies the video onto it.
 // The words, the limits and the licence line all come from the server (`/api/copy-video/defaults`),
 // so the studio, the agent tools and the command line say the same thing.
 // The top half has no DOM, so Node tests import this exact file.
 
 import { followJob } from './jobs.js';
+import { engineTitle } from './canvas-settings.js';
 
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -122,20 +123,24 @@ export function copiedVideoHtml(asset, tool) {
     ${useLimitHtml(asset.use_limit || tool?.use_limit)}`;
 }
 
-/** The "From a video" sheet's form. */
+/** Create's form when it starts from a video: the same page shape as the rest of Create. */
 export function fromVideoHtml(tool, engines = []) {
   const blocked = tool?.limits ? cannotRun(tool) : '<p class="hint">Copy a video is not available here.</p>';
-  const none = !blocked && !engines.length ? '<p class="hint">No 3D engine is installed yet. <a href="./setup.html">Install one in Setup</a>.</p>' : '';
-  return `<form class="sheet-card" novalidate>
-      <div class="sheet-top"><h2>From a <span>video</span></h2><button type="button" class="ghost" data-cv="close">Cancel</button></div>
-      <p class="hint">${esc(tool?.from_video_hint || '')}</p>
-      ${blocked || none || `${partFields(tool)}
-      <label class="field"><span>3D engine</span><select data-cv="engine">${engines.map((e) => `<option value="${esc(e.id)}">${esc(e.label)}</option>`).join('')}</select>
-        <small class="hint">Builds the model from the first frame.</small></label>
-      <label class="field"><span>It is</span><select data-cv="want"><option value="character">A character</option><option value="prop">A prop</option></select></label>
-      ${useLimitHtml(tool.use_limit)}
-      <p class="error" data-cv="error" hidden></p>
-      <button type="submit" class="primary" data-cv="go">Make it and copy the video</button>`}
+  const none = !blocked && !engines.length ? '<p class="hint">No 3D engine is installed yet. <a href="./setup.html">Open Setup</a> to add one.</p>' : '';
+  const ready = !blocked && !none;
+  return `<form novalidate>
+      <header class="place-head"><h1>Create</h1><span class="grow"></span></header>
+      <div class="scroll"><div class="create-cols"><div class="create-main">
+        <section><h2>Start from a video</h2>
+          <p class="hint">${esc(tool?.from_video_hint || '')}</p>
+          ${blocked || none || `<div class="move-form">${partFields(tool)}</div>`}</section>
+        ${ready ? `<section><h2>What is it?</h2>
+          <div class="move-form"><label class="field">Kind<select data-cv="want"><option value="character">A character</option><option value="prop">A prop</option></select></label>
+          <label class="field">3D engine<select data-cv="engine">${engines.map((e) => `<option value="${esc(e.id)}">${esc(engineTitle(e.id, e.label))}</option>`).join('')}</select>
+            <span class="hint">Builds the model from the first frame.</span></label></div></section>` : ''}
+      </div></div></div>
+      <footer class="place-foot"><div class="grow">${ready ? useLimitHtml(tool.use_limit) : ''}<p class="hint" data-cv="busy" role="status" hidden></p></div>
+        <button type="button" class="ghost" data-cv="back">Back</button>${ready ? '<button type="submit" class="primary" data-cv="go">Make it</button>' : ''}</footer>
     </form>`;
 }
 
@@ -223,25 +228,34 @@ export function wireCopyVideo(card, asset, ctx, { fetchImpl = fetch, follow = fo
   };
 }
 
-/** Open the "From a video" sheet on `stage`. `onStart(plan)` gets a plan for the studio's own run. */
-export function openFromVideo({ stage, tool, engines, onStart, fetchImpl = fetch }) {
+/** Put "Start from a video" in Create's place. `onStart(plan)` gets a plan for the studio's own
+ *  run; `onBack()` returns to the rest of Create. Answers the handle Create's own form has, so
+ *  the page can say when something else is being made. */
+export function openFromVideo({ stage, tool, engines, onStart, onBack = () => {}, fetchImpl = fetch }) {
   const sheet = document.createElement('div');
-  sheet.className = 'sheet';
+  sheet.className = 'sheet create';
   sheet.innerHTML = fromVideoHtml(tool, engines);
   stage.appendChild(sheet);
-  const close = () => sheet.remove();
-  sheet.onSheetClose = () => {};
   const at = (key) => sheet.querySelector(`[data-cv="${key}"]`);
-  at('close').onclick = close;
-  sheet.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  if (!at('go')) return sheet;
-  const part = wirePart(sheet, tool, { fetchImpl });
-  sheet.querySelector('form').onsubmit = (event) => {
-    event.preventDefault();
-    const asked = part.ready();
-    if (!asked) return;
-    close();
-    onStart(fromVideoPlan({ ...asked, name: part.name(), engine: at('engine').value, want: at('want').value }));
+  at('back').onclick = () => onBack();
+  const go = at('go');
+  if (go) {
+    const part = wirePart(sheet, tool, { fetchImpl });
+    sheet.querySelector('form').onsubmit = (event) => {
+      event.preventDefault();
+      const asked = part.ready();
+      if (!asked) return;
+      onStart(fromVideoPlan({ ...asked, name: part.name(), engine: at('engine').value, want: at('want').value }));
+    };
+  }
+  return {
+    /** Another run started (its title) or ended (null): one thing at a time. */
+    setBusy: (title) => {
+      if (!go) return;
+      go.disabled = !!title;
+      at('busy').hidden = !title;
+      at('busy').textContent = title ? `“${title}” is being made. One thing at a time: you can start this when it is done.` : '';
+    },
+    canUseLibraryPicture: () => false,   // a Library picture has nowhere to go on this form
   };
-  return sheet;
 }

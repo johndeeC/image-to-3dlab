@@ -91,14 +91,8 @@ export function displayModel(asset) {
   return asset.rigged || asset.finished || asset.model || null;
 }
 
-/** The GLB one finished step made, so each step can be downloaded on its own: the raw
- *  model from before Finish and Pixel Match, not only the latest one. */
-export function stepFile(asset, stepId) {
-  return { model: asset.model, finished: asset.finished, rigged: asset.rigged }[stepId] || null;
-}
-
 /** Whether Fix a spot can work on what the viewer shows: the finished model, either as the
- *  latest one or, once the character is rigged, through View on the Finished step. */
+ *  latest one or, once the character is rigged, with the Finish step open. */
 export function canFixShown(asset, { step = null, pictures = false } = {}) {
   if (!asset?.finished || pictures) return false;
   return step === 'finished' || (!step && displayModel(asset) === asset.finished);
@@ -107,23 +101,8 @@ export function canFixShown(asset, { step = null, pictures = false } = {}) {
 /** What to tell someone who clicks to fix a spot where it cannot work. */
 export function fixBlockedNote(asset) {
   return asset?.finished
-    ? 'Fix a spot works on the finished model. Click View on the Finished step to open it.'
+    ? 'Fix a spot works on the finished model. Pick Finish in the steps to open it.'
     : 'Fix a spot works on a finished model. Finish this one first.';
-}
-
-/** Whether a done step offers "View": it made its own GLB and that is not the one the viewer
- *  already shows. This is how the raw 3D model (Pixal3D, TRELLIS, ...) stays one click away
- *  after Finish, Rig and Animate have moved past it. */
-export function canViewStep(asset, stepId) {
-  if (asset.kind === 'prop set' || stepId === 'rigged') return false;
-  const file = stepFile(asset, stepId);
-  return !!file && file !== displayModel(asset);
-}
-
-/** Whether the Picture step offers "View pictures": there is a picture, and a model is
- *  covering it in the viewer (a picture-only asset already shows its picture). */
-export function canViewPictures(asset) {
-  return !!asset.picture && !!displayModel(asset);
 }
 
 /** A served URL for a path the assets API gave, relative to its base. */
@@ -193,20 +172,6 @@ export function madeVersion(before, after, familyKey) {
   const known = new Set(before.map((a) => a.id));
   const fresh = after.filter((a) => !known.has(a.id) && (a.family || a.id) === familyKey);
   return fresh.reduce((best, a) => (!best || a.updated > best.updated ? a : best), null);
-}
-
-/**
- * What the studio shows when it opens: a run still going on the server, else Create. Never the
- * last asset: most visits are to make something, and the Library beside it is one click away.
- */
-export function openingView(running) {
-  return running ? 'running' : 'create';
-}
-
-/** The asset a link asks for (`studio.html#asset=<id>`, what an agent opens), or null. */
-export function linkedAssetId(hash) {
-  const id = new URLSearchParams(String(hash || '').replace(/^#/, '')).get('asset');
-  return id && /^[0-9a-f]{12}$/.test(id) ? id : null;
 }
 
 /** Whether a file can be opened in the viewer. GLB only: a .gltf points at files beside it that a dropped file doesn't bring. */

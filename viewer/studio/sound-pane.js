@@ -1,13 +1,13 @@
-// The Sound sheet: describe a sound on the left, four tries on the right, keep the one you
-// like. Logic lives in sound.js; this file only draws it and talks to the server.
+// Effects and background loops: describe one on the left, four tries on the right, keep the one
+// you like. Logic lives in sound.js; this file only draws it and talks to the server.
+// The tabs and the list of kept sounds around it are sound-place.js.
 // With the engine missing it says so and links to Setup. It never fetches anything itself.
 
-import { lengthText, soundRequest, requestProblem, notInstalledText, kindButtons, tryCards, progressLine, barHeights, keptMeta, moreLikeThis, soundIdOf, kindLimits, formWords, isLoop, joinWindow } from './sound.js';
+import { esc } from './html.js';
+import { lengthText, soundRequest, requestProblem, notInstalledText, kindButtons, tryCards, progressLine, barHeights, moreLikeThis, soundIdOf, kindLimits, formWords, isLoop, joinWindow } from './sound.js';
 
-export const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const PLAY = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>';
 export const STOP = '<svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><rect x="3.5" y="3.5" width="9" height="9" rx="1.5" fill="currentColor"/></svg>';
-export const SPEAKER = '<svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/></svg>';
 
 export async function getJson(path) {
   const response = await fetch(path);
@@ -23,7 +23,13 @@ export async function post(path, payload = {}) {
   return body;
 }
 
+export { esc };
+
 const GAP_MS = 180;     // the breath between sounds when a set plays on: about a walking step
+
+let heard = null;       // the player making noise now: one sound at a time, whichever pane started it
+/** Stop whatever is playing. */
+export function hush() { heard?.stop(); }
 
 /** Plays one sound at a time. The file is fetched whole first, so it plays in every browser
  *  (some refuse to stream audio from a server that cannot send it in pieces).
@@ -96,7 +102,7 @@ export function createPlayer(onChange = () => {}) {
     onChange(source);
     await made.play();
   };
-  return {
+  const api = {
     get playing() { return playing; },
     get playingOn() { return !!follow; },
     /** 'loop' while a sound plays round, 'join' while its join is heard, else null. */
@@ -106,10 +112,12 @@ export function createPlayer(onChange = () => {}) {
       const wanted = join ? 'join' : loop ? 'loop' : null;
       if (playing === source && !follow && mode === wanted) { stop(); return; }
       stop();
+      mineAlone();
       if (wanted) await startRound(source, join); else await start(source);
     },
     async playEach(next) {
       stop();
+      mineAlone();
       follow = next;
       const first = next();
       if (first) await start(first); else stop();
@@ -123,6 +131,8 @@ export function createPlayer(onChange = () => {}) {
       context = null;
     },
   };
+  const mineAlone = () => { if (heard !== api) hush(); heard = api; };
+  return api;
 }
 
 export function waveHtml(bars, tallest = 64) {
@@ -142,31 +152,19 @@ function tryHtml(card, player, busy = false, loop = false) {
       </div>
       ${waveHtml(card.bars)}
       <div class="row"><button type="button" class="ghost small keep" data-keep="${card.number}" ${ready && !card.kept ? '' : 'disabled'}
-        data-tip="${card.kept ? 'It is in your Library.' : 'Save this one to your Library. The others are cleared when you make more.'}">${card.kept ? 'Kept' : 'Keep'}</button>
+        data-tip="${card.kept ? 'It is in your sounds.' : 'Save this one to your sounds. The others are cleared when you make more.'}">${card.kept ? 'Kept' : 'Keep'}</button>
         ${loop && ready ? `<button type="button" class="ghost small more" data-join="${esc(card.url)}" aria-pressed="${joining}" data-tip="Plays the end running into the start, two seconds of each, so you can check there is no click.">${joining ? 'Stop' : 'Hear the join'}</button>` : ''}
         ${!loop && soundIdOf(card.kept) ? `<button type="button" class="ghost small keep" data-variations="${esc(soundIdOf(card.kept))}" data-tip="Small changes of this sound, so repeats don't sound copied. Takes seconds.">Make variations</button>` : ''}
         ${ready ? `<button type="button" class="ghost small more" data-more ${busy ? 'disabled' : ''} data-tip="New tries from the same description. Tries you have not kept are cleared.">Make more like this</button>` : ''}</div>
     </li>`;
 }
 
-function keptHtml(sounds, base, playing) {
-  if (!sounds.length) return '<p class="hint">Sounds you keep show here.</p>';
-  return sounds.slice(0, 8).map((sound) => {
-    const source = base + sound.file;
-    return `<button type="button" class="kept-sound" data-play="${esc(source)}" ${isLoop(sound) ? 'data-loop' : ''} data-tip="${esc(sound.prompt || sound.name)}" aria-label="${playing === source ? 'Stop' : 'Play'} ${esc(sound.name)}">
-        <span class="icon">${playing === source ? STOP : SPEAKER}</span><b>${esc(sound.name)}</b><small class="meta">${esc(keptMeta(sound))}</small></button>`;
-  }).join('');
-}
-
 /**
- * Open the sheet over the viewer. `on.kept()` tells the page a sound joined the Library;
- * `on.variations({ id, name })` asks it to open "Make variations" for a kept sound;
- * `on.layers({ description })` asks it to open Layers, split from what is described.
- * `on.voice()` asks it to open the Voice sheet (the Voice kind was picked), and
- * `on.music()` the Music sheet.
- * Returns { element } so the page can tell whether it is still open.
+ * Draw it in `stage`. `kind` is "effect" or "loop". `on.kept()` tells the place a sound was kept;
+ * `on.variations({ id })` asks for "Make variations" of a kept sound; `on.layers({ description })`
+ * for Layers, split from what is described. Returns { element, setKind }.
  */
-export function openSoundPane({ stage, on = {} }) {
+export function openSoundPane({ stage, on = {}, kind = 'effect' }) {
   stage.querySelector('.sheet')?.onSheetClose?.();
   stage.querySelector('.sheet')?.remove();
   const el = document.createElement('div');
@@ -174,47 +172,42 @@ export function openSoundPane({ stage, on = {} }) {
   el.innerHTML = '<div class="sound-card"><p class="hint">Loading…</p></div>';
   stage.appendChild(el);
 
-  let defaults = null, kept = [], base = '/output/', job = null, note = '', timer = null, open = true;
-  const form = { prompt: '', seconds: 1.5, leaveOut: new Set(), kind: 'effect' };
+  let defaults = null, job = null, note = '', timer = null, open = true;
+  const form = { prompt: '', seconds: 1.5, leaveOut: new Set(), kind };
   const player = createPlayer(() => { if (open) drawResults(); });
   const running = () => job && !['done', 'error', 'cancelled'].includes(job.status);
 
   const formHtml = () => {
     const limits = defaults.limits;
     const lengths = kindLimits(defaults, form.kind), words = formWords(form.kind);
-    const kinds = kindButtons(defaults, form.kind);
-    const chosen = kinds.find((k) => k.pressed);
+    const chosen = kindButtons(defaults, form.kind).find((k) => k.pressed);
     const blocked = !defaults.installed;
-    return `<section class="sound-form" aria-label="Make a sound">
-      <div class="sheet-top"><h2>Make a <span>sound</span></h2><button type="button" class="ghost" data-close>Close</button></div>
+    return `<section class="sound-form" aria-label="Make a sound"><div class="scroll">
+      <p class="hint">${esc(chosen?.hint || '')}</p>
       ${blocked ? `<div class="sound-setup" role="status"><p>${esc(notInstalledText(defaults))}</p><a class="primary" href="./setup.html">Open Setup</a></div>` : ''}
-      <div class="field"><span>What kind?</span>
-        <div class="kinds" role="group" aria-label="What kind?">${kinds.map((k) => `<button type="button" class="kind" data-kind="${esc(k.id)}" aria-pressed="${k.pressed}" ${k.disabled ? 'disabled' : ''}>${esc(k.label)}</button>`).join('')}</div>
-        <small class="hint">${esc(chosen?.hint || '')}</small></div>
       <label class="field"><span>Describe it</span>
         <textarea data-prompt rows="3" maxlength="${limits.max_prompt}" placeholder="${esc(words.placeholder)}">${esc(form.prompt)}</textarea>
         <small class="hint">${esc(words.describe)}</small></label>
       ${defaults.leave_out?.length ? `<div class="field"><span>Leave out</span>
-        <div class="quick" role="group" aria-label="Leave out">${defaults.leave_out.map((word) => `<button type="button" class="qs${form.leaveOut.has(word) ? ' on' : ''}" data-leave="${esc(word)}" aria-pressed="${form.leaveOut.has(word)}">${esc(word)}</button>`).join('')}</div></div>` : ''}
+        <div class="chips" role="group" aria-label="Leave out">${defaults.leave_out.map((word) => `<button type="button" class="chip${form.leaveOut.has(word) ? ' on' : ''}" data-leave="${esc(word)}" aria-pressed="${form.leaveOut.has(word)}">${esc(word)}</button>`).join('')}</div></div>` : ''}
       <label class="field"><span>Length <output data-length>${esc(lengthText(form.seconds))}</output></span>
         <input type="range" data-seconds min="${lengths.min}" max="${lengths.max}" step="0.5" value="${form.seconds}">
-        <small class="hint">${esc(words.length)}</small></label>
+        <small class="hint">${esc(words.length)}</small></label></div>
       <div class="sound-go">
-        <button type="button" class="primary" data-make ${blocked ? 'disabled' : ''}>Make ${limits.tries}</button>
-        <small class="hint">${limits.tries} tries, ${esc(words.make)}</small>
-        ${form.kind === 'loop' ? '' : '<button type="button" class="ghost" data-layers data-tip="For a sound made of two or three things, like a whoosh then a thud. Each part is made on its own, then stacked.">Build it from layers</button>'}
         <p class="sound-note" data-note role="status" aria-live="polite"></p>
+        <div class="row"><button type="button" class="primary" data-make ${blocked ? 'disabled' : ''}>Make ${limits.tries}</button>
+        ${form.kind === 'loop' ? '' : '<button type="button" class="ghost" data-layers data-tip="For a sound made of two or three things, like a whoosh then a thud. Each part is made on its own, then stacked.">Build it from layers</button>'}</div>
+        <small class="hint">${limits.tries} tries, ${esc(words.make)}</small>
       </div>
     </section>`;
   };
 
   const resultsHtml = () => {
     const count = defaults.limits.tries;
-    return `<div class="sound-head"><h3>${job?.count || count} tries</h3><span class="meta">Made on this computer · free to use in games</span></div>
+    return `<div class="sound-head"><h2>${job ? `${job.count || count} tries` : 'Your tries'}</h2><span class="meta">Made on this computer · free to use in games</span></div>
       <p class="hint" data-progress role="status" aria-live="polite">${esc(progressLine(job) || formWords(form.kind).empty)}
         ${running() ? '<button type="button" class="ghost small" data-stop>Stop</button>' : ''}</p>
-      <ul class="sound-tries">${tryCards(job, count).map((card) => tryHtml(card, player, !!running(), isLoop(job))).join('')}</ul>
-      <div class="kept"><h3>In your Library</h3><div class="kept-strip">${keptHtml(kept, base, player.playing)}</div></div>`;
+      ${job ? `<ul class="sound-tries">${tryCards(job, count).map((card) => tryHtml(card, player, !!running(), isLoop(job))).join('')}</ul>` : ''}`;
   };
 
   function drawResults() {
@@ -234,12 +227,6 @@ export function openSoundPane({ stage, on = {} }) {
     note = text || '';
     const target = el.querySelector('[data-note]');
     if (target) target.textContent = note;
-  }
-
-  async function loadKept() {
-    const answer = await getJson('/api/sound/kept');
-    kept = answer.sounds || [];
-    base = answer.base || base;
   }
 
   async function poll() {
@@ -270,20 +257,13 @@ export function openSoundPane({ stage, on = {} }) {
     }
   }
 
-  const close = () => {
-    open = false;
-    clearTimeout(timer);
-    player.dispose();
-    el.remove();
-  };
   el.onSheetClose = () => { open = false; clearTimeout(timer); player.dispose(); };
 
   el.addEventListener('click', async (event) => {
     const t = event.target.closest('button');
     if (!t || !defaults) return;
     try {
-      if (t.dataset.close !== undefined) close();
-      else if (t.dataset.make !== undefined) await make();
+      if (t.dataset.make !== undefined) await make();
       else if (t.dataset.layers !== undefined) on.layers?.({ description: form.prompt });
       else if (t.dataset.stop !== undefined) { await post(`/api/sound/${job.job_id}/cancel`); }
       else if (t.dataset.more !== undefined) {
@@ -292,22 +272,7 @@ export function openSoundPane({ stage, on = {} }) {
         Object.assign(form, { prompt: again.prompt, seconds: again.seconds, leaveOut: new Set(again.leave_out), kind: again.kind });
         draw();
         await make(again);
-      } else if (t.dataset.variations) {
-        const sound = kept.find((item) => item.id === t.dataset.variations);
-        on.variations?.({ id: t.dataset.variations, name: sound?.name || job?.prompt || 'Sound' });
-      }
-      else if (t.dataset.kind) {
-        // Voice is made from a line to say, and Music has switches of its own: each on its own sheet
-        const sheet = kindButtons(defaults).find((k) => k.id === t.dataset.kind)?.sheet;
-        if (sheet === 'voice') on.voice?.();
-        else if (sheet === 'music') on.music?.();
-        else if (form.kind !== t.dataset.kind) {
-          // each kind has its own lengths: a loop starts at its usual 8 s, an effect at 1.5 s
-          form.kind = t.dataset.kind;
-          form.seconds = kindLimits(defaults, form.kind).usual;
-          draw();
-        }
-      }
+      } else if (t.dataset.variations) on.variations?.({ id: t.dataset.variations });
       else if (t.dataset.leave) {
         const word = t.dataset.leave;
         if (form.leaveOut.has(word)) form.leaveOut.delete(word); else form.leaveOut.add(word);
@@ -319,7 +284,6 @@ export function openSoundPane({ stage, on = {} }) {
         t.disabled = true;
         await post(`/api/sound/${job.job_id}/keep`, { try: Number(t.dataset.keep) });
         job = await getJson(`/api/sound/${job.job_id}/status`);
-        await loadKept();
         drawResults();
         on.kept?.();
       }
@@ -334,19 +298,25 @@ export function openSoundPane({ stage, on = {} }) {
       el.querySelector('[data-length]').textContent = lengthText(form.seconds);
     }
   });
-  el.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
 
   (async () => {
     try {
       defaults = await getJson('/api/sound/defaults');
-      form.seconds = defaults.limits.default_seconds;
-      await loadKept();
-      if (open) { draw(); el.querySelector('[data-prompt]')?.focus(); }
+      form.seconds = kindLimits(defaults, form.kind).usual;
+      if (open) draw();
     } catch (error) {
-      el.innerHTML = `<div class="sound-card"><div class="sheet-top"><h2>Make a <span>sound</span></h2><button type="button" class="ghost" data-close>Close</button></div><p class="hint">${esc(error.message)}</p></div>`;
-      el.querySelector('[data-close]').addEventListener('click', close);
+      el.innerHTML = `<div class="sound-card"><section class="sound-form"><div class="badbox" role="alert">${esc(error.message)}</div></section></div>`;
     }
   })();
 
-  return { element: el };
+  /** Effect or background loop. Each has its own lengths: a loop starts at its usual 8 s, an effect at 1.5 s. */
+  function setKind(next) {
+    if (form.kind === next) return;
+    form.kind = next;
+    if (!defaults) return;   // still loading: it draws with this kind when it is there
+    form.seconds = kindLimits(defaults, next).usual;
+    draw();
+  }
+
+  return { element: el, setKind };
 }

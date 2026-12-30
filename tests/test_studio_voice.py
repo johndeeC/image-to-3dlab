@@ -160,14 +160,11 @@ def test_the_voice_sheet_loads_as_a_module():
     assert result.stdout.strip() == "openVoicePane"
 
 
-def test_voice_opens_from_the_sound_sheets_kind_button_and_goes_back():
-    app = (STUDIO / "app.js").read_text(encoding="utf-8")
-    assert "from './voice-pane.js'" in app and "voice: openVoice" in app
-    assert "openVoicePane({ stage: $('stage'), on: { kept: refreshSounds, back:" in app
-    pane = (STUDIO / "sound-pane.js").read_text(encoding="utf-8")
-    assert "on.voice?.()" in pane and "sheet === 'voice'" in pane
-    voice = (STUDIO / "voice-pane.js").read_text(encoding="utf-8")
-    assert "on.back?.()" in voice
+def test_voice_is_a_tab_of_the_sound_place_and_what_you_keep_joins_the_list():
+    place = (STUDIO / "sound-place.js").read_text(encoding="utf-8")
+    assert "from './voice-pane.js'" in place and "voice: openVoicePane" in place
+    assert "const on = { kept: refresh," in place                  # a kept line shows in Your sounds at once
+    assert "on.kept?.(" in (STUDIO / "voice-pane.js").read_text(encoding="utf-8")
 
 
 def test_the_sheet_never_starts_a_download_and_only_talks_to_its_own_routes():
@@ -176,7 +173,7 @@ def test_the_sheet_never_starts_a_download_and_only_talks_to_its_own_routes():
     assert 'href="./setup.html"' in pane and "voiceNotInstalledText" in pane
     posted = set(re.findall(r"post\(\s*[`']([^`'$]+)", pane))
     assert posted == {"/api/voice", "/api/voice/join", "/api/sound/"}
-    assert set(re.findall(r"getJson\(\s*[`']([^`'$]+)", pane)) == {"/api/voice/defaults", "/api/sound/defaults", "/api/sound/kept", "/api/sound/"}
+    assert set(re.findall(r"getJson\(\s*[`']([^`'$]+)", pane)) == {"/api/voice/defaults", "/api/sound/"}
 
 
 def test_there_is_no_way_to_hand_over_a_recording():
@@ -194,15 +191,14 @@ def test_the_words_on_screen_are_plain():
     for jargon in ("tts", "lufs", "sampler", "phoneme", "token", "kokoro", "qwen", "mlx", "seed", "wav", "prompt",
                    "provenance", "instruct", "khz", "preset"):
         assert jargon not in words, jargon
-    for said in ("Say a <span>line", "How should it sound?", "Voice", "How it's said", "Language", "What to say",
-                 "Make this line again", "Save as one", "In your Library", "Pick this one"):
+    for said in ("Your lines", "How should it sound?", "Voice", "How it's said", "Language", "What to say",
+                 "Make this line again", "Save as one", "your sounds", "Pick this one"):
         assert said in shown, said
     assert "Make ${" in shown
 
 
 def test_the_sheet_has_its_styles():
     css = (STUDIO / "studio.css").read_text(encoding="utf-8")
-    section = css.split("/* Voice sheet (voice-pane.js)")[1]
-    for rule in (".voice-line", ".voice-join", ".try-card.chosen", ".sound-form select"):
-        assert rule in section, rule
-    assert "#fd6d14" not in section                                  # the studio's own colours, by name
+    for rule in (".voice-line", ".voice-join", ".try-card.chosen", ".sound-form"):
+        assert rule in css, rule
+    assert "#fd6d14" not in css                                  # the studio's own colours, by name

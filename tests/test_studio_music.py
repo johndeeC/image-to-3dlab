@@ -142,16 +142,24 @@ def test_music_and_loops_are_not_offered_variations():
     assert json.loads(result.stdout) == [True, False, False, False, "Music · 30 s"]
 
 
-def test_music_opens_from_the_kind_buttons_and_goes_back():
-    app = (STUDIO / "app.js").read_text(encoding="utf-8")
-    assert "from './music-pane.js'" in app and "music: openMusic" in app and "canVary(sound)" in app
-    assert "openMusicPane({ stage: $('stage'), on: { kept: refreshSounds, back:" in app
-    assert app.count("music: openMusic") == 2                      # from the Sound sheet and from the Voice sheet
-    pane = (STUDIO / "sound-pane.js").read_text(encoding="utf-8")
-    assert "on.music?.()" in pane and "sheet === 'music'" in pane
-    assert "on.music?.()" in (STUDIO / "voice-pane.js").read_text(encoding="utf-8")
-    music = (STUDIO / "music-pane.js").read_text(encoding="utf-8")
-    assert "on.back?.()" in music and "on.voice?.()" in music
+def test_music_is_a_tab_of_the_sound_place_and_what_you_keep_joins_the_list():
+    place = (STUDIO / "sound-place.js").read_text(encoding="utf-8")
+    assert "from './music-pane.js'" in place and "music: openMusicPane" in place and "canVary(sound)" in place
+    assert "const on = { kept: refresh," in place                  # a kept try shows in Your sounds at once
+    assert "on.kept?.(" in (STUDIO / "music-pane.js").read_text(encoding="utf-8")
+
+
+@needs_node
+def test_the_tabs_send_each_kind_to_its_own_form():
+    """The server names the kinds; Effect and Background loop share a form, Layers is always last."""
+    import sound_api
+    told = sound_api.defaults_payload()
+    url = (STUDIO / "sound-place.js").as_uri()
+    program = f"import * as m from {json.dumps(url)}; console.log(JSON.stringify(m.soundTabs({json.dumps(told)})))"
+    result = subprocess.run([NODE, "--input-type=module", "--eval", program], check=True, capture_output=True, text=True)
+    tabs = {tab["id"]: tab["pane"] for tab in json.loads(result.stdout)}
+    assert tabs == {"effect": "sound", "loop": "sound", "music": "music", "voice": "voice", "layers": "layers"}
+    assert list(tabs)[-1] == "layers"
 
 
 def test_the_sheet_never_starts_a_download_takes_no_file_and_uses_plain_words():

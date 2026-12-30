@@ -398,7 +398,7 @@ def ensure_diffusers(root: Path = SKINTOKENS, runner=subprocess.run, uv: str | N
     uv = uv or host.find_uv()
     if uv is None:
         return (f"note: diffusers {version} cannot run the auto-rig and uv was not found to "
-                "fix it. Set up the auto-rig again in Setup & Status.")
+                "fix it. Set up the auto-rig again in Setup.")
     runner([uv, "pip", "install", "--python", str(venv_python(root)), bootstrap_autorig.DIFFUSERS_PIN],
            check=True, capture_output=True)
     return f"note: diffusers {version} cannot run the auto-rig; installed {bootstrap_autorig.DIFFUSERS_PIN} instead"

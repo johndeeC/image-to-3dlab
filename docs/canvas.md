@@ -1,6 +1,6 @@
 # Canvas: draw the steps, then run them
 
-The **Canvas** (beside **+ Create**) is a board where you place step boxes (*nodes* in
+The **Canvas** (in the menu, under Create and Sound) is a board where you place step boxes (*nodes* in
 code), join them with lines, and run them. It is Create with the steps laid out in the
 open, so a plan can branch: one picture into two 3D engines, or one sheet of nine into nine
 props that each get rigged.
@@ -40,7 +40,7 @@ can redraw a picture. Left on Pick for me, they keep the engine that drew the pi
 one model's pictures match; a choice is an ask (`engine`), and a fix of their tries uses it
 as well (`Stage.redraw_engines`).
 
-Each box keeps the choices Create and the Steps panel offer, the main one on show and the
+Each box keeps the choices Create and an asset's own steps offer, the main one on show and the
 rest under **More settings** (`viewer/studio/canvas-settings.js`):
 
 - **Picture**: what to draw, what it is for (a character, one prop, a sheet of nine, just a
@@ -76,15 +76,17 @@ boxes after it move right to make room. A box whose results all carry on togethe
 Split's props, and every box below a Split) shows them as a mosaic instead.
 
 Click a box to open the **side panel**: its settings, **Run this box**, **Make another**,
-**Run from here**, and every try. The tile itself stays a picture.
+**Run from here**, and every try. The tile itself stays a picture. On a phone the panel slides up
+from the bottom; **Taller** gives it more room.
 
 ## Getting about and editing
 
 - **Zoom**: wheel, pinch, Cmd + / Cmd −, or the − 100% + buttons. **Fit** (Cmd 0) shows
   everything. **Pan**: hold Space and drag, drag with the middle button, scroll with two
   fingers, or pick the **Hand** (H). **Pointer** (V) picks and moves boxes.
-- **Add a box**: double-click the board, press Tab, or **+ Add**. The same menu adds a
-  ready-made line of boxes (Moving character, Nine props, Parts by name, Two engines).
+- **Add a box**: double-click the board, press Tab, or **Add**. The same menu adds a
+  ready-made line of boxes (Moving character, Nine props, Parts by name, Two engines). An empty
+  canvas offers those first.
 - **Drop a line on empty board** to get a menu of only the boxes that take what that box
   makes. The one you pick arrives already joined.
 - **Choose**: click, Shift/Cmd-click, or drag a rectangle; Cmd A for all. Delete removes;
@@ -92,10 +94,9 @@ Click a box to open the **side panel**: its settings, **Run this box**, **Make a
   redo (one drag, or one word typed, is one step).
 - **Cmd L** joins the chosen boxes left to right where they fit. **Cmd G** puts them in a
   named frame, Cmd Shift G takes it off; drag a frame by its name bar to move it all.
-- **Alt Shift F** tidies the layout. **Lines** hides or shows the lines. **?** lists every
-  shortcut (`viewer/studio/canvas-keys.js`; the panel is drawn from that table).
-- Below 1150 px wide the studio stacks its columns, so the canvas takes the window under the
-  top bar.
+- The **⋯** menu has the rest: how it will run, **Tidy the layout** (Alt Shift F), **Hide the
+  lines**, a new canvas, and deleting this one. **?** lists every shortcut (`viewer/studio/canvas-keys.js`; the panel is drawn from that table).
+- **On a phone**: one finger moves the board, two zoom it.
 
 ## The format
 

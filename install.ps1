@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/Bingeljell/image-to-3dlab/main/install.ps1 | iex
 #
 # Re-running it is how you update. It never downloads model weights; those are chosen,
-# sized and agreed to in the viewer's Setup & Status page.
+# sized and agreed to in the viewer's Setup page.
 #
 # Options: set these before running, e.g. $env:I3D_DIR = "D:\lab"
 #   I3D_DIR    where to install (default: $HOME\image-to-3dlab)
@@ -232,6 +232,6 @@ Say "Done. Start the lab with:"
 Write-Host ""
 Write-Host "    cd `"$Dir`"; .\lab"
 Write-Host ""
-Say "Then open Setup & Status to choose what to install. Nothing large downloads until you say so there."
+Say "Then open Setup to choose what to install. Nothing large downloads until you say so there."
 Say "Ctrl+C in that window stops it; .\lab starts it again. To update, stop it, run this installer again, then start it."
 Send-Event "finished" -Wait

@@ -34,8 +34,8 @@ curl -fsSL https://assetfurnace.com/install.sh | bash
 ```
 
 1. Run that (Mac or Linux; [Windows below](#install)). The studio opens in your browser.
-2. In **Setup & Status**, pick a 3D engine. It says the size and licence, and asks before downloading.
-3. Press **+ Create**, type a sentence, press **Make it**.
+2. In **Setup**, pick a 3D engine. It says the size and licence, and asks before downloading.
+3. Press **Create**, type a sentence, press **Make it**.
 
 <p align="center"><b>No big GPU?</b> Make your own 3D characters in the cloud, 20¢ a pop:
 <a href="https://assetfurnace.com/cloud"><b>AssetFurnace Cloud</b></a>. <b>Founder price</b> for the first 100 sign-ups:
@@ -76,8 +76,9 @@ Apple Silicon deserves more love in the 3D and Image generation community. So th
 - **Rigged, moving characters.** Describe a humanoid or drop its picture; get back a
   textured model with a skeleton and moves picked from 21 presets (walk, run, jump, dance, kicks and more), as a GLB
   for Godot, Unity, Unreal, Blender or three.js.
-- **The studio.** Your Library, one 3D viewer and a Steps panel. **Create** runs every
-  step for you, and you can stop after any of them. Close the tab and the run carries on.
+- **The studio.** A Library of everything you make, and a page for each one with its 3D view and
+  its steps in a row. **Create** runs every step for you, and you can stop after any of them.
+  Close the tab and the run carries on. Works on a phone too.
 - **Low poly, high quality.** Pixel Match puts your picture's real pixels back on the
   model, so text, logos and faces stay sharp even after it is cut to ~5k faces.
   [More](#finishing-an-asset)
@@ -113,7 +114,7 @@ default for Pixal3D models; other backends are next.
 
 **Front + back.** Create can now draw the back of your picture too: Pixal3D builds the shape
 from both, and Pixel Match paints from both, so the back is your character rather than a
-guess. On by default once its two downloads are in (Setup & Status, Front + back, 6.6 GB).
+guess. On by default once its two downloads are in (Setup, Front + back, 6.6 GB).
 
 <p align="center">
   <img src="docs/images/front-back-pixel-match.jpg" width="720"
@@ -156,7 +157,7 @@ The installer is short, so [read it](install.sh) before you run it
 Python 3.11, then starts the studio and opens it in your browser (on Windows it prints the
 start command instead). On a RunPod pod it prints the pod's link; over plain SSH it prints
 the tunnel command. It downloads **no model weights**: you choose those in
-**Setup & Status**, which states each size and licence and asks first.
+**Setup**, which states each size and licence and asks first.
 
 The studio runs in its terminal window. **Ctrl+C** stops it; `./lab` in the install folder
 (`.\lab` on Windows) starts it again. To update, stop it, run the install line again, then
@@ -168,7 +169,7 @@ For scripts and agents: `curl -fsSL …/install.sh | bash -s -- --yes --dir ~/la
 New here? The [step-by-step guide](https://assetfurnace.com/blog/how-to-use-assetfurnace) takes you
 from one picture to a finished, animated game character.
 
-**No picture to start from?** Press **+ Create** in the studio and type a sentence: it makes
+**No picture to start from?** Press **Create** in the studio and type a sentence: it makes
 the picture first, then carries on to 3D. It runs FLUX.2 klein 4B on your own machine
 (Apache-2.0), or Qwen-Image 2.1 if you pick it.
 
@@ -184,12 +185,12 @@ Six backends, one studio. Sadly life is full of trade-offs, so pick the tradeoff
 
 | Backend | Best for | Runs on | Setup | License |
 |---|---|---|---|---|
-| **Pixal3D (C++/GGML)** ⭐ | Best results we have; one pass, no repaint needed | Mac, NVIDIA, AMD (Linux + ROCm) | Setup & Status, or `scripts/bootstrap_pixal3d.py` (8.4 GB weights) | MIT (code + flow weights); DINOv3 License (bundled encoder) |
+| **Pixal3D (C++/GGML)** ⭐ | Best results we have; one pass, no repaint needed | Mac, NVIDIA, AMD (Linux + ROCm) | Setup, or `scripts/bootstrap_pixal3d.py` (8.4 GB weights) | MIT (code + flow weights); DINOv3 License (bundled encoder) |
 | **Hunyuan3D-MLX (Xiong, full pipeline)** | Fast, clean results | Mac (NVIDIA: the row below) | Code is in this repo; weights download separately | MIT (code); Tencent Community License (weights) |
 | **Hunyuan3D-MLX (dgrauet shape + Xiong paint)** | The cleanest shapes, at the cost of manual setup | Mac (NVIDIA: the row below) | Cloned separately, manual | Tencent Community License (code + weights) |
-| **Hunyuan3D-2.1 (NVIDIA)** | Tencent's own shape + PBR paint, one run | NVIDIA (Linux; not Windows yet), 24 GB+ | Setup & Status, or `scripts/bootstrap_hunyuan_cuda.py` (~19.5 GB weights) | Tencent Community License (code + weights) |
-| **TRELLIS.2** | Highest fidelity, closest to the official demo | Mac, NVIDIA (Linux; not Windows yet) | Setup & Status (~1h), or `scripts/bootstrap_trellis_cuda.py` on NVIDIA (~15 GB weights) | MIT + DINOv3 License |
-| **Stable Fast 3D** | Fastest, lower fidelity | Mac | Setup & Status, or `scripts/bootstrap_sf3d.py` (gated weights) | Stability AI Community License |
+| **Hunyuan3D-2.1 (NVIDIA)** | Tencent's own shape + PBR paint, one run | NVIDIA (Linux; not Windows yet), 24 GB+ | Setup, or `scripts/bootstrap_hunyuan_cuda.py` (~19.5 GB weights) | Tencent Community License (code + weights) |
+| **TRELLIS.2** | Highest fidelity, closest to the official demo | Mac, NVIDIA (Linux; not Windows yet) | Setup (~1h), or `scripts/bootstrap_trellis_cuda.py` on NVIDIA (~15 GB weights) | MIT + DINOv3 License |
+| **Stable Fast 3D** | Fastest, lower fidelity | Mac | Setup, or `scripts/bootstrap_sf3d.py` (gated weights) | Stability AI Community License |
 
 ⭐ Start with **Pixal3D**. It keeps flat, saturated colours in a single pass, where
 TRELLIS.2 often needs a separate repaint.
@@ -255,11 +256,11 @@ your assets. Mac, Linux and Windows ([how to connect on Windows](docs/agents.md#
 
 ## Setting up a backend
 
-Go to **Generate**, pick a backend from the dropdown. Each one has its own **Setup**
-status telling you exactly what's missing.
+Open **Setup** in the studio. Each engine has one row: what it is for, how big it is, and
+one button. Open the row for the details and exactly what's missing.
 
 **Short on disk space?** Models run to tens of GB. Before downloading, set **Models folder**
-on the Setup & Status page to a folder on any drive (or start with
+on the Setup page to a folder on any drive (or start with
 `ASSETFURNACE_MODELS=/path/to/folder ./lab`), then restart the studio. Models you already
 have stay where they are. The Mac-only Hunyuan3D-MLX route still keeps its weights in
 `hunyuan_mlx/`.
@@ -280,7 +281,7 @@ The backends:
   and asks before it fetches. `--model 2.1` or `--model 2.0-turbo` fetches a
   different one; `--all` fetches every shape model, which is about 24 GB and more than
   the default route uses. Full detail: [`docs/hunyuan-mlx-recipes.md`](docs/hunyuan-mlx-recipes.md).
-- **Pixal3D**: click **Set up** on the Setup & Status page, or run
+- **Pixal3D**: click **Set up** on the Setup page, or run
   `python scripts/bootstrap_pixal3d.py`. It says what it will download and asks first. On a
   Mac it compiles with Metal (needs full Xcode). On NVIDIA it fetches a ready-made CUDA
   build (driver 575+); on an older driver it compiles one instead if the CUDA toolkit is
@@ -292,10 +293,10 @@ The backends:
   it: `python scripts/bootstrap_pixal3d.py --compile --yes` (needs the CUDA toolkit).
 - **Stable Fast 3D** (Mac only): accept Stability's licence at
   [huggingface.co/stabilityai/stable-fast-3d](https://huggingface.co/stabilityai/stable-fast-3d),
-  run `hf auth login`, then set it up from Setup & Status or run
+  run `hf auth login`, then set it up from Setup or run
   `python scripts/bootstrap_sf3d.py`.
 - **TRELLIS.2 on Linux + NVIDIA** (new, not yet tested on real hardware): click **Set up**
-  on the Setup & Status page, or run `python scripts/bootstrap_trellis_cuda.py`. It says
+  on the Setup page, or run `python scripts/bootstrap_trellis_cuda.py`. It says
   what it will fetch (~15 GB of weights) and asks first. It clones Microsoft's
   TRELLIS.2 into `vendor/trellis-cuda/` with its own venv. RTX 50-series / RTX PRO 6000
   cards get prebuilt CUDA 13 wheels; other cards need the CUDA toolkit (`nvcc`) and
@@ -304,7 +305,7 @@ The backends:
   patched out; uploads are cut out by our own remover, so any picture works. Windows is
   not supported for TRELLIS.2 yet.
 - **Hunyuan3D-2.1 on Linux + NVIDIA** (new, not yet tested on real hardware): click
-  **Set up** on the Setup & Status page, or run `python scripts/bootstrap_hunyuan_cuda.py`.
+  **Set up** on the Setup page, or run `python scripts/bootstrap_hunyuan_cuda.py`.
   It says what it will fetch (~19.5 GB of weights) and asks first. It clones Tencent's
   Hunyuan3D-2.1 into `vendor/hunyuan-cuda/` with its own Python 3.11 venv and compiles the
   paint stage's rasterizer for your card, so it needs the CUDA 12 toolkit (`nvcc`). Paint
@@ -325,9 +326,8 @@ The backends:
 
 </details>
 
-Then drop a **pre-masked PNG** (transparent background), pick your settings, hit
-**Generate**. Progress streams live; the GLB lands in `output/`. You can also **Compare**
-two models side by side in the same viewer.
+Then open **Create**, drop a picture (a **transparent PNG** is safest), pick how far to go and
+press **Make it**. Progress shows live; the GLB lands in `output/`.
 
 ## CLI
 
@@ -421,7 +421,7 @@ comparable rather than each one being tuned by hand.
 Generate one picture holding a grid of props (barrels, crates, a chest), turn the whole
 sheet into 3D in a single Pixal3D run, and the studio (**Create → Nine props**) splits it into
 separate, upright, named props, each with three levels of detail (LODs) baked from the
-original. Install the optional gltfpack from Setup & Status and each LOD also comes as a
+original. Install the optional gltfpack from Setup and each LOD also comes as a
 much smaller web-ready file. The prompt that works and what was measured are in
 [`docs/prop-sheets.md`](docs/prop-sheets.md). Built and contributed by
 [@AdrielSantana](https://github.com/AdrielSantana).
@@ -435,14 +435,14 @@ much smaller web-ready file. The prompt that works and what was measured are in
 | **or** Linux with an AMD card and ROCm (RX 7900 XTX and Ryzen AI Max+ 395 tested) | Pixal3D, Generate Image, Auto-rig. 3D needs the HIP compile, which takes 10-20 minutes once |
 | Linux + NVIDIA: CUDA toolkit matching PyTorch's CUDA | compiles TRELLIS.2's CUDA extensions (not needed on RTX 50-series) and Hunyuan3D-2.1's rasterizer (CUDA 12) |
 | macOS: full Xcode | compiles the Metal kernels for Pixal3D and TRELLIS |
-| Blender 4.2+ | Finish (low-poly clean-up, Pixel Match) and rigging. Install it yourself from [blender.org](https://www.blender.org/download/); Setup & Status shows whether it was found |
-| gltfpack (optional) | smaller web-ready files for split props; one click in Setup & Status, under 2 MB |
+| Blender 4.2+ | Finish (low-poly clean-up, Pixel Match) and rigging. Install it yourself from [blender.org](https://www.blender.org/download/); Setup shows whether it was found |
+| gltfpack (optional) | smaller web-ready files for split props; one click in Setup, under 2 MB |
 | `uv` | builds the reproducible Python environments |
 | Python 3.11 (TRELLIS) / 3.12 (Hunyuan3D-MLX) | pinned by each backend's own setup |
 | ~13 GB disk | Hunyuan3D-MLX 2.0 shape + paint weights. The tool asks before it fetches. |
 | about 16.5 GB disk | TRELLIS.2 weights. Setup asks before it fetches. |
 | ~94 MB on disk | TinyCLIP flat-input advisor. Optional, and a check does not fetch it. |
-| ~181 MB download | BiRefNet-lite background remover (comes with Pixal3D; otherwise Setup & Status or `scripts/bootstrap_matte.py`) |
+| ~181 MB download | BiRefNet-lite background remover (comes with Pixal3D; otherwise Setup or `scripts/bootstrap_matte.py`) |
 
 ## How long a run takes
 

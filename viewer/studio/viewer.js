@@ -7,9 +7,12 @@ import { setCameraView } from '../components/camera-view-controls.js';
 import { AnimationPlayer } from '../animation/player.js';
 import { projectAxes, AXES } from './gizmo.js';
 import { createBoneDisplay } from './bones.js';
-import { createFloor, standOnFloor, homeView, facingAngle } from './floor.js';
+import { createFloor, setFloorGround, standOnFloor, homeView, facingAngle } from './floor.js';
 import { applyLook, meshesOf, faceLabel } from './looks.js';
 import { attachZoom } from './zoom.js';
+import { savedBackdrop, setBackdrop, nextBackdrop, backdropLabel } from './theme.js';
+import { ask } from './menus.js';
+import { esc } from './html.js';
 
 const ICON = {
   reset: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg>',
@@ -17,6 +20,7 @@ const ICON = {
   grid: '<svg viewBox="0 0 24 24"><path d="M3 15l9 5 9-5M3 15l9-5 9 5M7.5 12.5l9 5M16.5 12.5l-9 5"/></svg>',
   clay: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M8 9a5 5 0 0 1 5-2"/></svg>',
   normal: '<svg viewBox="0 0 24 24"><path d="M4 18h16"/><path d="M12 18V5M8 9l4-4 4 4"/></svg>',
+  ground: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',
   bones: '<svg viewBox="0 0 24 24"><circle cx="12" cy="4" r="2"/><path d="M12 6v8M12 9l-5 3M12 9l5 3M12 14l-3 7M12 14l3 7"/></svg>',
   fix: '<svg viewBox="0 0 24 24"><path d="M14 4l6 6-9 9H5v-6z"/><path d="M12 6l6 6"/></svg>',
   play: '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>',
@@ -28,16 +32,7 @@ export function set3dToolsMode(tools, is3d) {
   tools.inert = !is3d;
 }
 
-export function pictureOverlayTop(stageRect, headerRect, gap = 12) {
-  return Math.max(24, Math.ceil(headerRect.bottom - stageRect.top + gap));
-}
-
-export function pictureMaxHeight(stageRect, headerRect, controlsHeight, captionHeight, gap = 10, breathing = 12) {
-  const top = pictureOverlayTop(stageRect, headerRect);
-  return Math.max(0, Math.floor(stageRect.height - top - controlsHeight - captionHeight - gap * 2 - breathing));
-}
-
-export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = null }) {
+export function createStudioViewer({ stage, onClipChange, fixSession = null }) {
   const pane = document.createElement('div');
   pane.className = 'sv-pane';
   pane.innerHTML = '<span class="stats" hidden></span>';
@@ -46,34 +41,21 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
   const overlay = document.createElement('div');
   overlay.className = 'sv-overlay';
   stage.appendChild(overlay);
-  const stageHeader = stage.querySelector?.('.hud.tl');
-  const resizePictureOverlay = () => {
-    if (!stageHeader?.getBoundingClientRect || !stage.getBoundingClientRect || !overlay.style?.setProperty) return;
-    const stageRect = stage.getBoundingClientRect();
-    const headerRect = stageHeader.getBoundingClientRect();
-    const top = pictureOverlayTop(stageRect, headerRect);
-    const controlsHeight = overlay.querySelector?.('.zoombar')?.getBoundingClientRect?.().height || 0;
-    const captionHeight = overlay.querySelector?.('figcaption')?.getBoundingClientRect?.().height || 0;
-    overlay.style.setProperty('--sv-picture-top', `${top}px`);
-    overlay.style.setProperty('--sv-picture-max-height', `${pictureMaxHeight(stageRect, headerRect, controlsHeight, captionHeight)}px`);
-  };
-  const pictureLayoutObserver = stageHeader && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(resizePictureOverlay) : null;
-  pictureLayoutObserver?.observe(stageHeader);
-  pictureLayoutObserver?.observe(stage);
-
   const tools = document.createElement('div');
   tools.className = 'sv-tools';
+  const toolButton = (act, on, label, tip) => `<button type="button" class="tool" data-act="${act}" ${on == null ? '' : `aria-pressed="${on}"`} data-tip="${tip}" aria-label="${label}">${ICON[act]}</button>`;
   tools.innerHTML = `
-    <div class="sv-gizmo" aria-label="Look from an axis"><svg viewBox="-56 -56 112 112" aria-hidden="true"><g class="lines"></g></svg></div>
-    <div class="sv-toolrow">
-      <button class="tool" data-act="reset" data-tip="Reset view: back to the starting camera (Home)" aria-label="Reset view">${ICON.reset}</button>
-      <button class="tool" data-act="wire" aria-pressed="false" data-tip="Wireframe: see the triangles" aria-label="Wireframe">${ICON.wire}</button>
-      <button class="tool" data-act="grid" aria-pressed="true" data-tip="Floor grid and the origin (0,0,0): red line is X, blue is Z" aria-label="Floor grid">${ICON.grid}</button>
-      <button class="tool" data-act="clay" aria-pressed="false" data-tip="Clay: plain grey, so you judge the shape without the paint" aria-label="Clay view">${ICON.clay}</button>
-      <button class="tool" data-act="normal" aria-pressed="false" data-tip="Normals: the surface's direction as colour; dents, lumps and flipped faces stand out" aria-label="Normal view">${ICON.normal}</button>
-      <button class="tool" data-act="bones" aria-pressed="false" data-tip="Show skeleton: the bones the auto-rig placed" aria-label="Show skeleton">${ICON.bones}</button>
-      <button class="tool" data-act="fix" aria-pressed="false" data-tip="Fix a spot: click a hole or a messy patch to smooth it over and repaint it from your picture. Size it with the slider or [ and ]. Saves a new version" aria-label="Fix a spot">${ICON.fix}</button>
-    </div>`;
+    <div class="sv-toolrow" role="toolbar" aria-label="3D view">
+      ${toolButton('reset', null, 'Reset view', 'Back to the starting view (Home)')}
+      ${toolButton('ground', null, 'Backdrop', 'Backdrop: matches the studio')}
+      ${toolButton('grid', true, 'Floor grid', 'Floor grid and the origin (0,0,0): red line is X, blue is Z')}
+      ${toolButton('wire', false, 'Wireframe', 'Wireframe: see the triangles')}
+      ${toolButton('clay', false, 'Clay view', 'Clay: plain grey, so you judge the shape without the paint')}
+      ${toolButton('normal', false, 'Dents and bumps', 'Dents and bumps: which way the surface faces, as colour. Dents, lumps and flipped faces stand out')}
+      ${toolButton('bones', false, 'Show skeleton', 'Skeleton: the bones the rig placed')}
+      ${toolButton('fix', false, 'Fix a spot', 'Fix a spot: click a hole or a messy patch to smooth it over and repaint it from your picture. Saves a new version')}
+    </div>
+    <div class="sv-gizmo" aria-label="Look from an axis"><svg viewBox="-56 -56 112 112" aria-hidden="true"><g class="lines"></g></svg></div>`;
   stage.appendChild(tools);
   tools.hidden = true;
 
@@ -96,8 +78,20 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     return [end.key, button];
   }));
 
+  let active = true, resume = false;
+  /** Whether this view is on screen. Away from it nothing is drawn, no move plays and no key is
+   *  heard; coming back picks up where it was. */
+  function setActive(on) {
+    if (on === active) return;
+    active = on;
+    if (!on) { resume = !!player?.playing; player?.pause(); return; }
+    showGround(stage.dataset.backdrop);
+    if (resume) player?.play();
+    requestRender();
+  }
+
   function requestRender() {
-    if (renderPending || !view) return;
+    if (renderPending || !view || !active) return;
     renderPending = true;
     requestAnimationFrame(renderFrame);
   }
@@ -140,6 +134,16 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
       button.style.zIndex = String(order + 1);  // nearer ends on top
       button.disabled = !enabled;
     });
+  }
+
+  // what is behind the model: the stylesheet paints it, and the grid's lines follow how bright it is
+  function groundLevel() {
+    const [r = 0, g = 0, b = 0] = (getComputedStyle(stage).backgroundColor.match(/[\d.]+/g) || []).map(Number);
+    return (r + g + b) / 3 / 255;
+  }
+  function showGround(chosen) {
+    tools.querySelector('[data-act="ground"]').dataset.tip = chosen ? `Backdrop: ${backdropLabel(chosen).toLowerCase()}` : 'Backdrop: matches the studio';
+    if (view?.floor) { setFloorGround(view.floor, groundLevel()); requestRender(); }
   }
 
   let home = homeView(1);
@@ -188,11 +192,12 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     requestRender();
   }
 
-  tools.addEventListener('click', (event) => {
+  tools.addEventListener('click', async (event) => {
     const button = event.target.closest('[data-act]');
     if (!button) return;
     const act = button.dataset.act;
     if (act === 'reset') return snap('reset');
+    if (act === 'ground') { showGround(setBackdrop(stage, nextBackdrop(stage.dataset.backdrop))); return; }
     const on = button.getAttribute('aria-pressed') !== 'true';
     if (act === 'bones' && on && !view?.rig?.bones?.length) {
       overlayNote('No skeleton yet: rig this model first.');
@@ -209,9 +214,10 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     if (act === 'grid' && view?.floor) { view.floor.visible = on; requestRender(); }
     if (act === 'bones') setSkeleton(on);
     if (act === 'fix') {
-      if (!on && session.preview && !confirm('Close the brush and throw away the patch you have not kept?')) {
+      if (!on && session.preview) {
         button.setAttribute('aria-pressed', 'true');
-        return;
+        if (!await ask({ title: 'Close the brush?', text: 'The patch you have not kept is thrown away.', yes: 'Throw it away', no: 'Keep working', danger: true })) return;
+        button.setAttribute('aria-pressed', 'false');
       }
       pane.classList.toggle('fixing', on);
       brushPanel.hidden = !on;
@@ -228,21 +234,21 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
   // Smooth's strength range matches the server (image_to_3dlab/spot_fix.py)
   const STRENGTH_MIN = 0.1, STRENGTH_MAX = 1.0;
   let brushShare = 0.02, brushMode = 'fill', brushStrength = 0.6;
-  const RING_COLOURS = { fill: 0xffffff, smooth: 0xff9a3c, repaint: 0x58c4ff };
+  const RING_COLOURS = { fill: 0xe8e8e8, smooth: 0xff9a3c, repaint: 0x58c4ff };
   const brushPanel = document.createElement('div');
   brushPanel.className = 'sv-brush';
   brushPanel.hidden = true;
   brushPanel.innerHTML = `
-    <div class="row"><span>Brush</span>
-      <button class="chip" data-mode="fill" aria-pressed="true" data-tip="Fill hole: cut out a pocket or dent and patch it smooth">Fill hole</button>
-      <button class="chip" data-mode="smooth" aria-pressed="false" data-tip="Smooth: iron out bumps, ridges and dents, then repaint from your picture; nothing is cut">Smooth</button>
-      <button class="chip" data-mode="repaint" aria-pressed="false" data-tip="Repaint: paint only, from your picture; the shape stays as it is">Repaint</button></div>
+    <div class="seg" role="group" aria-label="Brush">
+      <button type="button" data-mode="fill" aria-pressed="true" data-tip="Cut out a pocket or dent and patch it smooth">Fill hole</button>
+      <button type="button" data-mode="smooth" aria-pressed="false" data-tip="Iron out bumps, ridges and dents, then repaint from your picture. Nothing is cut">Smooth</button>
+      <button type="button" data-mode="repaint" aria-pressed="false" data-tip="Paint only, from your picture. The shape stays as it is">Repaint</button></div>
     <label class="row"><span>Size</span><input type="range" min="${BRUSH_MIN}" max="${BRUSH_MAX}" step="0.0025" value="${brushShare}" aria-label="Brush size"><kbd>[ ]</kbd></label>
     <label class="row" data-strength hidden><span>Strength</span><input type="range" min="${STRENGTH_MIN}" max="${STRENGTH_MAX}" step="0.05" value="${brushStrength}" aria-label="Smooth strength"></label>
-    <div class="row"><span data-count>Click to mark spots</span><button class="ghost" data-fix="undo" disabled>Undo</button>
-      <button class="chip" data-fix="patch" disabled>Patch</button></div>
-    <div class="row" data-review hidden><button class="ghost" data-fix="compare">Showing: after</button>
-      <button class="chip" data-fix="keep">Keep</button><button class="ghost" data-fix="discard">Discard</button></div>`;
+    <div class="row"><span data-count>Click to mark spots</span><button type="button" class="ghost small" data-fix="undo" disabled>Undo</button>
+      <button type="button" class="ghost small" data-fix="patch" disabled>Patch</button></div>
+    <div class="row" data-review hidden><button type="button" class="ghost small" data-fix="compare">Showing: after</button>
+      <button type="button" class="ghost small" data-fix="keep">Keep</button><button type="button" class="ghost small" data-fix="discard">Discard</button></div>`;
   tools.appendChild(brushPanel);
   const brushSlider = brushPanel.querySelector('input[aria-label="Brush size"]');
   const strengthRow = brushPanel.querySelector('[data-strength]');
@@ -261,7 +267,7 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     brushPanel.querySelectorAll('[data-mode]').forEach((c) => c.setAttribute('aria-pressed', String(c === chip)));
   }));
   window.addEventListener('keydown', (event) => {
-    if (brushPanel.hidden || event.target.closest?.('input, textarea, select')) return;
+    if (!active || brushPanel.hidden || event.target.closest?.('input, textarea, select')) return;
     if (event.key === '[') setBrush(brushShare / 1.25);
     if (event.key === ']') setBrush(brushShare * 1.25);
   });
@@ -437,7 +443,7 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     if (!keepCamera) endSession(false);
     currentUrl = url;
     dispose();
-    setOverlay(`<div class="ph"><img src="${logoUrl}" alt=""><span>Loading model…</span></div>`);
+    setOverlay(`<div class="ph"><span class="spin" aria-hidden="true"></span><span>Loading the model…</span></div>`);
     const created = createModelViewport({
       pane,
       spec: { url, ext: 'glb', label },
@@ -453,6 +459,7 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
         loaded.floor = createFloor();
         loaded.floor.visible = tools.querySelector('[data-act="grid"]').getAttribute('aria-pressed') === 'true';
         loaded.scene.add(loaded.floor);
+        setFloorGround(loaded.floor, groundLevel());
         snap('reset');
         if (camera) {   // Before / After: the same view, so the change is what moves
           view.camera.position.copy(camera.position);
@@ -488,10 +495,6 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
         const message = String(error?.message || error).slice(0, 140);
         const placeholder = document.createElement('div');
         placeholder.className = 'ph';
-        const img = document.createElement('img');
-        img.src = logoUrl;
-        img.alt = '';
-        placeholder.appendChild(img);
         const line = document.createElement('span');
         line.textContent = `This model didn't load: ${message}`;
         placeholder.appendChild(line);
@@ -511,10 +514,8 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     const pictures = back
       ? `<div class="pair"><div><div class="zoombox"><img src="${url}" alt="${labels[0]}"></div><span>${labels[0]}</span></div><div><div class="zoombox"><img src="${back}" alt="${labels[1]}"></div><span>${labels[1]}</span></div></div>`
       : `<div class="zoombox"><img src="${url}" alt=""></div>`;
-    setOverlay(`<figure class="sv-picture${back ? ' two' : ''}">${pictures}<div class="zoombar" role="group" aria-label="Zoom"></div><figcaption>${caption} <span class="zoomhint">Pick a zoom, or scroll over a picture; drag to move, double-click to reset.</span></figcaption></figure>`);
-    resizePictureOverlay();
+    setOverlay(`<figure class="sv-picture${back ? ' two' : ''}">${pictures}<div class="zoombar" role="group" aria-label="Zoom"></div>${caption ? `<figcaption>${caption}</figcaption>` : ''}</figure>`);
     attachZoom(overlay);
-    resizePictureOverlay();
     drawGizmo();
     clipBar.hidden = true;
   }
@@ -523,7 +524,7 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     setToolsMode(false);
     ++loadToken;
     dispose();
-    setOverlay(`<div class="ph"><img src="${logoUrl}" alt=""><span>${text}</span></div>`);
+    setOverlay(`<div class="ph"><span>${text}</span></div>`);
     drawGizmo();
     clipBar.hidden = true;
   }
@@ -563,11 +564,10 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
     if (clipBar.hidden) { clipBar.innerHTML = ''; clipIndex = -1; onClipChange?.(null); return; }
     clipIndex = items.length ? index : -1;
     clipBar.innerHTML = (still ? '' : `
-      <button class="tool" data-clip-act="play" data-tip="Play or pause" aria-label="Play or pause">${ICON.pause}</button>
-      <button class="ghost" data-clip-act="rest" data-tip="Reset pose: stop and show the character in its rest pose">Reset pose</button>
-      <span class="sep"></span>`) + `
-      ${items.map((clip, i) => `<button class="chip" data-clip="${i}" aria-pressed="${i === clipIndex}">${clip.name}</button>`).join('')}`
-      + (still ? '' : `<span class="scrubber"><input type="range" class="scrub" data-scrub min="0" max="1000" value="0" aria-label="Scrub through the move"><span class="meta frame" data-frame>frame 0</span></span>`);
+      <button type="button" class="tool" data-clip-act="play" aria-label="Play or pause">${ICON.pause}</button>
+      <span class="scrubber"><input type="range" class="scrub" data-scrub min="0" max="1000" value="0" aria-label="Scrub through the move"><span class="meta num clip-frame" data-frame>frame 0</span></span>
+      <button type="button" class="ghost small" data-clip-act="rest" data-tip="Stop, and stand in the rest pose">Rest pose</button>`)
+      + `<div class="clip-list" role="group" aria-label="${still ? 'Props' : 'Moves'}">${items.map((clip, i) => `<button type="button" class="chip" data-clip="${i}" aria-pressed="${i === clipIndex}">${esc(clip.name)}</button>`).join('')}</div>`;
     onClipChange?.(clipIndex >= 0 ? items[clipIndex] : null);
     clipBar.dataset.rest = restUrl || '';
     if (clipIndex >= 0) load(items[clipIndex].url, { label: items[clipIndex].name, autoplay: true });
@@ -612,11 +612,14 @@ export function createStudioViewer({ stage, logoUrl, onClipChange, fixSession = 
   });
 
   window.addEventListener('keydown', (event) => {
-    if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (!active || event.target.closest?.('input, textarea, select, [contenteditable]')) return;
     const keys = { 1: 'front', 3: 'right', 7: 'top', Home: 'reset' };
     if (keys[event.key]) snap(keys[event.key]);
   });
 
+  // a light or dark studio changes the ground, and the lines on it
+  globalThis.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', () => showGround(stage.dataset.backdrop));
+  if (stage.dataset) showGround(setBackdrop(stage, savedBackdrop()));
   drawGizmo();
-  return { load, showImage, showEmpty, setClips, setFacing, snap, dispose, onFrame, replay, currentClip };
+  return { load, showImage, showEmpty, setClips, setFacing, snap, dispose, onFrame, replay, currentClip, setActive, groundChanged: () => showGround(stage.dataset.backdrop) };
 }

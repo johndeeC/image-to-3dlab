@@ -22,7 +22,7 @@ a video, and press **Copy the video**. The model should be **standing like the s
 first frame** of the part you pick; the engine starts from that pose and cannot guess another.
 The result is a new version of the asset in the Library, playing in the 3D view.
 
-**From a video alone.** In Create, press **Copy a video**. The first frame of the part you pick
+**From a video alone.** In Create, under **Start from**, pick **A video**. The first frame of the part you pick
 becomes the picture, its background is cut out, the 3D engine you choose builds the model from
 it, Finish makes it game-ready, and then it copies the video. Because the model is built from
 the first frame, it starts in the right pose.

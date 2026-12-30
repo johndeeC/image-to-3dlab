@@ -32,7 +32,7 @@ def main() -> int:
     from image_to_3dlab import upscale
 
     if not upscale.installed():
-        print("[upscale] Real-ESRGAN is not installed: get it (67 MB) from Setup & Status or "
+        print("[upscale] Real-ESRGAN is not installed: get it (67 MB) from Setup or "
               "scripts/bootstrap_upscaler.py. Nothing was downloaded.", file=sys.stderr)
         return 2
     with Image.open(args.source) as opened:

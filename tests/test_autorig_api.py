@@ -637,7 +637,7 @@ def test_a_good_diffusers_is_left_alone(tmp_path):
 def test_no_uv_says_how_to_fix_it_instead_of_crashing(tmp_path, monkeypatch):
     (_site(tmp_path) / "diffusers-0.43.0.dist-info").mkdir()
     monkeypatch.setattr(aa.host, "find_uv", lambda *a, **k: None)
-    assert "Setup & Status" in aa.ensure_diffusers(tmp_path, runner=lambda *a, **k: None)
+    assert "Setup" in aa.ensure_diffusers(tmp_path, runner=lambda *a, **k: None)
 
 def test_the_bone_names_option_is_kept_on_the_job_and_in_its_record(tmp_path):
     manager = aa.AnimateJobManager(tmp_path / "animate", tmp_path)

@@ -241,7 +241,7 @@ def generate_trellis(
         raise RuntimeError(
             f"TRELLIS Mac environment not found at {repo}. This older --trellis route "
             "runs a manual clone of shivampkumar/trellis-mac. For TRELLIS on a Mac, use "
-            "the studio's TRELLIS.2 route (Setup & Status)."
+            "the studio's TRELLIS.2 route (Setup)."
         )
     patched_pipeline = (
         repo / "TRELLIS.2" / "trellis2" / "pipelines" / "trellis2_image_to_3d.py"

@@ -183,7 +183,7 @@ def test_a_finished_job_frees_the_slot(tmp_path):
 def test_missing_weights_names_what_is_missing():
     exc = api.MissingWeights(["qwen_image_2.1-Q8_0.gguf"])
     assert "qwen_image_2.1-Q8_0.gguf" in str(exc)
-    assert "Setup & Status" in str(exc)
+    assert "Setup" in str(exc)
 
 
 def test_job_describe_hides_the_result_until_it_exists(tmp_path):

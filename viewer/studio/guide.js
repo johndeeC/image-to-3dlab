@@ -52,19 +52,16 @@ export function isGuideLink(href) {
 
 /** Open the guide on top of everything, Create included, so nothing typed there is lost. */
 export async function openPromptGuide() {
-  document.querySelector('.modal')?.remove();
-  const modal = document.createElement('div');
-  modal.className = 'modal';
-  modal.innerHTML = `<div class="modal-card sheet-card guide-doc" role="dialog" aria-modal="true" aria-label="Picture guide">
-    <div class="sheet-top"><span class="meta">Picture guide</span><button type="button" class="ghost" data-close>Close</button></div>
-    <div class="guide-body"><p class="meta">Loading…</p></div></div>`;
+  document.querySelector('dialog.guide-doc')?.remove();
+  const modal = document.createElement('dialog');   // the browser keeps the keyboard inside, and Escape closes it
+  modal.className = 'guide-doc';
+  modal.setAttribute('aria-label', 'Picture guide');
+  modal.innerHTML = `<div class="sheet-top"><span class="meta">Picture guide</span><button type="button" class="ghost" data-close>Close</button></div>
+    <div class="guide-body"><p class="meta">Loading…</p></div>`;
   document.body.appendChild(modal);
-  const close = () => { modal.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e) => { if (e.key === 'Escape') close(); };
-  document.addEventListener('keydown', onKey);
-  modal.addEventListener('click', (e) => { if (e.target === modal) close(); });
-  modal.querySelector('[data-close]').onclick = close;
-  modal.querySelector('[data-close]').focus();
+  modal.addEventListener('close', () => modal.remove());
+  modal.addEventListener('click', (e) => { if (e.target === modal || e.target.closest('[data-close]')) modal.close(); });
+  modal.showModal();
   const body = modal.querySelector('.guide-body');
   try {
     const response = await fetch(GUIDE_URL);

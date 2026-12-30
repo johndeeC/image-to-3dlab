@@ -57,7 +57,7 @@ import tool_jobs
 import usage_api
 import voice_api
 from activity_api import ChainRunner, chain_from_form, read_history
-from assets_api import assets_payload, list_assets
+from assets_api import assets_payload, list_assets, thumbnail_size
 from assets_api import delete_version as delete_asset_version
 from assets_api import plan_delete as plan_asset_delete
 from assets_api import set_hidden as set_asset_hidden
@@ -366,7 +366,7 @@ def generate_child_env(backend_id: str) -> dict[str, str]:
 def weights_needed(label: str, route: str, size: str) -> str:
     """The sentence a not-ready card shows. Names the backend, the route and the size."""
     return (f"{label} ({route}) needs its weights ({size}) before a run. "
-            "Download them from Setup & Status. Generation does not fetch them.")
+            "Download them from Setup. Generation does not fetch them.")
 
 
 def weight_blocks_generate(weight: dict[str, Any]) -> bool:
@@ -592,9 +592,9 @@ def front_back_status(weights=None, drawer=None) -> dict[str, Any]:
         # the Front + back card is complete; what is missing is something to draw the back
         return {"ready": False, "shape_ready": True,
                 "hint": "Front + back needs a picture engine to draw the back: install FLUX.2 klein "
-                        "(or finish Qwen-Image's download) on Setup & Status."}
+                        "(or finish Qwen-Image's download) on Setup."}
     return {"ready": False, "shape_ready": False,
-            "hint": "It needs one more download: Setup & Status, Front + back, "
+            "hint": "It needs one more download: Setup, Front + back, "
                     "or python scripts/bootstrap_front_back.py."}
 
 
@@ -833,7 +833,7 @@ def cuda_setup_status(host: str | None = None) -> dict[str, Any]:
         missing = []
     hint = None
     if not built:
-        hint = (f"TRELLIS.2 for {card} is not installed. Set it up from Setup & Status, or "
+        hint = (f"TRELLIS.2 for {card} is not installed. Set it up on the Setup page, or "
                 f"run python {bootstrap} (Linux only, ~16 GB of weights).")
     elif not patched:
         hint = ("The TRELLIS.2 checkout still loads BRIA RMBG-2.0. Run "
@@ -915,11 +915,11 @@ class SetupRun:
 def setup_available(host: str | None = None) -> tuple[bool, str | None]:
     """Whether the setup runner can start: uv on PATH and the bootstrap script present.
 
-    This older runner only knows the Mac bootstrap; anywhere else, Setup & Status runs the
+    This older runner only knows the Mac bootstrap; anywhere else, Setup runs the
     right installer for the machine.
     """
     if (host or host_platform()) != APPLE:
-        return False, ("this setup runs the Mac port; on this machine use Setup & Status "
+        return False, ("this setup runs the Mac port; on this machine use Setup "
                        "> TRELLIS.2 > Set up")
     if find_uv() is None:
         return False, "uv is not installed — install it first (https://docs.astral.sh/uv/)"
@@ -2434,7 +2434,7 @@ def pixal3d_front_back_ready(models: Path = PIXAL3D_MV_MODELS) -> tuple[bool, st
     listing = models / "pixal3d-models.json"
     if not listing.is_file():
         return False, ("Front + back needs Pixal3D's multi-view weights (5.9 GB). Get them from "
-                       "Setup & Status, or run python scripts/bootstrap_pixal3d.py --multiview.")
+                       "Setup, or run python scripts/bootstrap_pixal3d.py --multiview.")
     required = [entry["name"] for entry in json.loads(listing.read_text(encoding="utf-8")).get("files", [])
                 if entry.get("required", True)]
     missing = [name for name in required if not (models / name).is_file()]
@@ -2461,7 +2461,7 @@ def _pixal3d_readiness() -> dict[str, Any]:
             "present": ready,
             "hint": None if ready else (
                 "Pixal3D is not set up — missing: " + "; ".join(missing)
-                + ". Set it up from Setup & Status, or run "
+                + ". Set it up on the Setup page, or run "
                 "python scripts/bootstrap_pixal3d.py (8.4 GB of weights)."
             ),
         },
@@ -2654,7 +2654,7 @@ def _hunyuan_cuda_readiness() -> dict[str, Any]:
     ready = built and not missing
     hint = None
     if not built:
-        hint = ("Hunyuan3D-2.1 for NVIDIA is not installed. Set it up from Setup & Status, "
+        hint = ("Hunyuan3D-2.1 for NVIDIA is not installed. Set it up on the Setup page, "
                 "or run python scripts/bootstrap_hunyuan_cuda.py (Linux only, ~19.5 GB).")
     elif missing:
         hint = ("Hunyuan3D-2.1 weights are missing: " + "; ".join(missing) + ". Run "
@@ -2690,7 +2690,7 @@ def _hunyuan_rocm_readiness() -> dict[str, Any]:
     missing = [label for label, w in weights.items() if not w["present"]]
     hint = None
     if not built:
-        hint = ("Hunyuan3D-2.1 for AMD is not installed. Set it up from Setup & Status, or "
+        hint = ("Hunyuan3D-2.1 for AMD is not installed. Set it up on the Setup page, or "
                 "run python scripts/bootstrap_hunyuan_rocm.py (Linux with ROCm, ~19.5 GB).")
     elif not patched:
         hint = ("The Hunyuan3D-2.1 checkout is missing the AMD patches. Run "
@@ -4208,9 +4208,10 @@ class Handler(SimpleHTTPRequestHandler):
             self._send_json(200 if chain else 404, chain.to_dict() if chain else {"error": "no such run"})
             return
         if parts == ["api", "thumb"]:
-            relative = parse_qs(urlparse(self.path).query).get("path", [""])[0]
+            query = parse_qs(urlparse(self.path).query)
+            relative = query.get("path", [""])[0]
             try:
-                data = asset_thumbnail(OUTPUT_ROOT, relative).read_bytes()
+                data = asset_thumbnail(OUTPUT_ROOT, relative, thumbnail_size(query.get("size", [""])[0])).read_bytes()
             except (ValueError, OSError) as exc:
                 self._send_json(404, {"error": str(exc)})
                 return
@@ -4720,7 +4721,7 @@ class Handler(SimpleHTTPRequestHandler):
         if waiting:
             return waiting
         if not autorig_installed():
-            return "Auto-rig is not installed. Set it up on the Setup & Status page."
+            return "Auto-rig is not installed. Set it up on the Setup page."
         return None
 
     def _start_animate(self, job) -> None:

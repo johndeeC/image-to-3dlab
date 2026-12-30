@@ -160,9 +160,18 @@ def test_frames_hold_each_box_once_and_come_off_cleanly():
       g = m.ungroup(g, ['n1']);
       console.log(JSON.stringify({ framed, bounds, named, left: g.groups }))""")
     assert out["framed"] == [{"id": "g1", "label": "Front", "nodes": ["n1"]}, {"id": "g2", "label": "Back", "nodes": ["n2", "n3"]}]
-    assert out["bounds"] == {"x": 90, "y": 20, "w": 530, "h": 190}
+    assert out["bounds"] == {"x": 90, "y": 8, "w": 530, "h": 202}   # room above for the frame's name
     assert out["named"] == "Back half"
     assert out["left"] == [{"id": "g2", "label": "Back half", "nodes": ["n2", "n3"]}]
+
+
+def test_the_keyboard_comes_back_to_the_board():
+    """Undo must work right after picking from a menu, and a dialog's keys must not reach the board."""
+    pane = (REPO / "viewer" / "studio" / "canvas-pane.js").read_text(encoding="utf-8")
+    close = pane[pane.index("function closeMenu()"):pane.index("function openMenu(")]
+    assert "board.focus(" in close
+    keys = pane[pane.index("el.addEventListener('keydown'"):]
+    assert keys.index("closest('dialog')) return") < keys.index("event.preventDefault()")
 
 
 def test_up_and_down_the_lines():

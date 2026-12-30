@@ -98,7 +98,7 @@ def launch_plan(env: Mapping[str, str], port: int = 8777, token: str | None = No
 def start_helpers(port: int = helper_api.PORT, the: helper_api.HelperListener | None = None,
                   say=print) -> helper_api.HelperListener:
     """Open the helper machines' door, but only if "Listen for helpers" was left switched on
-    (Setup & Status). It is a second listener with its own handler, on this machine's
+    (Setup). It is a second listener with its own handler, on this machine's
     home-network address; the studio itself stays where `--host` put it. Off: no socket."""
     the = the or helper_api.listener()
     the.port = port

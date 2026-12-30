@@ -217,15 +217,43 @@ def test_sets_ids_and_the_save_hint():
 
 # ------------------------------------------------------------------ the page, as it ships
 
-def test_the_studio_has_a_sound_button_beside_create_and_canvas():
+def test_sound_is_a_place_on_the_rail_beside_create_and_canvas():
     page = (REPO / "viewer" / "studio.html").read_text(encoding="utf-8")
-    row = re.search(r'<div class="make-row">(.*?)</div>', page, re.DOTALL)[1]
-    assert re.findall(r'id="(\w+Btn)"', row) == ["createBtn", "canvasBtn", "soundBtn"]
-    tip = re.search(r'id="soundBtn" data-tip="([^"]+)"', row)[1]
-    assert "sound" in tip.lower() and len(tip) < 140
-    assert 'data-filter="sounds"' in page                    # kept sounds have their own Library filter
+    rail = page.split('class="rail"')[1].split("</nav>")[0]
+    places = re.findall(r'data-go="(\w+)"', rail)
+    assert places.index("create") + 1 == places.index("sound") == places.index("canvas") - 1
+    assert 'id="soundPlace"' in page
     app = (STUDIO / "app.js").read_text(encoding="utf-8")
-    assert "from './sound-pane.js'" in app and "$('soundBtn').addEventListener('click'" in app
+    assert "from './sound-place.js'" in app and "at.place === 'sound'" in app
+    place = (STUDIO / "sound-place.js").read_text(encoding="utf-8")
+    assert "<h2>Your sounds</h2>" in place                   # kept sounds are listed where they are made
+
+
+KEPT = [{"id": "sword__1", "name": "Sword on shield", "prompt": "a sword on a shield", "file": "sounds/a.wav",
+         "kind": "sound", "sound_kind": "effect", "seconds": 1.5},
+        {"id": "rain__1", "name": "Rain", "prompt": "rain on a tent", "file": "sounds/b.wav", "kind": "sound",
+         "sound_kind": "loop", "loop": True, "seconds": 8},
+        {"id": "boots__1", "name": "Boots", "file": "sounds/set/1.wav", "files": ["sounds/set/1.wav", "sounds/set/2.wav"],
+         "kind": "sound_set", "count": 2}]
+
+
+@needs_node
+def test_a_kept_sound_offers_only_what_it_can_do():
+    """Play is on every row; a file to download on a single sound; variations never on a loop or a set."""
+    url = (STUDIO / "sound-place.js").as_uri()
+    program = f"""import * as m from {json.dumps(url)}; const list = {json.dumps(KEPT)};
+      console.log(JSON.stringify({{ rows: list.map((sound) => m.keptRow(sound, '/output/', '/output/sounds/set/2.wav')),
+        none: m.keptList([]), found: m.keptList(list, {{ query: 'rain' }}), nothing: m.keptList(list, {{ query: 'zzz' }}) }}))"""
+    result = subprocess.run([NODE, "--input-type=module", "--eval", program], check=True, capture_output=True, text=True)
+    out = json.loads(result.stdout)
+    effect, loop, boots = out["rows"]
+    assert all("data-hear=" in row for row in out["rows"])
+    assert ["data-variations" in row for row in out["rows"]] == [True, False, False]
+    assert ["download=" in row for row in out["rows"]] == [True, True, False]
+    assert "round and round" in loop and "like a game would" in boots
+    assert "playing" in boots and "playing" not in effect     # any file of a set lights its row
+    assert "Press Keep" in out["none"] and "Nothing matches" in out["nothing"]
+    assert "Rain" in out["found"] and "Sword" not in out["found"]
 
 
 def test_the_sheet_never_starts_a_download_itself():
@@ -245,17 +273,17 @@ def test_the_words_on_screen_are_plain():
         re.findall(r"'([A-Z][^'\n]{8,})'", shown)).lower()
     for jargon in ("negative prompt", "sample rate", "khz", "inference", "cfg", "mlx", "seed", "wav", "provenance"):
         assert jargon not in words, jargon
-    assert "describe it" in words and "in your library" in words          # the reader does see the text
-    for said in ("Make a <span>sound", "What kind?", "Describe it", "Leave out", "Length", "In your Library"):
+    assert "describe it" in words                                         # the reader does see the text
+    for said in ("Your tries", "Describe it", "Leave out", "Length", "your sounds"):
         assert said in shown, said
     assert "Make ${" in shown or "Make 4" in shown
 
 
 def test_the_sheet_has_its_styles():
     css = (STUDIO / "studio.css").read_text(encoding="utf-8")
-    for rule in (".sound-sheet", ".sound-form", ".sound-tries", ".try-card", ".wave", ".kept-strip"):
+    for rule in (".sound-body", ".sound-form", ".sound-tries", ".try-card", ".wave", ".kept-row"):
         assert rule in css, rule
-    assert "#fd6d14" not in css.split("/* Sound sheet")[1].split("/*")[0]      # the studio's own colours, by name
+    assert "#fd6d14" not in css                              # the studio's own colours, by name
 
 
 # ------------------------------------------------------------------ background loops
@@ -297,9 +325,9 @@ def test_a_loop_plays_round_in_the_sheet_and_the_library_and_its_join_can_be_hea
     assert "form.seconds = kindLimits(defaults, form.kind).usual" in pane    # picking the kind sets its usual length
     tip = re.search(r'data-join=[^>]*data-tip="([^"]+)"', pane)[1]
     assert "no click" in tip and len(tip) < 140
-    app = (STUDIO / "app.js").read_text(encoding="utf-8")
-    assert "soundPlayer.toggle(url(sound.file), { loop: isLoop(sound) })" in app
-    assert "playing round and round" in app
+    place = (STUDIO / "sound-place.js").read_text(encoding="utf-8")
+    assert "player.toggle(base + sound.file, { loop: isLoop(sound) })" in place
+    assert "Plays round and round" in place
 
 
 def test_loop_words_on_screen_are_plain():
@@ -334,14 +362,13 @@ def test_the_variations_sheet_loads_as_a_module():
     assert result.stdout.strip() == "openVariationsPane"
 
 
-def test_variations_open_from_a_kept_sound_in_the_library_and_from_a_kept_try():
-    app = (STUDIO / "app.js").read_text(encoding="utf-8")
-    assert "from './variations-pane.js'" in app and "openVariationsPane({ stage: $('stage'), sound" in app
-    assert 'data-variations="${escape(sound.id)}"' in app and "variations: openVariations" in app
-    assert "!canVary(sound) ? ''" in app                  # a set is not varied again, nor is a loop
+def test_variations_open_from_a_kept_sound_and_from_a_kept_try():
+    place = (STUDIO / "sound-place.js").read_text(encoding="utf-8")
+    assert "from './variations-pane.js'" in place and "openVariationsPane({ stage: host('variations'), sound, on })" in place
+    assert "variations: ({ id }) => vary(id)" in place and ">Make variations</button>" in place
     pane = (STUDIO / "sound-pane.js").read_text(encoding="utf-8")
     assert 'data-variations="${esc(soundIdOf(card.kept))}"' in pane and "on.variations?.(" in pane
-    assert ">Make variations</button>" in pane and ">Make variations</button>" in app
+    assert ">Make variations</button>" in pane
 
 
 def test_a_try_can_ask_for_more_like_it():
@@ -354,7 +381,7 @@ def test_a_try_can_ask_for_more_like_it():
 def test_the_variations_sheet_says_what_the_design_says_in_plain_words():
     pane = (STUDIO / "variations-pane.js").read_text(encoding="utf-8")
     logic = (STUDIO / "sound.js").read_text(encoding="utf-8")
-    for said in ("Make <span>variations", "How many", "How different", "What changes", "Play like a game",
+    for said in ("Variations of ${esc(sound.name)}", "How many", "How different", "What changes", "Play like a game",
                  "Save the set", "Make ${form.count} variations", "Save ${preview.count} sounds",
                  "Small changes so repeats don't sound copied.",
                  "never the same one twice running, the way your game engine will"):
@@ -377,6 +404,5 @@ def test_the_variations_sheet_only_talks_to_the_variation_endpoints():
 
 def test_the_variations_sheet_has_its_styles():
     css = (STUDIO / "studio.css").read_text(encoding="utf-8")
-    for rule in (".variations-sheet", ".var-rows", ".var-row", ".var-save", ".game", ".sound-row"):
+    for rule in (".var-rows", ".var-row", ".var-save"):
         assert rule in css, rule
-    assert "#fd6d14" not in css.split("/* Make variations")[1].split("/*")[0]

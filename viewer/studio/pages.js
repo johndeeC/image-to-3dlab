@@ -1,10 +1,9 @@
-// Activity and About: quiet sheets over the viewer. Activity is the full history of every
-// step that ended (finished, stopped or failed), newest first; failures live here, not in
-// the way. About says what this is, who built what, and where to find us.
+// The pages you read: Activity, and the ones under Help (How to use, News, Report a bug, About).
+// Activity is the full history of every step that ended (finished, stopped or failed), newest
+// first; failures live here, not in the way.
 
 import { STEP_LABELS, FULL_GUIDE } from './plan.js';
-
-const escape = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+import { esc as escape } from './html.js';
 
 /** "4 min 12 s", "38 s", "1 h 3 min": how long a step took, in words. */
 export function duration(seconds) {
@@ -28,33 +27,26 @@ export function byDay(records, today = new Date()) {
   return groups;
 }
 
-/** Put the sheet over the viewer away (Create, Activity, How to use, About), if one is there.
- *  They are opaque and cover the whole stage, so anything that shows a model has to call this
- *  first: the model would otherwise load behind one and the click would look like nothing. */
+/** Empty a place that holds one pane (Create, Canvas, a kit) before another goes in. */
 export function closeSheet(stage) {
   const el = stage.querySelector('.sheet');
   if (!el) return;
-  // a sheet that set something up outside itself (Create's paste listener) undoes it here,
-  // however it is closed: its own button, or a Library click that clears the stage
+  // a pane that set something up outside itself (Create's paste listener, the canvas's unsaved
+  // changes) finishes it here, whoever closes it
   el.onSheetClose?.();
   el.remove();
 }
 
-function sheet(stage, inner) {
-  closeSheet(stage);
-  const el = document.createElement('div');
-  el.className = 'sheet';
-  el.innerHTML = inner;
-  stage.appendChild(el);
-  const close = () => el.remove();
-  el.querySelector('[data-close]')?.addEventListener('click', close);
-  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
-  el.querySelector('[data-close]')?.focus();
-  return el;
+/** One page to read: a title, and a column no wider than is comfortable. */
+function page(host, title, inner, className = '') {
+  host.setAttribute('aria-label', title);
+  host.innerHTML = `<div class="sheet page ${className}"><header class="place-head"><h1>${title}</h1></header>
+    <div class="scroll"><div class="column">${inner}</div></div></div>`;
+  return host.firstElementChild;
 }
 
-// News: notices from us (notices_api.py), behind the header's News button. Never pops up; opening the
-// list marks what was shown as read.
+// News: notices from us (notices_api.py), under Help. Never pops up; opening the list marks what
+// was shown as read.
 export function newsCount(answer) {
   return Math.max(0, Number(answer?.unread) || 0);
 }
@@ -70,56 +62,52 @@ export async function refreshNews(button) {
   return answer;
 }
 
-export async function openNews(stage, button) {
-  const el = sheet(stage, `<div class="sheet-card">
-    <div class="sheet-top"><h2>News</h2><button type="button" class="ghost" data-close>Close</button></div>
-    <p class="meta">From the people who make AssetFurnace: new versions, Cloud, known problems and fixes. Checked once a day; nothing about you is sent.</p>
-    <div class="notices" aria-live="polite"><p class="meta">Loading…</p></div></div>`);
+export async function openNews(stage, onRead = null) {
+  const el = page(stage, 'News', `<p class="hint">From the people who make AssetFurnace: new versions, Cloud, known problems and fixes. Checked once a day; nothing about you is sent.</p>
+    <div class="notices" aria-live="polite"><p class="hint">Loading…</p></div>`);
   const box = el.querySelector('.notices');
   let answer;
-  try { answer = await (await fetch('/api/notices')).json(); } catch { box.innerHTML = '<p class="meta">Could not load the news. Try again later.</p>'; return; }
+  try { answer = await (await fetch('/api/notices')).json(); } catch { box.innerHTML = '<p class="hint">Could not load the news. Try again later.</p>'; return; }
   const list = answer?.notices || [];
   box.innerHTML = list.length ? list.map((n) => `<div class="notice${n.read ? '' : ' unread'}">
       <h3>${escape(n.title)}${n.read ? '' : '<span class="new">NEW</span>'}</h3>
       ${n.text ? `<p>${escape(n.text)}</p>` : ''}
       ${n.url ? `<a href="${escape(n.url)}" target="_blank" rel="noopener">${escape(n.link_text || 'Read more')} →</a>` : ''}
-    </div>`).join('') : '<p class="meta">Nothing new. You are all caught up.</p>';
+    </div>`).join('') : '<p class="hint">Nothing new. You are all caught up.</p>';
   const unread = list.filter((n) => !n.read).map((n) => n.id);
   if (unread.length) {
     await fetch('/api/notices/read', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: unread }) }).catch(() => {});
-    if (button) refreshNews(button);
+    onRead?.();
   }
 }
 
-export async function openActivity(stage) {
-  const el = sheet(stage, `<div class="sheet-card">
-    <div class="sheet-top"><h2>Activity</h2><button type="button" class="ghost" data-close>Close</button></div>
-    <p class="meta">Every step that has run here, newest first: finished, stopped or failed. Failures keep their log, so nothing is lost.</p>
-    <div class="activity" aria-live="polite"><p class="meta">Loading…</p></div></div>`);
+export async function openActivity(stage, on = {}) {
+  const el = page(stage, 'Activity', `<p class="hint">Every step that has run here, newest first: finished, stopped or failed. Failures keep their log, so nothing is lost.</p>
+    <div class="activity" aria-live="polite"><p class="hint">Loading…</p></div>`);
   const box = el.querySelector('.activity');
   let records = [];
   try {
     records = (await (await fetch('/api/activity')).json()).history || [];
   } catch {
-    box.innerHTML = '<p class="meta">The history could not be read. Restart AssetFurnace and try again.</p>';
+    box.innerHTML = '<p class="hint">The history could not be read. Restart AssetFurnace and try again.</p>';
     return;
   }
   if (!records.length) {
-    box.innerHTML = '<p class="meta">Nothing yet. Everything you make from now on is listed here.</p>';
+    box.innerHTML = '<p class="hint">Nothing yet. Everything you make from now on is listed here.</p>';
     return;
   }
   // one line per step; click it for the prompt, what it made and the full log
   box.innerHTML = byDay(records).map((group) => `<h3>${escape(group.label)}</h3><ul class="act-list">${group.items.map((r) => `
-    <li class="act ${escape(r.result)}"><details><summary title="${escape(activityLine(r))}">${activityParts(r).map((part, i) => `<span class="${i ? 'meta' : 'act-title'}">${escape(part)}</span>`).join('')}</summary>
+    <li class="act ${escape(r.result)}"><details class="fold"><summary title="${escape(activityLine(r))}">${activityParts(r).map((part, i) => `<span class="${i ? 'meta num' : 'act-title'}">${escape(part)}</span>`).join('')}</summary>
       <div class="act-more">
         ${r.result === 'error' && r.note ? `<p class="act-why">${escape(r.note)}</p>` : ''}
         ${r.result === 'error' && r.chain ? `<p><button type="button" class="ghost small" data-report-chain="${escape(r.chain)}" data-report-step="${escape(r.step)}">Report this</button></p>` : ''}
-        ${r.prompt ? `<p><span class="meta">Prompt</span><br>${escape(r.prompt)}</p>` : ''}
-        ${r.made ? `<p><span class="meta">Made</span><br>${escape(r.made)}</p>` : ''}
-        ${r.log ? `<pre class="log">${escape(r.log)}</pre>` : '<p class="meta">No log kept for this step.</p>'}
+        ${r.prompt ? `<p><span class="hint">Prompt</span><br>${escape(r.prompt)}</p>` : ''}
+        ${r.made ? `<p><span class="hint">Made</span><br>${escape(r.made)}</p>` : ''}
+        ${r.log ? `<pre class="log">${escape(r.log)}</pre>` : '<p class="hint">No log kept for this step.</p>'}
       </div></details></li>`).join('')}</ul>`).join('');
   box.querySelectorAll('[data-report-chain]').forEach((button) => button.addEventListener('click', () =>
-    openReport(stage, { chain: button.dataset.reportChain, step: button.dataset.reportStep })));
+    on.report?.({ chain: button.dataset.reportChain, step: button.dataset.reportStep })));
 }
 
 // How a finished thing is marked. Shared with the Setup page's progress panel, which has the
@@ -165,10 +153,10 @@ export function usageStatement() {
 export function usageSection() {
   return `<p>${usageStatement()} <a href="#usage-sends" data-usage-see>See exactly what's sent</a></p>
       <label><input type="checkbox" data-usage-box> Share anonymous usage counts</label>
-      <p class="meta">Once a day, one small message: a random id made on this computer, and nothing that points
+      <p class="hint">Once a day, one small message: a random id made on this computer, and nothing that points
         back to you or to these files. Unticking stops it and forgets the id.
         <a href="https://assetfurnace.com/privacy#usage-counts" target="_blank" rel="noopener">Privacy policy</a></p>
-      <details data-usage-sends hidden id="usage-sends"><summary class="meta">Exactly what is sent</summary><pre class="log"></pre></details>`;
+      <details data-usage-sends hidden id="usage-sends"><summary class="hint">Exactly what is sent</summary><pre class="log"></pre></details>`;
 }
 
 /** The first-start card: the same sentence, and three choices: dismiss, turn off, or look. */
@@ -181,8 +169,7 @@ export function usageNoticeHtml(policy) {
 }
 
 export async function openAbout(stage) {
-  const el = sheet(stage, `<div class="sheet-card about">
-    <div class="sheet-top"><h2>About <span>AssetFurnace</span></h2><button type="button" class="ghost" data-close>Close</button></div>
+  const el = page(stage, 'About', `
     <p>Hi, I’m Bingeljell. I love building stuff, specially in and around the vicinity of video games. AssetFurnace is my
       attempt at trying to empower game devs to be able to do more and better.</p>
     <p>This is a young new project and will only survive when people like you use it, critique it, share feedback and most
@@ -192,7 +179,7 @@ export async function openAbout(stage) {
       <a href="https://x.com/bingeljell" target="_blank" rel="noopener">X</a>. Most of all, we’d love contributions.</p>
     <p>The goal is to enable you to make game-ready 3D characters and props on your own machine: from an idea, a picture or a model, to a rigged,
       moving character you can drop into Godot, Unity, Unreal or Blender. Your pictures, prompts and models never leave this computer.</p>
-    <p class="meta" data-version>AssetFurnace by Bingeljell</p>
+    <p class="hint" data-version>AssetFurnace by Bingeljell</p>
     <!-- ABOUT COPY: the "What AssetFurnace adds" list below is the part to edit -->
     <h3>What AssetFurnace adds</h3>
     <ul class="adds">
@@ -206,11 +193,11 @@ export async function openAbout(stage) {
       <li><b>Licences you can trust.</b> Every asset carries a record of the models that made it and the licences that apply.</li>
     </ul>
     <h3>Built on</h3>
-    <p class="meta">Standing on the shoulders of these open models and the people who made them:</p>
+    <p class="hint">Standing on the shoulders of these open models and the people who made them:</p>
     <ul class="credits">${CREDITS.map(([name, who, href, licence]) => `
-      <li><a href="${href}" target="_blank" rel="noopener"><b>${escape(name)}</b></a> <span class="meta">${escape(who)} · ${escape(licence)}</span></li>`).join('')}
+      <li><a href="${href}" target="_blank" rel="noopener"><b>${escape(name)}</b></a> <span class="hint">${escape(who)} · ${escape(licence)}</span></li>`).join('')}
     </ul>
-    <p class="meta">The full list with every licence: <a href="https://github.com/Bingeljell/image-to-3dlab/blob/main/docs/info_and_credits.md" target="_blank" rel="noopener">credits on GitHub</a>.
+    <p class="hint">The full list with every licence: <a href="https://github.com/Bingeljell/image-to-3dlab/blob/main/docs/info_and_credits.md" target="_blank" rel="noopener">credits on GitHub</a>.
       AssetFurnace's own code is Apache-2.0.</p>
     <h3>Usage counts</h3>
     <div data-usage>
@@ -224,7 +211,7 @@ export async function openAbout(stage) {
       <a class="ghost" href="https://discord.gg/EuY9cQTRUt" target="_blank" rel="noopener">Discord</a>
       <a class="ghost" href="https://github.com/Bingeljell/image-to-3dlab/issues" target="_blank" rel="noopener">Report a problem</a>
     </div>
-    <p class="meta signoff" style="text-align:right;opacity:.55;margin-top:1.5em">✝︎ b'tzelem Elohim</p></div>`);
+    <p class="hint signoff">✝︎ b'tzelem Elohim</p>`, 'about');
   try {
     const update = await (await fetch('/api/update-check')).json();
     const line = el.querySelector('[data-version]');
@@ -279,29 +266,28 @@ export async function usageNotice(openAboutPage) {
 
 // How to use: one short walk through the studio. Each entry is [title, text]; keep it brief.
 export const GUIDE = [
-  ['1. Make something', 'Press + Create. Start from an idea (type a sentence), a picture, or a 3D model, then pick what you want: a picture, One prop, Nine props (a 3×3 sheet), or a moving character. Press Make it.'],
-  ['2. Stop early if you like', 'In Create, click any step in the row to stop there, say after the 3D model. You can carry on later from the Steps panel.'],
-  ['3. Watch it run', 'Progress shows in the middle. Each step takes a few minutes. Cancel stops it and keeps what is done. You can close the tab: the run carries on, and the studio picks it up when you come back.'],
-  ['4. Your Library', 'Everything you make is listed on the left, newest first. Search, filter by Characters or Props, and click to open. Click a title to rename it. Hide tucks an asset away without deleting it.'],
-  ['5. Next steps', 'The Steps panel on the right shows what is done and what comes next: 3D model, Finish (a lighter, cleaner mesh, with Pixel Match keeping your picture sharp), Rig (adds a skeleton) and Animate (add moves). Rig and Animate are for humanoids: two arms, two legs, standing up.'],
-  ['6. Look around', 'Drag to orbit, scroll to zoom, right-drag to pan. The buttons top right reset the view and show wireframe, clay (plain grey, to judge the shape), normals (to spot dents and flipped faces), floor grid or skeleton. The face count sits bottom left. Click an axis on the gizmo to look from that side.'],
-  ['7. Take it into your game', 'Download GLB saves the model, or the move that is playing. It opens in Godot, Unity, Unreal, Blender and three.js.'],
+  ['1. Make something', 'Open Create. Pick what you are making: a moving character, One prop, Nine props (a 3×3 sheet), or a picture. Start from an idea (type a sentence), a picture, or a 3D model, then press Make it.'],
+  ['2. Stop early if you like', 'Under "How far?", click any step to stop there, say after the 3D model. You can carry on later from the asset\'s page.'],
+  ['3. Watch it run', 'Each step takes a few minutes. The run shows on the rail wherever you are; click it for its page, with the newest result and the log. Cancel stops it and keeps what is done. You can close the tab: the run carries on, and the studio picks it up when you come back.'],
+  ['4. Your Library', 'Everything you make, newest first. Search, show only Characters, Props or Kits, or use Filter for the rest. Click one to open it. On its page, click the name to rename it; the ⋯ menu hides or deletes it.'],
+  ['5. One step at a time', 'An asset\'s page has its steps in a row: Picture, 3D model, Finish (a lighter, cleaner mesh, with Pixel Match keeping your picture sharp), Rig (adds a skeleton) and Animate (adds moves). Pick a step to see what it made and what you can do with it. The button at the bottom takes you on. Rig and Animate are for humanoids: two arms, two legs, standing up.'],
+  ['6. Versions', 'Doing a step again never loses the old one: it makes a new version. Switch between them beside the name, and use the ⋯ menu to mark the main one with a star.'],
+  ['7. Look around', 'Drag to turn it, scroll to zoom, right-drag to move. The buttons over the 3D view reset it, change what is behind it, and show wireframe, clay (plain grey, to judge the shape), dents and bumps, the floor grid or the skeleton. Click an axis to look from that side. The line at the bottom left says how heavy the file is: click it for more, Show in folder and Export for Roblox.'],
+  ['8. Take it into your game', 'Download GLB saves what is on show: the model, or the move that is playing. It opens in Godot, Unity, Unreal, Blender and three.js.'],
   ['Better pictures, better models', 'Most of a good model is decided by the picture. Ask for a soft 3D-render look with even lighting, an A-pose (arms angled down, hands open), eyes open, and slightly larger, clearly defined eyes for realistic people. Keep hair neat, in solid locks, clear of the face and shoulders: thin loose strands tear when the model is cut down for games. Say what you want, not what you don\'t: "smooth fabric" works, "no wrinkles" adds wrinkles. One subject, no props, plain background.'],
-  ['Hero face', 'For characters whose face matters. In the Finish step, set Detail to Hero face. The body is finished as usual, then the head is built again from a close, sharper crop of your picture and joined on, so faces get real eyelids instead of goggle eyes. It takes longer than a normal Finish, and needs a model made from a picture. Long hair below the shoulders keeps the body\'s plainer detail. Have a look at the eyes: if a pupil is a dark hole, Fix a spot\'s Fill hole closes it.'],
-  ['Fix a spot', 'The brush button in the 3D view, on a finished model. Click to mark spots (size the ring with the slider or [ ]), press Patch to preview, flip Before / After, then Keep (a new version) or Discard. Fill hole cuts out a pocket or dent and patches it smooth: dark pupils, goggle eyes, pits in a beard. Smooth irons out bumps and ridges without cutting (set its strength). Repaint changes paint only, from your picture: scuffs and smears.'],
-  ['Open GLB', 'Look at any GLB from your computer, or drop one anywhere on the page. View only: nothing is copied into your Library.'],
-  ['News', 'Short notes from us: a new version, AssetFurnace Cloud, a known problem and its fix. A number shows when there is something new; it never pops up.'],
+  ['Hero face', 'For characters whose face matters. In the Finish step, open Hero face. The body is finished as usual, then the head is built again from a close, sharper crop of your picture and joined on, so faces get real eyelids instead of goggle eyes. It takes longer than a normal Finish, and needs a model made from a picture. Long hair below the shoulders keeps the body\'s plainer detail. Have a look at the eyes: if a pupil is a dark hole, Fix a spot\'s Fill hole closes it.'],
+  ['Fix a spot', 'The brush button over the 3D view, with the Finish step open. Click to mark spots (size the ring with the slider or [ ]), press Patch to preview, flip before and after, then Keep (a new version) or Discard. Fill hole cuts out a pocket or dent and patches it smooth: dark pupils, goggle eyes, pits in a beard. Smooth irons out bumps and ridges without cutting (set its strength). Repaint changes paint only, from your picture: scuffs and smears.'],
+  ['Sound', 'Effects, loops, music and voice lines, made from a description. Four tries each time; keep the one you like.'],
+  ['Canvas', 'The same steps as boxes you join yourself: one picture into two engines, a sheet into nine props, a whole batch at once.'],
+  ['Open a file', 'In the Library: look at any GLB from your computer, or drop one anywhere on the page. View only: nothing is copied into your Library.'],
   ['Activity', 'Everything that has run, finished, stopped or failed, with logs when something breaks.'],
-  ['Report a bug', 'Tell us what broke. The studio adds the version, your machine and the error; you read it all, then send it through our site, GitHub or Discord.'],
   ['Setup', 'Install engines and see disk use. Nothing downloads until you say yes, and each download says how big it is first.'],
-  ['About', 'What AssetFurnace is, the open models it builds on, and their licences.'],
+  ['Help', 'News from us (a dot shows when there is something new; it never pops up), Report a bug (you read it all before it is sent), About, and light or dark colours.'],
 ];
 
 export function openGuide(stage) {
-  sheet(stage, `<div class="sheet-card guide">
-    <div class="sheet-top"><h2>How to use <span>AssetFurnace</span></h2><button type="button" class="ghost" data-close>Close</button></div>
-    <p class="meta">New here? The <a href="${FULL_GUIDE}" target="_blank" rel="noopener">step-by-step guide</a> takes you from one picture to a finished, animated character, with pictures.</p>
-    <dl>${GUIDE.map(([title, text]) => `<dt>${escape(title)}</dt><dd>${escape(text)}</dd>`).join('')}</dl></div>`);
+  page(stage, 'How to use', `<p>New here? The <a href="${FULL_GUIDE}" target="_blank" rel="noopener">step-by-step guide</a> takes you from one picture to a finished, animated character, with pictures.</p>
+    <dl>${GUIDE.map(([title, text]) => `<dt>${escape(title)}</dt><dd>${escape(text)}</dd>`).join('')}</dl>`, 'guide');
 }
 
 /** Report a bug: what went wrong in the person's words, plus what the studio fills in (version,
@@ -309,20 +295,18 @@ export function openGuide(stage) {
  *  hands the report to a place the person sends it from themselves. `chain`/`step` name a failure
  *  from Activity; without them the newest failure is used. */
 export async function openReport(stage, { chain = '', step = '' } = {}) {
-  const el = sheet(stage, `<div class="sheet-card report">
-    <div class="sheet-top"><h2>Report a <span>bug</span></h2><button type="button" class="ghost" data-close>Close</button></div>
-    <p class="meta">Tell us what went wrong. You see everything that is sent, and nothing leaves this computer until you send it.</p>
+  const el = page(stage, 'Report a bug', `<p>Tell us what went wrong. You see everything that is sent, and nothing leaves this computer until you send it.</p>
     <label class="field">What went wrong?<textarea data-message rows="4" placeholder="What you did, what you expected, and what happened instead."></textarea></label>
-    <details class="report-details"><summary>Included automatically <span class="meta" data-summary>Loading…</span></summary>
+    <details class="fold report-details"><summary>Included automatically <span class="hint" data-summary>Loading…</span></summary>
       <textarea data-details rows="9" spellcheck="false"></textarea>
-      <p class="meta">Edit or delete anything. Your home folder is shown as ~.</p></details>
+      <p class="hint">Edit or delete anything. Your home folder is shown as ~.</p></details>
     <label class="check" data-prompt-row hidden><input type="checkbox" data-prompt><span>Include my prompt</span></label>
     <div class="report-send">
       <button type="button" class="primary" data-send="site">Send via assetfurnace.com</button>
-      <p class="meta">Opens our site. You sign in with your email first, so we can reply.</p>
+      <p class="hint">Opens our site. You sign in with your email first, so we can reply.</p>
       <div class="row"><button type="button" class="ghost" data-send="github">Open on GitHub</button><button type="button" class="ghost" data-send="copy">Copy report</button></div>
-      <p class="meta" data-note>GitHub needs an account. Or copy the report and paste it in <a href="https://discord.gg/EuY9cQTRUt" target="_blank" rel="noopener">#bugs on our Discord</a>.</p>
-    </div></div>`);
+      <p class="hint" data-note>GitHub needs an account. Or copy the report and paste it in <a href="https://discord.gg/EuY9cQTRUt" target="_blank" rel="noopener">#bugs on our Discord</a>.</p>
+    </div>`, 'report');
   const $ = (sel) => el.querySelector(sel);
   const load = async () => {
     const query = new URLSearchParams({ chain, step, prompt: $('[data-prompt]').checked ? '1' : '' });

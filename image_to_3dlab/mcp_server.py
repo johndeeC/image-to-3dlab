@@ -853,7 +853,7 @@ def status(studio: Studio) -> dict[str, Any]:
     }
 
 
-HELPERS_ARE_THE_USERS = ("Only the user can add, pair or forget a helper machine: Setup & Status, Helper machine "
+HELPERS_ARE_THE_USERS = ("Only the user can add, pair or forget a helper machine: Setup, Helper machine "
                          "(open_in_studio). Agents can't.")
 
 

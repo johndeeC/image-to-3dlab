@@ -2,85 +2,121 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="description" content="AssetFurnace by Bingeljell: make game-ready 3D characters and props on your own machine.">
 <title>AssetFurnace</title>
+<script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch { /* the system's own */ }</script>
 <link rel="icon" href="./studio/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="./studio/base.css">
 <link rel="stylesheet" href="./studio/studio.css">
 </head>
 <body>
-<header class="bar">
-  <a class="brand" href="./studio.html" aria-label="AssetFurnace"><img src="./studio/mark.svg" alt=""><b>Asset<span>Furnace</span></b></a>
-  <span class="spacer"></span>
-  <button class="ghost tip-left" id="openBtn" data-tip="Look at a GLB from your computer, or drop one anywhere. Nothing is copied or saved.">Open GLB</button>
-  <input type="file" id="openFile" accept=".glb" hidden>
-  <button class="ghost tip-left" id="guideBtn" data-tip="A short walk through the studio: what each part does.">How to use</button>
-  <button class="ghost tip-left news-btn" id="newsBtn" data-tip="News from us: new versions, AssetFurnace Cloud, known problems and fixes.">News <span class="news-count" hidden></span></button>
-  <button class="ghost tip-left" id="activityBtn" data-tip="Everything that has run here: finished, stopped or failed, with logs.">Activity</button>
-  <button class="ghost report-btn tip-left" id="reportBtn" data-tip="Something broke? Tell us. You see the whole report before anything is sent.">Report a bug</button>
-  <button class="ghost tip-left" id="aboutBtn" data-tip="What AssetFurnace is, the models it builds on, and where to find us.">About</button>
-  <a class="ghost tip-left" href="./setup.html" data-tip="What's installed, how much disk it uses, and what you can add.">Setup</a>
-</header>
+<div class="app">
+  <nav class="rail" aria-label="AssetFurnace">
+    <a class="brand" href="#library" aria-label="AssetFurnace"><img src="./studio/mark.svg" alt=""><b>AssetFurnace</b></a>
+    <a class="go" href="#library" data-go="library"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#library"></use></svg><span>Library</span></a>
+    <a class="go" href="#create" data-go="create"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#create"></use></svg><span>Create</span></a>
+    <a class="go" href="#sound" data-go="sound"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#sound"></use></svg><span>Sound</span></a>
+    <a class="go" href="#canvas" data-go="canvas"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#canvas"></use></svg><span>Canvas</span></a>
+    <span class="gap grow"></span>
+    <a class="run-card" id="runCard" href="#making" hidden></a>
+    <a class="go wide" href="#activity" data-go="activity"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#activity"></use></svg><span>Activity</span></a>
+    <a class="go wide" href="./setup.html" data-go="setup"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#setup"></use></svg><span>Setup</span></a>
+    <button type="button" class="go" id="helpBtn" data-go="help"><svg class="i long" aria-hidden="true"><use href="./studio/icons.svg#help"></use></svg><svg class="i short" aria-hidden="true"><use href="./studio/icons.svg#menu"></use></svg><span class="long">Help</span><span class="short">More</span><span class="dot" id="newsDot" hidden></span></button>
+  </nav>
 
-<div class="studio">
-  <aside class="col lib" aria-label="Your assets">
-    <div class="lib-head">
-      <div class="make-row"><button class="primary tip-up" id="createBtn" data-tip="Describe what you want, drop a picture, or bring a GLB. AssetFurnace runs the steps for you.">+ Create</button>
-      <button class="ghost tip-up" id="canvasBtn" data-tip="Lay the steps out as boxes and join them: one picture into two engines, a sheet into nine props.">Canvas</button>
-      <button class="ghost tip-up" id="soundBtn" data-tip="Make a sound effect from a description: a footstep, a hit, a door.">Sound</button></div>
-      <div class="lib-controls" id="libControls" hidden inert>
-        <input type="search" id="search" placeholder="Search your assets" aria-label="Search your assets" autocomplete="off">
-        <div class="seg" role="group" aria-label="Filter">
-          <button aria-pressed="true" data-filter="all">All</button>
-          <button aria-pressed="false" data-filter="characters">Characters</button>
-          <button aria-pressed="false" data-filter="props">Props</button>
-          <button aria-pressed="false" data-filter="kits" data-tip="A character and the gear made for it, kept together.">Kits</button>
-          <button aria-pressed="false" data-filter="sounds" data-tip="Sounds you kept. Click one to hear it.">Sounds</button>
+  <main id="places">
+    <section class="place lib" id="libraryPlace" aria-label="Your Library">
+      <header class="place-head">
+        <h1>Library</h1>
+        <div class="lib-controls" id="libControls" hidden inert>
+          <label class="searchbox"><svg class="i s" aria-hidden="true"><use href="./studio/icons.svg#search"></use></svg><input type="search" id="search" placeholder="Search" aria-label="Search your Library" autocomplete="off"></label>
+          <div class="seg" role="group" aria-label="Show">
+            <button type="button" aria-pressed="true" data-filter="all">All</button>
+            <button type="button" aria-pressed="false" data-filter="characters">Characters</button>
+            <button type="button" aria-pressed="false" data-filter="props">Props</button>
+            <button type="button" aria-pressed="false" data-filter="kits">Kits</button>
+          </div>
+          <button type="button" class="ghost" id="filterBtn"><svg class="i s" aria-hidden="true"><use href="./studio/icons.svg#filter"></use></svg>Filter<span class="on-count" id="filterCount" hidden></span></button>
         </div>
-        <div class="lib-filters">
-          <select id="stageFilter" aria-label="Show assets at this step">
-            <option value="all">Any step</option><option value="picture">Picture</option><option value="model">3D model</option>
-            <option value="finished">Finished</option><option value="rigged">Rigged</option><option value="animated">Animated</option></select>
-          <select id="engineFilter" aria-label="Show assets made by this engine"><option value="all">Any engine</option></select>
-          <select id="sortBy" aria-label="Sort"><option value="newest">Newest</option><option value="name">Name</option></select>
-          <label class="check small"><input type="checkbox" id="starredOnly"> <span>★ Main only</span></label>
-        </div>
+        <span class="grow"></span>
+        <button type="button" class="ghost" id="openBtn" data-tip="Look at a GLB from this computer, or drop one anywhere. Nothing is copied or saved."><svg class="i s" aria-hidden="true"><use href="./studio/icons.svg#open"></use></svg><span>Open<span class="roomy"> a file</span></span></button>
+        <input type="file" id="openFile" accept=".glb" hidden>
+        <a class="primary only-wide" href="#create">Create</a>
+      </header>
+      <div class="scroll" id="libScroll">
+        <div class="lib-load" id="libLoad" role="status" aria-live="polite"><span class="loader" aria-hidden="true"></span><span>Loading your assets…</span></div>
+        <ul class="cards" id="assetList"></ul>
+        <p class="lib-foot" id="libFoot"></p>
       </div>
-      <div class="lib-load" id="libLoad" role="status" aria-live="polite"><span class="loader" aria-hidden="true"></span><span>Loading your assets…</span></div>
-    </div>
-    <div class="scroll"><ul class="assets" id="assetList" aria-live="polite"></ul></div>
-    <div class="lib-foot"><span id="libFoot"></span>
-      <label class="hidden-toggle" data-tip="Hidden assets stay on disk; this shows them again." hidden><input type="checkbox" id="showHidden"> <span id="hiddenLabel"></span></label></div>
-  </aside>
+    </section>
 
-  <main class="col stage" id="stage" aria-label="3D viewer">
-    <div class="hud tl"><div class="title" id="vTitle"></div><div class="meta" id="vMeta"></div>
-      <div class="model-switch" id="modelSwitch" role="group" aria-label="Which model to show" hidden></div></div>
-    <div class="progress" id="progress" hidden aria-live="polite"></div>
-  </main>
-
-  <aside class="col side" aria-label="Steps">
-    <div class="side-head"><h2>Steps</h2><span class="side-right"><span class="meta" id="sideKind"></span>
-      <button class="ghost small tip-left" id="gearBtn" data-tip="Make a sheet of nine props for this character: sword, shield, helmet... They stay together in its kit." hidden>Make gear</button>
-      <button class="ghost small tip-left" id="kitBtn" data-tip="Open the kit this is in: the character, its gear and every prop at once." hidden>Kit</button>
-      <button class="ghost small tip-left" id="mainBtn" data-tip="Mark this version as the main one: the one to export and use in your game." hidden>☆ Main</button>
-      <button class="ghost small tip-left" id="deleteBtn" data-tip="Delete this version from your disk. You will be asked first." hidden>Delete</button>
-      <button class="ghost small tip-left" id="hideBtn" data-tip="Hide from the Library. Nothing is deleted; turn on Show hidden to see it again." hidden>Hide</button></span></div>
-    <div class="delbar" id="deleteBar" role="alertdialog" aria-live="polite" hidden></div>
-    <div class="scroll"><ol class="steps" id="steps"></ol></div>
-    <div class="side-foot">
-      <section class="file-card" id="fileCard" hidden aria-label="This model">
-        <h3>This model</h3>
-        <dl class="model-stats" id="modelStats" hidden></dl>
-        <div class="file-actions" id="fileActions">
-          <button class="ghost small" id="revealBtn" data-tip="Open the folder this file is in, with the file selected." hidden>Show in folder</button>
-          <button class="ghost small" id="copyPathBtn" data-tip="Copy the file's full path on this computer.">Copy path</button>
-          <button class="ghost small" id="robloxBtn" data-tip="Makes a copy Roblox Studio can import: right size, right pictures. Warns if it's too detailed for Roblox.">Export for Roblox</button>
+    <section class="place asset" id="assetPlace" aria-label="Asset" hidden>
+      <header class="place-head asset-head">
+        <a class="plain icon" id="backBtn" href="#library" aria-label="Back to the Library"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#back"></use></svg></a>
+        <div class="titles"><h1 id="vTitle"></h1><span class="meta" id="vMeta"></span></div>
+        <button type="button" class="ghost" id="versionBtn" hidden></button>
+        <span class="grow"></span>
+        <button type="button" class="ghost only-wide" id="gearBtn" data-tip="Make a sheet of nine props for this character: sword, shield, helmet. They stay together in its kit." hidden>Make gear</button>
+        <button type="button" class="ghost only-wide" id="kitBtn" data-tip="Open the kit this is in: the character, its gear and every prop at once." hidden>Kit</button>
+        <button type="button" class="plain icon" id="moreBtn" aria-label="More for this asset"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#more"></use></svg></button>
+      </header>
+      <div class="asset-body">
+        <div class="stage" id="stage" aria-label="3D view">
+          <button type="button" class="file-info" id="infoBtn" hidden></button>
         </div>
-        <ul class="roblox-result" id="robloxResult" aria-live="polite" hidden></ul>
-      </section>
-      <a class="primary export" id="download" data-tip="Download this model as a GLB for Godot, Unity, Unreal, Blender or three.js." hidden download>Download GLB</a></div>
-  </aside>
+        <section class="panel step" id="panel" aria-label="Steps">
+          <ol class="strip" id="strip"></ol>
+          <div class="scroll" id="steps"></div>
+          <footer class="panel-foot" id="stepFoot"></footer>
+        </section>
+      </div>
+    </section>
+
+    <section class="place" id="createPlace" aria-label="Create" hidden></section>
+    <section class="place" id="soundPlace" aria-label="Sound" hidden></section>
+    <section class="place" id="canvasPlace" aria-label="Canvas" hidden></section>
+    <section class="place" id="kitPlace" aria-label="Kit" hidden></section>
+    <section class="place" id="pagePlace" hidden></section>
+  </main>
+</div>
+
+<div class="menu" id="helpMenu" popover aria-label="Help">
+  <a class="item on-phone" href="#activity"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#activity"></use></svg>Activity</a>
+  <a class="item on-phone" href="./setup.html"><svg class="i" aria-hidden="true"><use href="./studio/icons.svg#setup"></use></svg>Setup</a>
+  <hr class="on-phone">
+  <a class="item" href="#guide">How to use</a>
+  <a class="item news-btn" id="newsBtn" href="#news">News <span class="count news-count" hidden></span></a>
+  <a class="item" href="#report">Report a bug</a>
+  <a class="item" href="#about">About</a>
+  <hr>
+  <div class="pad"><div class="seg" id="themeSeg" role="group" aria-label="Colours"><button type="button" data-theme-pick="">System</button><button type="button" data-theme-pick="light">Light</button><button type="button" data-theme-pick="dark">Dark</button></div></div>
+</div>
+
+<div class="menu" id="filterMenu" popover aria-label="Filter">
+  <div class="pad">
+    <label class="field">Step<select id="stageFilter">
+      <option value="all">Any step</option><option value="picture">Picture</option><option value="model">3D model</option>
+      <option value="finished">Finished</option><option value="rigged">Rigged</option><option value="animated">Animated</option></select></label>
+    <label class="field">Made with<select id="engineFilter"><option value="all">Any engine</option></select></label>
+    <label class="field">Order<select id="sortBy"><option value="newest">Newest first</option><option value="name">By name</option></select></label>
+    <label class="check"><input type="checkbox" id="starredOnly"> <span>Main versions only</span></label>
+    <label class="check"><input type="checkbox" id="showHidden"> <span id="hiddenLabel">Show hidden</span></label>
+    <button type="button" class="ghost" id="clearFilters">Clear</button>
+  </div>
+</div>
+
+<div class="menu" id="versionMenu" popover aria-label="Versions"></div>
+<div class="menu" id="moreMenu" popover aria-label="More for this asset"></div>
+<div class="menu" id="infoMenu" popover aria-label="This file">
+  <div class="pad"><h3 id="infoName"></h3><dl class="model-stats" id="modelStats"></dl>
+    <div class="row" id="fileActions">
+      <button type="button" class="ghost small" id="revealBtn" hidden>Show in folder</button>
+      <button type="button" class="ghost small" id="copyPathBtn">Copy path</button>
+    </div>
+    <button type="button" class="ghost" id="robloxBtn">Export for Roblox</button>
+    <p class="hint">A copy Roblox Studio can import: right size, right pictures. Warns if it's too detailed for Roblox.</p>
+    <ul class="roblox-result" id="robloxResult" aria-live="polite" hidden></ul></div>
 </div>
 
 <script src="./request-header.js"></script>

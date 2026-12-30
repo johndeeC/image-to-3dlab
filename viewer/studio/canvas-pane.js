@@ -1,7 +1,7 @@
 // The canvas pane: boxes on a board you can zoom and pan, joined by lines; Run all, or run one
 // box. Everything that decides something lives in the canvas*.js modules (Node-tested); this file
 // turns events into those calls and patches the boxes by id. The runs happen on the server
-// (/api/graphs, docs/canvas.md). Boxes reuse the kit pane's node look.
+// (/api/graphs, docs/canvas.md).
 
 import { NODES, FILE_KINDS, UPLOAD_ACCEPT, NODE_W, PORT_Y, newGraph, addNode, removeNodes, moveNodes, setSetting, connect, canConnect, removeEdge,
   edgePath, starter, nodeState, runningNode, takersOf, addConnected, connectSelected, group, ungroup, renameGroup,
@@ -9,16 +9,18 @@ import { NODES, FILE_KINDS, UPLOAD_ACCEPT, NODE_W, PORT_Y, newGraph, addNode, re
   optionTiles, makeRoom, curve, OPTION_W, OPTION_OFFSET, redoChoices, mergeRun, finishRun, runBanner, lineStarts, queuedBoxes, downloads } from './canvas.js';
 import { openPeek } from './canvas-peek.js';
 import { libraryChoices, assetIdsFor } from './canvas-library.js';
-import { identity, screenToBoard, zoomAt, zoomTo, zoomStep, panBy, wheelFactor, wheelIntent, fitAll, zoomPercent, rememberView, recallView, placeTip } from './canvas-view.js';
+import { identity, screenToBoard, zoomAt, zoomTo, zoomStep, panBy, wheelFactor, wheelIntent, pinch, reveal, fitAll, zoomPercent, rememberView, recallView, placeTip } from './canvas-view.js';
 import { nodesInRect, toggle, addAll, keepExisting } from './canvas-select.js';
 import { createHistory, record, undo, redo } from './canvas-history.js';
 import { copyNodes, pasteNodes } from './canvas-clip.js';
 import { tidy } from './canvas-layout.js';
 import { SHORTCUTS, actionFor } from './canvas-keys.js';
 import { FIELDS, NOTED, defaultsFor, readField, toggleValue, fieldNote } from './canvas-settings.js';
+import { esc, icon } from './html.js';
+import { ask, attachMenu } from './menus.js';
+import { openPicker } from './picker.js';
 
-const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const STATE_WORDS = { done: '✓', error: 'Stopped', skipped: 'Skipped', cancelled: 'Cancelled', waiting: 'Waiting' };
+const STATE_WORDS = { done: 'Done', error: 'Stopped', skipped: 'Skipped', cancelled: 'Cancelled', waiting: 'Waiting' };
 const PICTURE = /\.(png|jpe?g|webp)$/i;
 const STARTERS = [['character', 'Moving character', 'Picture, 3D model, Finish, Rig and a move.'],
   ['sheet', 'Nine props', 'A sheet of nine, cut into nine game-ready props.'],
@@ -38,19 +40,17 @@ async function json(response) {
 const post = (fetchImpl, url, body) => fetchImpl(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) });
 
 /**
- * Open the canvas over the viewer. `tools` holds the ready 3D engines, the moves and the picture
- * engines; `on` holds the page's handlers: open(file), thumb(img, file), ran() once a run ends.
+ * Draw the canvas into `stage`, on the board `openId` if it is given. `tools` holds the ready 3D
+ * engines, the moves and the picture engines; `on` holds the page's handlers: open(file) answers
+ * false when there is nothing to open, thumb(img, file), name(id) when another board is shown,
+ * ran() once a run ends.
  */
-export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval = 1500 }) {
+export function openCanvasPane({ stage, tools, on, openId = null, fetchImpl = fetch, interval = 1500 }) {
   stage.querySelector('.sheet')?.onSheetClose?.();
   stage.querySelector('.sheet')?.remove();
   const el = document.createElement('div');
   el.className = 'sheet canvas-sheet';
   stage.appendChild(el);
-  // on a narrow window the pane covers everything under the top bar (studio.css)
-  const bar = document.querySelector('.top, header');
-  if (bar) el.style.setProperty('--canvas-top', `${Math.max(0, Math.round(bar.getBoundingClientRect().bottom))}px`);
-
   let graph = newGraph(), saved = [], view = identity(), selection = [], history = createHistory();
   let run = null, chain = null, timer = null, saveTimer = null, saving = Promise.resolve();
   let elsewhere = null, watchTimer = null;   // a run on another canvas (an agent's, another tab's)
@@ -63,46 +63,55 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   const ROOM = OPTION_OFFSET + OPTION_W + 60;   // what a column of options needs before the next box
   const sizes = {};          // box id -> {w, h}, measured
 
-  el.innerHTML = `<div class="canvas-top">
-      <input class="kit-name canvas-name" maxlength="80" aria-label="Canvas name">
-      <select data-pick aria-label="Open a saved canvas"></select>
-      <span class="row">
-        <button type="button" class="ghost small" data-check data-tip="Shows how this canvas will run, without running it.">Check</button>
-        <button type="button" class="primary small" data-run data-tip="Runs every box, one step at a time. Closing the studio does not stop it.">Run all</button>
-        <button type="button" class="ghost small" data-stop hidden>Stop</button>
-        <button type="button" class="ghost small" data-close>Close</button>
+  const tool_ = (name, label, attrs, words = '') => `<button type="button" class="plain${words ? '' : ' icon'}" ${attrs} title="${esc(label)}" aria-label="${esc(label)}">${icon(name)}${words}</button>`;
+  el.innerHTML = `<header class="place-head canvas-head">
+      <h1 class="vh">Canvas</h1>
+      <input type="text" class="name-field canvas-name" maxlength="80" aria-label="Canvas name">
+      <label class="canvas-pick" title="Open another canvas">${icon('down')}<select data-pick aria-label="Open a saved canvas"></select></label>
+      <span class="canvas-tools" role="toolbar" aria-label="Canvas tools">
+        <button type="button" class="ghost" data-add-menu title="Add a box (Tab, or double-click the board)">${icon('create')}Add</button>
+        <span class="seg by-mouse"><button type="button" data-tool="pointer" title="Pick and move boxes (V)" aria-label="Pick and move boxes">${icon('pointer')}</button><button type="button" data-tool="hand" title="Drag the board about (H, or hold Space)" aria-label="Drag the board about">${icon('hand')}</button></span>
+        <span class="canvas-zoom by-mouse">${tool_('minus', 'Zoom out', 'data-zoom="-1"')}<button type="button" class="plain zoom" data-zoom="0" title="Back to life size">100%</button>${tool_('create', 'Zoom in', 'data-zoom="1"')}</span>
+        ${tool_('fit', 'Fit everything on screen', 'data-fit')}
+        ${tool_('undo', 'Undo', 'data-undo')}${tool_('redo', 'Redo', 'data-redo')}
+        ${tool_('more', 'More for this canvas', 'data-more')}
       </span>
+      <span class="grow"></span>
+      <button type="button" class="primary" data-run>Run all</button>
+      <button type="button" class="ghost" data-stop hidden>${icon('stop')}Stop</button>
+    </header>
+    <div class="menu" data-more-menu aria-label="More for this canvas">
+      <button type="button" class="item" data-check>Show how it will run</button>
+      <button type="button" class="item" data-tidy>Tidy the layout</button>
+      <button type="button" class="item" data-lines aria-pressed="true">Hide the lines</button>
+      <button type="button" class="item" data-help>Keyboard shortcuts</button>
+      <hr><button type="button" class="item" data-new>New canvas</button>
+      <button type="button" class="item bad" data-drop>Delete this canvas</button>
     </div>
-    <div class="canvas-tools" role="toolbar" aria-label="Canvas tools">
-      <button type="button" class="ghost small" data-add-menu data-tip="Add a box, or a ready-made line of boxes. Also Tab, or double-click the board.">+ Add</button>
-      <span class="seg"><button type="button" class="ghost small" data-tool="pointer" data-tip="Pick and move boxes (V)">Pointer</button><button type="button" class="ghost small" data-tool="hand" data-tip="Drag the board about (H, or hold Space)">Hand</button></span>
-      <span class="seg"><button type="button" class="ghost small" data-zoom="-1" aria-label="Zoom out">−</button><button type="button" class="ghost small zoom" data-zoom="0" data-tip="Back to life size">100%</button><button type="button" class="ghost small" data-zoom="1" aria-label="Zoom in">+</button></span>
-      <button type="button" class="ghost small" data-fit data-tip="Fit everything on screen">Fit</button>
-      <button type="button" class="ghost small" data-tidy data-tip="Line the boxes up, left to right">Tidy</button>
-      <button type="button" class="ghost small" data-lines aria-pressed="true" data-tip="Hide or show the lines">Lines</button>
-      <span class="seg"><button type="button" class="ghost small" data-undo>Undo</button><button type="button" class="ghost small" data-redo>Redo</button></span>
-      <button type="button" class="ghost small" data-help aria-label="Keyboard shortcuts">?</button>
-    </div>
-    <p class="hint canvas-say" aria-live="polite"></p>
-    <div class="canvas-running" role="status" hidden><span class="spin" aria-hidden="true"></span><span data-running-words></span>
-      <button type="button" class="ghost small" data-run-open data-tip="Opens the canvas that is running, to watch its boxes.">Open it</button>
-      <button type="button" class="ghost small" data-run-stop data-tip="Stops after the step that is running. What it made is kept.">Stop</button>
-      <button type="button" class="ghost small" data-run-stop-side data-tip="Stops the tool boxes running beside it. What they made is kept." hidden>Stop the one beside it</button></div>
-    <div class="canvas-board" tabindex="0" aria-label="Canvas board">
-      <div class="canvas-space"><div class="canvas-frames"></div><svg class="canvas-lines" aria-hidden="true"></svg><div class="canvas-options"></div><div class="canvas-nodes"></div></div>
-      <p class="hint canvas-empty">An empty board. Double-click it, press Tab or use + Add.</p>
-      <div class="canvas-marquee" hidden></div>
-      <div class="canvas-menu" role="menu" hidden></div>
-      <div class="canvas-keys" hidden></div>
+    <div class="canvas-body">
+      <div class="canvas-board" tabindex="0" aria-label="Canvas board">
+        <div class="canvas-space"><div class="canvas-frames"></div><svg class="canvas-lines" aria-hidden="true"></svg><div class="canvas-options"></div><div class="canvas-nodes"></div></div>
+        <div class="canvas-empty"><h2>Join steps into one run</h2><p class="hint">Start with one of these, or press Add for a single box.</p>
+          <div class="canvas-starters">${STARTERS.map(([kind, label, hint]) => `<button type="button" class="ghost" data-starter="${kind}"><b>${esc(label)}</b><small class="hint">${esc(hint)}</small></button>`).join('')}</div></div>
+        <div class="canvas-marquee" hidden></div>
+        <div class="canvas-menu" role="menu" hidden></div>
+        <div class="canvas-tip" role="tooltip" hidden></div>
+      </div>
       <aside class="canvas-side" aria-label="The chosen box" hidden></aside>
-      <div class="canvas-tip" role="tooltip" hidden></div>
     </div>
-    <div class="canvas-picker" hidden></div>
-    <div class="row end"><button type="button" class="ghost small" data-drop data-tip="Removes this board only. What it made stays in the Library.">Delete canvas</button></div>`;
+    <footer class="canvas-foot">
+      <div class="canvas-running" role="status" hidden><span class="spin" aria-hidden="true"></span><span data-running-words></span>
+        <button type="button" class="ghost small" data-run-open>Open it</button>
+        <button type="button" class="ghost small" data-run-stop>Stop</button>
+        <button type="button" class="ghost small" data-run-stop-side hidden>Stop the one beside it</button></div>
+      <p class="hint canvas-say" aria-live="polite"></p>
+    </footer>`;
   const $ = (sel) => el.querySelector(sel);
   const board = $('.canvas-board');
   const say = (text, bad = false) => { $('.canvas-say').textContent = text; $('.canvas-say').classList.toggle('bad', bad); };
-  say('Drag from a box\'s right-hand dot to join it to another. Drop a line on empty board to add the next box.');
+  const HOW = 'Drag from the dot on a box to join it to another, or to empty board to add the next one.';
+  say(HOW);
+  const moreMenu = attachMenu($('[data-more]'), $('[data-more-menu]'));
 
   // ---------------------------------------------------------------- changing the graph
   function apply(next, { key = null } = {}) {
@@ -121,10 +130,9 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   // ---------------------------------------------------------------- drawing
   function fieldHtml(node, field) {
     const [key, label, hint, kind, choices] = field;
-    const tip = `data-tip="${esc(hint)}"`;
-    if (kind === 'area') return `<textarea data-key="${key}" rows="3" placeholder="${esc(hint)}" aria-label="${esc(label)}"></textarea>`;
-    if (kind === 'file') return `<div class="cfile" data-file-field="${key}"></div>`;
-    if (kind === 'toggle') return `<label class="ccheck" ${tip}><input type="checkbox" data-key="${key}"> ${esc(label)}</label>`;
+    if (kind === 'area') return `<label class="field">${esc(label)}<textarea data-key="${key}" rows="4" placeholder="${esc(hint)}"></textarea></label>`;
+    if (kind === 'file') return `<div class="field">${esc(label)}<div class="cfile" data-file-field="${key}"></div></div>`;
+    if (kind === 'toggle') return `<label class="check"><input type="checkbox" data-key="${key}"> <span>${esc(label)}<small class="hint">${esc(hint)}</small></span></label>`;
     let control;
     if (kind === 'select') {
       const options = choices(tools);
@@ -136,7 +144,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     } else {
       control = `<input type="text" data-key="${key}" placeholder="${esc(hint)}">`;
     }
-    return `<label class="cfield" ${tip}><span>${esc(label)}</span>${control}</label>`;
+    return `<label class="field">${esc(label)}${control}${NOTED.has(key) || kind === 'text' ? '' : `<small class="hint">${esc(hint)}</small>`}</label>`;
   }
 
   function cardHtml(node) {
@@ -147,7 +155,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       ${def.makes ? '<span class="port out" data-port title="Drag to another box to join them, or to empty board to add the next one"></span>' : ''}
       <div class="face" data-grip></div>
       <div class="tile-bar"><span class="state"></span><span class="steps"></span>
-        ${runs ? '<button type="button" class="x" data-box-run aria-label="Run this box" data-tip="Run this box">▶</button>' : ''}</div>`;
+        ${runs ? `<button type="button" class="x" data-box-run aria-label="Run this box" data-tip="Run this box">${icon('play', 's')}</button>` : ''}</div>`;
   }
 
   /** The side panel: the chosen box's settings, its runs and its tries. */
@@ -155,15 +163,16 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     const def = NODES[node.type];
     const fields = FIELDS[node.type] || [];
     const main = fields.filter((f) => !f[5]), more = fields.filter((f) => f[5]);
-    return `<div class="row"><b><span class="tag tone-${def.tone}">${esc(def.label)}</span></b>
-        <button type="button" class="ghost small" data-side-close aria-label="Close the side panel">×</button></div>
-      <p class="hint">${esc(def.hint)}</p>
-      ${main.map((f) => fieldHtml(node, f)).join('')}
-      ${more.length ? `<details class="cmore"><summary>More settings</summary>${more.map((f) => fieldHtml(node, f)).join('')}</details>` : ''}
-      <div class="side-runs"></div>
-      <div class="cresults"></div>
-      <div class="side-kit"></div>
-      <div class="row end"><button type="button" class="ghost small" data-remove>Remove this box</button></div>`;
+    return `<header><i class="tone tone-${def.tone}" aria-hidden="true"></i><h2>${esc(def.label)}</h2>
+        <button type="button" class="plain small" data-side-tall aria-expanded="false">Taller</button>
+        <button type="button" class="plain icon" data-side-close aria-label="Close this panel">${icon('close')}</button></header>
+      <div class="scroll"><p class="hint">${esc(def.hint)}</p>
+        ${main.map((f) => fieldHtml(node, f)).join('')}
+        <div class="cresults"></div>
+        ${more.length ? `<details class="fold"><summary>More settings</summary><div class="side-more">${more.map((f) => fieldHtml(node, f)).join('')}</div></details>` : ''}
+        <div class="side-kit"></div>
+        <button type="button" class="plain" data-remove>Remove this box</button></div>
+      <footer class="side-runs"></footer>`;
   }
 
   function syncFields(card, node) {
@@ -180,8 +189,8 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     for (const box of card.querySelectorAll('[data-file-field]')) {
       const file = node.settings[box.dataset.fileField];
       const html = file
-        ? `<span class="hint" title="${esc(file)}">${esc(file.split('/').pop())}</span><button type="button" class="x" data-clear-file aria-label="Stop using this file">×</button>`
-        : `${FILE_KINDS[node.type] === 'video' ? '' : '<button type="button" class="ghost small" data-library>From Library</button>'}${FILE_KINDS[node.type] ? '<button type="button" class="ghost small" data-upload>Upload</button>' : ''}`;
+        ? `<span class="hint" title="${esc(file)}">${esc(file.split('/').pop())}</span><button type="button" class="plain icon" data-clear-file aria-label="Stop using this file">${icon('close', 's')}</button>`
+        : `${FILE_KINDS[node.type] === 'video' ? '' : '<button type="button" class="ghost small" data-library>From your Library</button>'}${FILE_KINDS[node.type] ? '<button type="button" class="ghost small" data-upload>Upload</button>' : ''}`;
       if (box.dataset.shown !== html) { box.innerHTML = html; box.dataset.shown = html; }
     }
   }
@@ -201,7 +210,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     const carried = new Set(graph.edges.filter((e) => e.from === node.id && e.file).map((e) => e.file));
     const loose = downloads(files);   // FBX, USDZ, an OBJ's zip: to download
     if (loose.length) {
-      return { state, partly: false, html: `<div class="downloads">${loose.map((f) => `<a class="ghost small" href="${esc((tools.url || ((x) => `/output/${x}`))(f.file))}" download>Download ${esc(String(f.file).split('/').pop())}</a>`).join('')}</div>${errors.length ? `<small class="bad">${esc(errors[0])}</small>` : ''}` };
+      return { state, partly: false, html: `<div class="downloads">${loose.map((f) => `<a class="ghost small" href="${esc((tools.url || ((x) => `/output/${x}`))(f.file))}" download>Download ${esc(String(f.file).split('/').pop())}</a>`).join('')}</div>${errors.length ? `<small class="error">${esc(errors[0])}</small>` : ''}` };
     }
     const shown = files.slice(0, 12).map((f, i) => {
       const img = PICTURE.test(f.file)
@@ -216,10 +225,10 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     // a line that carries its own try needs no pick on the box
     const below = graph.edges.filter((e) => e.from === node.id && !e.file).length;
     const carry = choice && node.picked && below
-      ? '<button type="button" class="primary small" data-carry>Carry on with the picked one</button>'
+      ? '<button type="button" class="ghost small" data-carry>Carry on with the one you picked</button>'
       : choice && below && !node.picked ? '<small class="hint">Pick one to carry on: click a try, or drag it onto the next box.</small>' : '';
     return { state, partly: state === 'error' && files.length > 0,
-      html: `${shown || more ? `<div class="tries">${shown}${more}</div>` : ''}${carry}${errors.length ? `<small class="bad">${esc(errors[0])}</small>` : ''}` };
+      html: `${shown || more ? `<div class="tries">${shown}${more}</div>` : ''}${carry}${errors.length ? `<small class="error">${esc(errors[0])}</small>` : ''}` };
   }
 
   const thumbImg = (file, cls = '') => (PICTURE.test(file)
@@ -249,7 +258,9 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       actions: [
         ...(redo.again ? [['Make this one again', 'The same box makes this try again, in its place.', () => { if (!busy()) start({ node: id, mode: 'only', try: file }); }]] : []),
         ...(choice ? [['Use this one', 'The boxes after this one carry on from it.', () => { apply(pickResult(graph, id, file)); say('Picked. Carry on, or drag it onto the next box.'); }]] : []),
-        ['Open in the viewer', 'Closes the canvas (it keeps everything) and opens this in the studio.', () => { on.open?.(file); close(); }],
+        ['Open its page', 'Opens it in the 3D view, with its steps. The canvas keeps everything.', async () => {
+          if (await on.open?.(file) === false) say('It is not in your Library yet. Give it a moment, then try again.', true);
+        }],
       ] });
   }
 
@@ -304,32 +315,39 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     }
     renderOptions();
     $('.canvas-empty').hidden = graph.nodes.length > 0;
+    $('[data-run]').disabled = !graph.nodes.length;
     renderSide();
   }
 
   function renderSide() {
+    if (drag) return;   // the board must not change size under a drag; pointerup draws it
     const panel = $('.canvas-side');
     const node = selection.length === 1 ? graph.nodes.find((n) => n.id === selection[0]) : null;
-    if (!node) { panel.hidden = true; panel.dataset.node = ''; return; }
+    if (!node) { panel.hidden = true; panel.dataset.node = ''; panel.classList.remove('tall'); return; }
+    const opened = panel.hidden || panel.dataset.node !== node.id;
     if (panel.dataset.node !== node.id || panel.dataset.type !== node.type) {
       panel.dataset.node = node.id;
       panel.dataset.type = node.type;
       panel.innerHTML = sideHtml(node);
     }
     panel.hidden = false;
+    if (opened) {   // the panel takes some of the board: keep the chosen box in sight
+      const next = reveal(view, { x: node.x, y: node.y - 26, ...(sizes[node.id] || { w: NODE_W, h: NODE_W }) }, board.clientWidth, board.clientHeight);
+      if (next !== view) setView(next);
+    }
     syncFields(panel, node);
     const def = NODES[node.type];
     const made = nodeState(merged(), node.id).files.length;
     const below = downstreamOf(graph, node.id).length;
-    const runs = (def.step || !def.takes.length) ? `<div class="row wrap">
-        <button type="button" class="primary small" data-side-run="only" data-tip="Runs just this step, from what the boxes before it made. Replaces what it made.">Run this box</button>
-        ${made && isChoice(graph, node.id) ? '<button type="button" class="ghost small" data-side-run="again" data-tip="One more try beside the ones it has.">Make another</button>' : ''}
-        ${below ? '<button type="button" class="ghost small" data-side-run="from" data-tip="Runs this step and every box after it.">Run from here</button>' : ''}</div>` : '';
+    const runs = (def.step || !def.takes.length) ? `<button type="button" class="ghost" data-side-run="only" title="Runs just this step, from what the boxes before it made. Replaces what it made.">Run this box</button>
+        ${made && isChoice(graph, node.id) ? '<button type="button" class="ghost" data-side-run="again" title="One more try beside the ones it has.">Make another</button>' : ''}
+        ${below ? '<button type="button" class="ghost" data-side-run="from" title="Runs this step and every box after it.">Run from here</button>' : ''}` : '';
     const runsBox = panel.querySelector('.side-runs');
     if (runsBox.dataset.shown !== runs) { runsBox.innerHTML = runs; runsBox.dataset.shown = runs; }
+    runsBox.hidden = !runs;
     const kitBox = panel.querySelector('.side-kit');
     const models = nodeState(merged(), node.id).files.filter((f) => /\.glb$/i.test(f.file));
-    const kitHtml = models.length ? `<label class="cfield"><span>Keep in a kit</span>
+    const kitHtml = models.length ? `<label class="field">Keep in a kit
         <select data-kit-pick>${kits.map((k) => `<option value="${esc(k.id)}">${esc(k.name)}</option>`).join('')}
           <option value="new">A new kit, with this as its character</option></select></label>
         <button type="button" class="ghost small" data-kit-add>Add to the kit</button>` : '';
@@ -424,7 +442,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
 
   function renderPicker() {
     $('.canvas-name').value = graph.name;
-    $('[data-pick]').innerHTML = `<option value="">New canvas</option>${saved.map((g) => `<option value="${esc(g.id)}" ${g.id === graph.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}`;
+    $('[data-pick]').innerHTML = `${graph.id ? '' : `<option value="" selected>${esc(graph.name)}</option>`}${saved.map((g) => `<option value="${esc(g.id)}" ${g.id === graph.id ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}`;
   }
 
   let storage = null;
@@ -448,6 +466,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       chain = null;
     }
     graph = { groups: [], ...next };
+    on.name?.(graph.id);
     history = createHistory();
     selection = [];
     for (const card of cards.values()) card.remove();
@@ -476,7 +495,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       }
       const fresh = graph.id !== stored.id;
       graph = { ...graph, id: stored.id, updated: stored.updated };
-      if (fresh) rememberView(storage, stored.id, view);
+      if (fresh) { rememberView(storage, stored.id, view); on.name?.(stored.id); }
       // the list must follow every save: opening a board from an old copy of it was refused as stale
       saved = [stored, ...saved.filter((g) => g.id !== stored.id)];
       renderPicker();
@@ -505,14 +524,13 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     render();
     renderBanner();
     if (run.status === 'running') {
-      const line = run.plan[run.stage] ? run.plan[run.stage].replace(/^Run \d+[^:]*: /, '') : '';
-      say(`Running ${line}… You can close this; it keeps going.`);
+      say('You can leave this page; it keeps going.');
       timer = setTimeout(() => follow(id), interval);
       return;
     }
     const waiting = run.waiting_for_pick?.length;
     say(run.status === 'done'
-      ? (waiting ? 'Pick a picture in the Picture box, then press Carry on with this one.' : 'Done. Everything it made is in your Library.')
+      ? (waiting ? 'Choose the Picture box, pick a picture, then press Carry on.' : 'Done. Everything it made is in your Library.')
       : run.status === 'cancelled' ? 'Stopped. Everything finished before that is kept.'
         : `It stopped: ${run.error || 'see the boxes marked Stopped.'}`, run.status === 'error');
     graph = finishRun(graph, run);   // a try done over: its lines and pick carry the new one
@@ -536,6 +554,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     if (!said) return;
     box.querySelector('[data-running-words]').textContent = said.text;
     box.querySelector('[data-run-open]').hidden = said.here;
+    box.querySelector('[data-run-stop]').hidden = !!run;   // this board's own run has Stop at the top
     box.querySelector('[data-run-stop-side]').hidden = !(side && (run || elsewhere));   // two runs: stop either
   }
 
@@ -575,7 +594,13 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   }
 
   // ---------------------------------------------------------------- menus
-  function closeMenu() { menu = null; $('.canvas-menu').hidden = true; }
+  /** Closing gives the keyboard back to the board, so undo works right after a pick. */
+  function closeMenu() {
+    const held = $('.canvas-menu').contains(document.activeElement);
+    menu = null;
+    $('.canvas-menu').hidden = true;
+    if (held) board.focus({ preventScroll: true });
+  }
 
   /** A menu at a screen point inside the board. `items` are [label, hint, action]. */
   function openMenu(sx, sy, title, items) {
@@ -588,6 +613,19 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     box.querySelector('button')?.focus();
   }
 
+  /** Put a ready-made line of boxes on the board. On an empty one it also names the canvas. */
+  function startWith(kind, at = { x: 40, y: 60 }) {
+    const made = starter(kind, { engines: (tools.engines || []).map((e) => e.id), move: (tools.presets || []).find((p) => !p.take)?.id });
+    const empty = !graph.nodes.length;
+    const { graph: next, ids } = pasteNodes(graph, made, at.x - 40, at.y - 60);
+    apply(empty ? { ...next, name: made.name } : next);
+    if (empty) renderPicker();
+    selection = ids.slice(0, 1);   // the first box, open and ready for words
+    render();
+    fit();
+    say('Describe what you want in the first box, then press Run all.');
+  }
+
   function addMenu(sx, sy) {
     const at = screenToBoard(view, sx, sy);
     const boxes = Object.entries(NODES).map(([type, def]) => [def.label, def.hint, () => {
@@ -595,16 +633,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       selection = [graph.nodes.at(-1).id];
       render();
     }]);
-    const starters = STARTERS.map(([kind, label, hint]) => [`Start: ${label}`, hint, () => {
-      const made = starter(kind, { engines: (tools.engines || []).map((e) => e.id), move: (tools.presets || []).find((p) => !p.take)?.id });
-      const empty = !graph.nodes.length;
-      const { graph: next, ids } = pasteNodes(graph, made, at.x - 40, at.y - 60);
-      apply(empty ? { ...next, name: made.name } : next);
-      selection = ids;
-      if (empty) renderPicker();
-      fit();
-      say('Describe what you want in the Picture box, then press Run all.');
-    }]);
+    const starters = STARTERS.map(([kind, label, hint]) => [`Start: ${label}`, hint, () => startWith(kind, at)]);
     openMenu(sx, sy, 'Add a box', [...boxes, ...starters]);
   }
 
@@ -651,28 +680,13 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   async function pickFromLibrary(id) {
     const node = graph.nodes.find((n) => n.id === id);
     const want = ['picture', 'repaint'].includes(node.type) ? 'picture' : 'model';   // a Repaint box takes a picture too
-    const box = $('.canvas-picker');
-    box.hidden = false;
-    box.dataset.for = id;
-    box.innerHTML = '<p class="hint">Loading your Library…</p>';
     let assets = [];
-    try { assets = (await json(await fetchImpl('/api/assets'))).assets || []; } catch (error) { box.innerHTML = `<p class="bad">${esc(error.message)}</p>`; return; }
-    box.innerHTML = `<div class="row"><b>${want === 'picture' ? 'Pick a picture' : 'Pick a 3D model'}</b><button type="button" class="ghost small" data-picker-close>Close</button></div>
-      <input type="search" class="picker-search" placeholder="Search by name" aria-label="Search your Library">
-      <div class="picker-list"></div>`;
-    const draw = (query) => {
-      const list = libraryChoices(assets, want, query).slice(0, 150);
-      const grid = box.querySelector('.picker-list');
-      grid.innerHTML = list.length ? `<div class="kit-props">${list.map((c) => `<button type="button" class="prop" data-use-file="${esc(c.file)}" title="${esc(c.file)}">
-          ${want === 'picture' ? `<img src="/api/thumb?path=${encodeURIComponent(c.file)}" alt="" loading="lazy">`
-            : `<img class="mark" data-kit-file="${esc(c.file)}" src="./studio/mark.svg" alt="">`}
-          <b>${esc(c.name)}</b><small class="meta-words">${esc(c.what)}</small></button>`).join('')}</div>`
-        : `<p class="hint">${query ? 'Nothing matches.' : `No ${want === 'picture' ? 'pictures' : '3D models'} in your Library yet.`}</p>`;
-      grid.querySelectorAll('[data-kit-file]').forEach((img) => on.thumb?.(img, img.dataset.kitFile));
-    };
-    box.querySelector('.picker-search').addEventListener('input', (event) => draw(event.target.value));
-    draw('');
-    box.querySelector('.picker-search').focus();
+    try { assets = (await json(await fetchImpl('/api/assets'))).assets || []; } catch (error) { say(error.message, true); return; }
+    const picture = want === 'picture';
+    const file = await openPicker({ title: picture ? 'Pick a picture' : 'Pick a 3D model', thumb: on.thumb, selected: node.settings.file,
+      empty: `No ${picture ? 'pictures' : '3D models'} in your Library yet.`,
+      list: (query) => libraryChoices(assets, want, query).map((c) => ({ id: c.file, name: c.name, note: c.what, ...(picture ? { picture: c.file } : { model: c.file }) })) });
+    if (file) apply(setSetting(graph, id, 'file', file));
   }
 
   /** File a box's models into a kit (or start one with the first as its character). */
@@ -687,7 +701,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
         await json(await post(fetchImpl, `/api/kits/${target}/add`, { asset })).catch?.(() => {});
       }
       await loadKits();
-      say(`Kept in the kit. Library → Kits shows it with the rest of its gear.`);
+      say('Kept in the kit. Find it in your Library, under Kits.');
     } catch (error) { say(error.message, true); }
   }
 
@@ -763,17 +777,24 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     group: () => { if (selection.length) { apply(group(graph, selection, 'Group')); say('Framed. Click the frame\'s name to rename it.'); } },
     ungroup: () => apply(ungroup(graph, selection)),
     tidy: () => { apply(tidy(graph, sizes)); fit(); },
-    lines: () => { const off = board.classList.toggle('no-lines'); $('[data-lines]').setAttribute('aria-pressed', String(!off)); },
+    lines: () => {
+      const off = board.classList.toggle('no-lines');
+      $('[data-lines]').textContent = off ? 'Show the lines' : 'Hide the lines';
+      $('[data-lines]').setAttribute('aria-pressed', String(!off));
+    },
     help: () => {
-      const panel = $('.canvas-keys');
-      panel.hidden = !panel.hidden;
-      panel.innerHTML = `<div class="row"><b>Keyboard shortcuts</b><button type="button" class="ghost small" data-keys-close>Close</button></div>
-        <dl>${SHORTCUTS.map(([, what, keys]) => `<dt>${esc(keys)}</dt><dd>${esc(what)}</dd>`).join('')}</dl>`;
+      const keys = document.createElement('dialog');
+      keys.className = 'ask canvas-keys';
+      keys.setAttribute('aria-label', 'Keyboard shortcuts');
+      keys.innerHTML = `<div class="row"><h2 class="grow">Keyboard shortcuts</h2><button type="button" class="ghost" data-keys-close>Close</button></div>
+        <dl>${SHORTCUTS.map(([, what, shown]) => `<dt>${esc(what)}</dt><dd>${esc(shown)}</dd>`).join('')}</dl>`;
+      keys.addEventListener('click', (event) => { if (event.target === keys || event.target.closest('[data-keys-close]')) keys.close(); });
+      keys.addEventListener('close', () => { keys.remove(); board.focus({ preventScroll: true }); });
+      el.append(keys);
+      keys.showModal();
     },
     escape: () => {
       if (menu) closeMenu();
-      else if (!$('.canvas-keys').hidden) $('.canvas-keys').hidden = true;
-      else if (!$('.canvas-picker').hidden) $('.canvas-picker').hidden = true;
       else if (selection.length) { selection = []; render(); }
     },
   };
@@ -802,18 +823,56 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   board.addEventListener('wheel', hideTip, { passive: true });
 
   // ---------------------------------------------------------------- pointer
+  // a try in the side panel can be dragged onto the board, which follows the pointer from here
+  $('.canvas-side').addEventListener('pointerdown', (event) => {
+    const thumb = event.target.closest('[data-result]');
+    if (!thumb) return;
+    drag = { kind: 'result', from: thumb.dataset.from, file: thumb.dataset.result, name: thumb.dataset.name,
+      img: thumb.querySelector('img')?.src, sx: event.clientX, sy: event.clientY, moved: false };
+    event.preventDefault();
+    board.setPointerCapture?.(event.pointerId);
+  });
+
+  // two fingers: move and zoom the board, whatever one finger was doing
+  const fingers = new Map();
+  const fingerAt = (event) => { const r = board.getBoundingClientRect(); return { x: event.clientX - r.left, y: event.clientY - r.top }; };
   board.addEventListener('pointerdown', (event) => {
-    if (event.target.closest('.canvas-menu, .canvas-keys, .canvas-peek')) return;
+    if (event.pointerType !== 'touch') return;
+    fingers.set(event.pointerId, fingerAt(event));
+    if (fingers.size !== 2) return;
+    if (drag?.kind === 'move' && drag.moved) graph = keepRun(drag.base);
+    drag = { kind: 'pinch' };
+    board.querySelector('.canvas-ghost')?.remove();
+    render();
+    event.stopImmediatePropagation();
+    event.preventDefault();
+  }, true);
+  board.addEventListener('pointermove', (event) => {
+    if (!fingers.has(event.pointerId)) return;
+    const before = [...fingers.values()];
+    fingers.set(event.pointerId, fingerAt(event));
+    if (drag?.kind === 'pinch' && fingers.size === 2) setView(pinch(view, before, [...fingers.values()]));
+  }, true);
+  const fingerUp = (event) => {
+    fingers.delete(event.pointerId);
+    if (drag?.kind !== 'pinch') return;
+    if (!fingers.size) { drag = null; renderSide(); }
+    event.stopImmediatePropagation();
+  };
+  board.addEventListener('pointerup', fingerUp, true);
+  board.addEventListener('pointercancel', (event) => {
+    fingerUp(event);
+    if (!drag || drag.kind === 'pinch') return;
+    if (drag.kind === 'move') graph = keepRun(drag.base);
+    drag = null;
+    $('.canvas-marquee').hidden = true;
+    board.querySelector('.canvas-ghost')?.remove();
+    render();
+  }, true);
+
+  board.addEventListener('pointerdown', (event) => {
+    if (event.target.closest('.canvas-menu, .canvas-empty, .canvas-peek')) return;
     if (menu) closeMenu();
-    if (event.target.closest('.canvas-side')) {
-      const thumb = event.target.closest('[data-result]');
-      if (!thumb) return;   // the panel's own fields and buttons
-      drag = { kind: 'result', from: thumb.dataset.from, file: thumb.dataset.result, name: thumb.dataset.name,
-        img: thumb.querySelector('img')?.src, sx: event.clientX, sy: event.clientY, moved: false };
-      event.preventDefault();
-      board.setPointerCapture?.(event.pointerId);
-      return;
-    }
     const option = event.target.closest('.rtile');
     if (option && !(event.button === 1 || tool === 'hand' || spaceHeld)) {
       drag = event.target.closest('[data-rport]')
@@ -828,8 +887,9 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     const card = event.target.closest('.cnode');
     const additive = event.shiftKey || event.metaKey || event.ctrlKey;
     const pt = boardPoint(event);
-    if (event.button === 1 || ((tool === 'hand' || spaceHeld) && event.button === 0)) {
-      drag = { kind: 'pan', x: event.clientX, y: event.clientY };
+    const bare = event.pointerType === 'touch' && !card && !event.target.closest('.edge, .frame-bar');   // one finger on empty board moves it
+    if (bare || event.button === 1 || ((tool === 'hand' || spaceHeld) && event.button === 0)) {
+      drag = { kind: 'pan', x: event.clientX, y: event.clientY, sx: event.clientX, sy: event.clientY, bare };
     } else if (card && event.target.closest('.mosaic [data-result]')) {
       const thumb = event.target.closest('[data-result]');
       drag = { kind: 'result', from: card.dataset.node, file: thumb.dataset.result, name: thumb.dataset.name,
@@ -917,6 +977,8 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     const was = drag;
     drag = null;
     $('.canvas-marquee').hidden = true;
+    if (was.bare && Math.hypot(event.clientX - was.sx, event.clientY - was.sy) < 6) { selection = []; render(); }   // a tap on empty board lets go
+    renderSide();
     if (was.kind === 'move' && was.moved) {
       const moved = graph;
       graph = keepRun(was.base);
@@ -935,7 +997,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       if (target) {
         try {
           apply(useResult(graph, was.from, was.file, target.dataset.node));
-          say(`${NODES[graph.nodes.find((n) => n.id === target.dataset.node).type].label} will start from ${was.name || 'that one'}. Press its ▶ to make it.`);
+          say(`${NODES[graph.nodes.find((n) => n.id === target.dataset.node).type].label} will start from ${was.name || 'that one'}. Press play on it to make it.`);
         } catch (error) { say(error.message, true); }
         return;
       }
@@ -947,7 +1009,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
         apply(addFromResult(graph, was.from, was.file, t, at.x, at.y - PORT_Y, defaultsFor(t, tools, type)));
         selection = [];   // the new box stays in view; click it for its settings
         render();
-        say(`A new ${NODES[t].label} box, starting from ${was.name || 'that one'}. Press its ▶ to make it.`);
+        say(`A new ${NODES[t].label} box, starting from ${was.name || 'that one'}. Press play on it to make it.`);
       }]);
       if (items.length) openMenu(sx, sy, `Make from ${was.name || 'this one'}`, items);
       else say(`Nothing takes what ${NODES[type].label} makes.`, true);
@@ -970,13 +1032,13 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   });
 
   board.addEventListener('dblclick', (event) => {
-    if (event.target.closest('.cnode, .canvas-menu, .canvas-keys, .frame-bar, .canvas-side, .canvas-peek')) return;
+    if (event.target.closest('.cnode, .canvas-menu, .frame-bar, .canvas-empty, .canvas-peek')) return;
     const r = board.getBoundingClientRect();
     addMenu(event.clientX - r.left, event.clientY - r.top);
   });
 
   board.addEventListener('wheel', (event) => {
-    if (event.target.closest('.canvas-menu, .canvas-keys, .canvas-side, textarea')) return;
+    if (event.target.closest('.canvas-menu, .canvas-empty, textarea')) return;
     event.preventDefault();
     const r = board.getBoundingClientRect();
     if (wheelIntent(event) === 'zoom') setView(zoomAt(view, wheelFactor(event.deltaY, event.deltaMode), event.clientX - r.left, event.clientY - r.top));
@@ -990,10 +1052,12 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     if (item && menu) { const chosen = menu.items[Number(item.dataset.item)][2]; closeMenu(); chosen(); return; }
     const t = event.target.closest('button, .edge');
     if (!t) return;
+    if (t.closest('[data-more-menu]')) moreMenu.close();
     const id = t.closest('[data-node]')?.dataset.node;
     const near = () => { const r = board.getBoundingClientRect(), b = t.getBoundingClientRect(); return [Math.max(0, b.left - r.left), Math.max(0, b.bottom - r.top)]; };
     if (t.classList.contains('edge')) { apply(removeEdge(graph, t.dataset.from, t.dataset.to)); return; }
-    if (t.dataset.close !== undefined) { close(); return; }
+    if (t.dataset.starter) { startWith(t.dataset.starter); return; }
+    if (t.dataset.new !== undefined) { if (saveTimer) await saveNow().catch(() => {}); openGraph(newGraph()); say(HOW); return; }
     if (t.dataset.addMenu !== undefined) { addMenu(near()[0], 4); return; }
     if (t.dataset.tool) { actions[t.dataset.tool](); return; }
     if (t.dataset.zoom) {
@@ -1003,9 +1067,6 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     }
     const named = Object.keys(BUTTONS).find((k) => t.dataset[k] !== undefined);
     if (named) { actions[BUTTONS[named]](); return; }
-    if (t.dataset.keysClose !== undefined) { $('.canvas-keys').hidden = true; return; }
-    if (t.dataset.pickerClose !== undefined) { $('.canvas-picker').hidden = true; return; }
-    if (t.dataset.useFile) { apply(setSetting(graph, $('.canvas-picker').dataset.for, 'file', t.dataset.useFile)); $('.canvas-picker').hidden = true; return; }
     if (t.dataset.library !== undefined) { pickFromLibrary(id); return; }
     if (t.dataset.upload !== undefined) { upload(id); return; }
     if (t.dataset.clearFile !== undefined) { apply(setSetting(graph, id, 'file', '')); return; }
@@ -1016,7 +1077,13 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       start({ node: id, mode: how === 'again' ? 'only' : how, ...(how === 'again' ? { again: true } : {}) });
       return;
     }
-    if (t.dataset.sideClose !== undefined) { selection = []; render(); return; }
+    if (t.dataset.sideClose !== undefined) { selection = []; render(); board.focus({ preventScroll: true }); return; }
+    if (t.dataset.sideTall !== undefined) {
+      const tall = $('.canvas-side').classList.toggle('tall');
+      t.textContent = tall ? 'Shorter' : 'Taller';
+      t.setAttribute('aria-expanded', String(tall));
+      return;
+    }
     if (t.dataset.kitAdd !== undefined) { fileInKit(id, t.closest('.canvas-side').querySelector('[data-kit-pick]').value); return; }
     if (t.dataset.step) {
       const node = graph.nodes.find((n) => n.id === id);
@@ -1032,7 +1099,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     } else if (t.dataset.run !== undefined) {
       t.disabled = true;
       await start({});
-      t.disabled = false;
+      t.disabled = !graph.nodes.length;
     } else if (t.dataset.runStopSide !== undefined && side) {
       fetchImpl(`/api/graph-runs/${side.id}/cancel`, { method: 'POST' }).catch(() => {});
       say('Stopping the tool boxes beside it…');
@@ -1047,11 +1114,11 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
       fetchImpl(`/api/graph-runs/${run.id}/cancel`, { method: 'POST' }).catch(() => {});
       say('Stopping after the step that is running…');
     } else if (t.dataset.drop !== undefined) {
-      if (!graph.id) { openGraph(newGraph()); return; }
-      if (!t.dataset.sure) { t.dataset.sure = '1'; t.textContent = 'Delete this canvas? Click again'; return; }
+      if (!await ask({ title: `Delete ${graph.name}?`, text: 'Only this board goes. What it made stays in your Library.', yes: 'Delete canvas', danger: true })) return;
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      if (!graph.id) { openGraph(saved[0] || newGraph()); return; }
       await fetchImpl(`/api/graphs/${graph.id}/delete`, { method: 'POST' }).catch(() => {});
-      delete t.dataset.sure;
-      t.textContent = 'Delete canvas';
       await loadList();
       openGraph(saved[0] || newGraph());
     }
@@ -1093,6 +1160,7 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
 
   // ---------------------------------------------------------------- keys
   el.addEventListener('keydown', (event) => {
+    if (event.target.closest('dialog')) return;   // a question or the shortcuts list: its keys are its own
     const typing = !!event.target.closest('input, textarea, select');
     if (event.key === ' ' && !typing && !event.target.closest('button')) { spaceHeld = true; renderTools(); event.preventDefault(); return; }
     const action = actionFor(event, { typing });
@@ -1103,12 +1171,6 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
   });
   el.addEventListener('keyup', (event) => { if (event.key === ' ' && spaceHeld) { spaceHeld = false; renderTools(); } });
 
-  function close() {
-    clearTimeout(timer);
-    clearTimeout(watchTimer);
-    if (saveTimer) saveNow().catch(() => {});
-    el.remove();
-  }
   el.onSheetClose = () => { clearTimeout(timer); clearTimeout(watchTimer); if (saveTimer) saveNow().catch(() => {}); };
 
   // a run that is already going (the tab was reopened) is picked back up
@@ -1117,8 +1179,12 @@ export function openCanvasPane({ stage, tools, on, fetchImpl = fetch, interval =
     loadKits();
     let running = null;
     try { ({ running } = await json(await fetchImpl('/api/graph-runs'))); } catch { /* an older server */ }
-    openGraph((running && saved.find((g) => g.id === running.graph)) || saved[0] || newGraph());
+    if (!el.isConnected) return;   // left before it loaded
+    openGraph(saved.find((g) => g.id === openId) || (running && saved.find((g) => g.id === running.graph)) || saved[0] || newGraph());
     watch();   // follows this canvas's run, or shows another's above the board
+    // ready for its shortcuts, but no ring round the whole board until a key is pressed
+    board.classList.add('quiet');
+    board.addEventListener('keydown', () => board.classList.remove('quiet'), { once: true });
     board.focus({ preventScroll: true });
   })();
   return { element: el };

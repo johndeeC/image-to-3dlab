@@ -1,7 +1,7 @@
 """Run one backend's weight download, and report honestly on how it is going.
 
 `AGENTS.md` forbids fetching weights before the user has confirmed which pipeline and
-which route. The Setup & Status page is where they confirm; this is what runs afterwards.
+which route. The Setup page is where they confirm; this is what runs afterwards.
 
 **Progress is measured, not parsed.** `huggingface_hub` draws tqdm bars with carriage
 returns and ANSI escapes, which pipe into a browser as garbage, and each backend's
@@ -61,7 +61,7 @@ COMMANDS: dict[str, list[str]] = {
     "hunyuan_xiong": [sys.executable, str(REPO / "scripts" / "bootstrap_hunyuan_xiong.py"),
                       "--yes"],
     # --yes because the browser already asked. The confirmation AGENTS.md requires is the
-    # Setup & Status dialog; asking again on a stdin nobody is attached to would hang.
+    # Setup dialog; asking again on a stdin nobody is attached to would hang.
     "qwen-image": [sys.executable, str(REPO / "scripts" / "bootstrap_qwen_image.py"),
                    "--yes"],
     "flux-image": [sys.executable, str(REPO / "scripts" / "bootstrap_flux_image.py"), "--yes"],
@@ -90,7 +90,7 @@ COMMANDS: dict[str, list[str]] = {
 
 # Where a route installs differently per machine, the machine's own command wins. TRELLIS.2
 # on NVIDIA is Microsoft's code built for CUDA, not the Metal port; --yes because the
-# Setup & Status dialog has already named the route and its ~15 GB.
+# Setup dialog has already named the route and its ~15 GB.
 HOST_COMMANDS: dict[tuple[str, str], list[str]] = {
     ("trellis", NVIDIA): [sys.executable, str(REPO / "scripts" / "bootstrap_trellis_cuda.py"),
                           "--yes"],

@@ -26,6 +26,7 @@ const GRID_FRAGMENT = `
   uniform float cell;
   uniform float fadeFrom;
   uniform float fadeTo;
+  uniform vec3 ink;
   varying vec3 vWorld;
   float lines(vec2 p, float size) {
     vec2 g = abs(fract(p / size - 0.5) - 0.5) / fwidth(p / size);
@@ -36,7 +37,7 @@ const GRID_FRAGMENT = `
     float minor = lines(p, cell) * 0.35;
     float major = lines(p, cell * 10.0) * 0.6;
     float fade = 1.0 - smoothstep(fadeFrom, fadeTo, length(p));
-    vec3 colour = vec3(0.24, 0.19, 0.16);
+    vec3 colour = ink;
     float alpha = max(minor, major);
     vec2 axis = abs(p) / fwidth(p);
     if (axis.y < 1.0) { colour = vec3(0.886, 0.341, 0.298); alpha = 0.9; }      // X axis (z = 0): red
@@ -46,6 +47,19 @@ const GRID_FRAGMENT = `
     gl_FragColor = vec4(colour, alpha);
   }`;
 
+/** Grid lines that show on a ground of this brightness (0 black, 1 white): lighter than a dark
+ *  one, darker than a light one, and never strong enough to compete with the model. */
+export function gridInk(ground) {
+  return ground < 0.35 ? ground + 0.2 : ground - 0.24;
+}
+
+/** Draw the grid for the ground it sits on. */
+export function setFloorGround(floor, ground) {
+  const ink = gridInk(ground);
+  floor.children[0].material.uniforms.ink.value.setRGB(ink, ink, ink);
+  floor.children[1].material.color.setScalar(ground < 0.35 ? 0.8 : 0.02);
+}
+
 export function createFloor({ cell = 0.1, radius = 12 } = {}) {
   const group = new THREE.Group();
   group.name = 'studio-floor';
@@ -54,7 +68,7 @@ export function createFloor({ cell = 0.1, radius = 12 } = {}) {
     new THREE.ShaderMaterial({
       vertexShader: GRID_VERTEX,
       fragmentShader: GRID_FRAGMENT,
-      uniforms: { cell: { value: cell }, fadeFrom: { value: radius * 0.15 }, fadeTo: { value: radius * 0.6 } },
+      uniforms: { cell: { value: cell }, fadeFrom: { value: radius * 0.15 }, fadeTo: { value: radius * 0.6 }, ink: { value: new THREE.Color(0.32, 0.32, 0.32) } },
       transparent: true,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -63,7 +77,7 @@ export function createFloor({ cell = 0.1, radius = 12 } = {}) {
   );
   plane.renderOrder = -1;
   group.add(plane);
-  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), new THREE.MeshBasicMaterial({ color: 0xf4e8de }));
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.012, 12, 8), new THREE.MeshBasicMaterial({ color: 0xcccccc }));
   group.add(dot);
   return group;
 }

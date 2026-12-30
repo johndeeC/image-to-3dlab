@@ -127,10 +127,11 @@ def test_from_a_video_is_a_plan_the_studio_s_own_run_takes(monkeypatch):
     assert out["plan"]["copySettings"] == {"video": "videos/uploads/hop.mp4", "start": 0.5}
     assert out["plan"]["engine"] == "pixal3d" and out["plan"]["finishSettings"] == {"height_m": 1.8}
     words = words_of(out["html"])
-    assert words.startswith("From a video Cancel Builds the 3D model from the first frame of the part you pick, so it "
+    assert words.startswith("Create Start from a video Builds the 3D model from the first frame of the part you pick, so it "
                             "starts in the right pose, then makes it copy the video.")
-    assert "3D engine Pixal3D Builds the model from the first frame." in words
-    assert words.endswith(f"{LIMIT} Make it and copy the video")
+    assert "What is it? Kind A character A prop 3D engine Best detail" in words     # the engine by the name Create uses
+    assert "Builds the model from the first frame." in words
+    assert words.endswith(f"{LIMIT} Back Make it")                                  # the limit sits beside the button
     assert "No 3D engine is installed yet." in words_of(out["none"]) and 'data-cv="go"' not in out["none"]
 
 
@@ -219,11 +220,31 @@ def test_the_page_is_wired_with_few_lines_and_asks_the_server_for_the_words():
     app = (STUDIO / "app.js").read_text(encoding="utf-8")
     assert "/api/copy-video/defaults" in app and "get copyVideo()" in app and "openFromVideo(" in app
     create = (STUDIO / "create.js").read_text(encoding="utf-8")
-    assert "data-from-video>Copy a video</button>" in create and "onFromVideo = null" in create
+    assert ">A video</button>" in create and "onFromVideo = null" in create           # a fourth "Start from"
     steps = (STUDIO / "steps.js").read_text(encoding="utf-8")
     assert "copyVideoHtml(ctx.copyVideo, asset)" in steps and "wireCopyVideo(card, asset, ctx)" in steps
     module = (STUDIO / "copy-video.js").read_text(encoding="utf-8")
     # the licence words live on the server; the page never carries its own copy to drift
     assert "never for money" not in module and "tool.use_limit" in module
-    assert "asset.copied_video ? 'Loose joints, from a video' : 'Auto-rig'" in app     # the Rig step does not call it an auto-rig
+    assert "asset.copied_video ? 'Loose joints, from a video'" in app                  # the Rig step does not call it a skeleton
     assert len([line for line in app.splitlines() if "copyVideo" in line or "openFromVideo" in line]) <= 6
+
+
+@needs_node
+def test_starting_from_a_video_waits_its_turn_and_can_go_back(monkeypatch):
+    """The handle Create's page holds: Back returns to Create, and while something else is being
+    made the button is held and the page says what."""
+    out = _run("""
+      const nodes = {};
+      const node = (key) => (nodes[key] ||= { key, value: '', textContent: '', hidden: key === 'busy', disabled: false, files: [] });
+      const sheet = { set innerHTML(html) { this.html = html; }, querySelector: (sel) => (sel === 'form' ? node('form') : node(sel.match(/data-cv="(\\w+)"/)[1])) };
+      globalThis.document = { createElement: () => sheet };
+      let back = 0; const added = [];
+      const handle = m.openFromVideo({ stage: { appendChild: (el) => added.push(el) }, tool: T, engines: [{ id: 'pixal3d', label: 'Pixal3D' }],
+        onStart() {}, onBack: () => { back += 1; } });
+      nodes.back.onclick();
+      handle.setBusy('Knight'); const held = [nodes.go.disabled, nodes.busy.hidden, nodes.busy.textContent];
+      handle.setBusy(null); const free = [nodes.go.disabled, nodes.busy.hidden];
+      console.log(JSON.stringify({ back, added: added.length, held, free, picture: handle.canUseLibraryPicture() }))""", tool(monkeypatch))
+    assert out == {"back": 1, "added": 1, "picture": False, "free": [False, True],
+                   "held": [True, False, "“Knight” is being made. One thing at a time: you can start this when it is done."]}

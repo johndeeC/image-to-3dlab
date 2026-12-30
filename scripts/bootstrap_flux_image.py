@@ -127,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     if not sdcpp.ensure_binary():
         return 1
     install_weights(light=args.light)
-    print("\nDone. In the studio, press + Create and start from an idea.")
+    print("\nDone. In the studio, press Create and start from an idea.")
     return 0
 
 

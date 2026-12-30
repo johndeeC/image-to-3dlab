@@ -208,13 +208,6 @@ def test_library_search_hides_and_pages():
 
 
 @needs_node
-def test_the_studio_opens_on_create_unless_a_run_is_going():
-    out = _run("library.js", """
-      console.log(JSON.stringify([m.openingView(null), m.openingView({ id: 'r1' }), m.openingView(undefined)]));""")
-    assert out == ["create", "running", "create"]
-
-
-@needs_node
 def test_only_a_glb_opens_in_the_viewer():
     out = _run("library.js", """
       console.log(JSON.stringify(['cart.glb', 'KNIGHT.GLB', 'scene.gltf', 'boy.png', 'glb', ''].map(m.isModelFile)));""")
@@ -295,25 +288,6 @@ def test_the_hunyuan_recipes_path_is_a_link_on_the_setup_card():
 
 
 @needs_node
-def test_a_progress_card_stays_inside_the_viewer_when_moved_or_resized():
-    out = _run("jobs.js", """
-      const bounds = { w: 800, h: 600 };
-      const box = { x: 100, y: 80, w: 400, h: 300 };
-      console.log(JSON.stringify([
-        m.moveBox(box, 50, -20, bounds),
-        m.moveBox(box, -500, 900, bounds),
-        m.resizeBox(box, -300, -200, bounds),
-        m.resizeBox({ x: 700, y: 500, w: 400, h: 300 }, 50, 50, bounds),
-      ]));""")
-    assert out == [
-        {"x": 150, "y": 60, "w": 400, "h": 300},
-        {"x": 0, "y": 300, "w": 400, "h": 300},
-        {"x": 100, "y": 80, "w": 280, "h": 220},
-        {"x": 350, "y": 250, "w": 450, "h": 350},
-    ]
-
-
-@needs_node
 def test_the_log_drops_the_picture_models_tokenizer_chatter():
     log = "\n".join([
         "<|im_start|>user",
@@ -365,30 +339,36 @@ def test_a_sheet_is_put_away_so_the_viewer_under_it_can_be_seen():
     assert out["afterActivity"] == out["bare"] == "[]"
 
 
-def test_everything_the_studio_shows_in_the_viewer_puts_a_sheet_away_first():
-    """Both routes into the viewer -- picking a Library asset, and watching a run -- have to
-    clear the sheet. Opening a GLB already did; the other two did not."""
+def test_everything_the_studio_shows_takes_the_screen_from_what_was_there():
+    """One place is on screen at a time. Picking an asset, watching a run and opening a file all
+    go through showPlace, which hides the rest, so a click never loads a model out of sight."""
     app = (REPO / "viewer" / "studio" / "app.js").read_text(encoding="utf-8")
 
     def body(name: str) -> str:
         start = app.index(f"function {name}(")
         return app[start:app.index("\n}", start)]
 
-    for name in ("show", "showMaking", "openCreateSheet", "openFile"):
-        assert "closeSheet(" in body(name), name
-    pages_import = next(line for line in app.splitlines() if line.startswith("import") and "'./pages.js'" in line)
-    assert "closeSheet" in pages_import, "closeSheet is not imported from pages.js"
+    for name, place in (("show", "asset"), ("showMaking", "making"), ("showOpened", "file")):
+        assert f"showPlace('{place}')" in body(name), name
+    assert "section.hidden = section.id !== host" in body("showPlace")
+    assert "leavePlace(before, next)" in body("showPlace")
+    # leaving the canvas saves it, leaving Sound stops what is playing, a brush is put down
+    assert "closeSheet($('canvasPlace'))" in body("leavePlace") and "soundPane?.quiet()" in body("leavePlace")
+    assert "closeBrushStage($('stage'))" in body("leavePlace")
 
 
 @needs_node
-def test_the_how_to_page_covers_every_button_in_the_top_bar():
-    html = (REPO / "viewer" / "studio.html").read_text(encoding="utf-8")
+def test_the_how_to_page_covers_every_place_and_every_help_item():
     import re
-    bar = html.split('<header class="bar">')[1].split("</header>")[0]
-    labels = [re.sub(r"<[^>]+>", "", m).strip() for m in re.findall(r'class="ghost[^"]*"[^>]*>([^<]+)<', bar)]
+    html = (REPO / "viewer" / "studio.html").read_text(encoding="utf-8")
+    rail = html.split('class="rail"')[1].split("</nav>")[0]
+    menu = html.split('id="helpMenu"')[1].split("</div>")[0]
+    labels = re.findall(r"<span>([^<]+)</span>", rail) + [t.strip() for t in re.findall(r'class="item[^"]*"[^>]*>(?:<svg.*?</svg>)?([^<]+)<', menu)]
+    assert {"Library", "Create", "Sound", "Canvas", "Activity", "Setup", "News", "Report a bug", "About"} <= set(labels)
     out = _run("pages.js", "console.log(JSON.stringify(m.GUIDE.map(([title, text]) => title + ' ' + text).join(' ')));")
-    assert labels and all(label in out for label in labels if label != "How to use"), labels
-    for must in ("+ Create", "Steps", "Download GLB", "Cancel", "close the tab"):
+    missing = [label for label in labels if label not in out and label not in ("How to use", "More")]
+    assert not missing, missing
+    for must in ("Make it", "How far?", "Download GLB", "Cancel", "close the tab", "Fix a spot", "Hero face"):
         assert must in out, must
 
 
@@ -404,9 +384,11 @@ def test_the_classic_viewer_is_gone_and_old_links_land_in_the_studio():
 def test_setup_has_a_way_back_to_the_studio_and_every_element_its_script_needs():
     import re
     page = (REPO / "viewer" / "setup.html").read_text(encoding="utf-8")
-    assert page.count('href="./studio.html"') >= 2  # the logo, the Back button, the Done link
+    assert 'href="./studio.html"' in page                     # the logo
+    for place in ("library", "create", "sound", "canvas", "activity", "guide", "news", "report", "about"):
+        assert f'href="./studio.html#{place}"' in page, place   # the same rail and menu as the studio
     script = (REPO / "viewer" / "studio" / "setup.js").read_text(encoding="utf-8")
-    ids = set(re.findall(r"s\('([a-z-]+)'\)", script)) - {"huggingface"}  # that one is a card it builds
+    ids = set(re.findall(r"s\('([A-Za-z-]+)'\)", script)) - {"huggingface"}  # that one is a card it builds
     missing = [i for i in ids if f'id="{i}"' not in page]
     assert ids and not missing, missing
 
@@ -415,7 +397,7 @@ def test_a_machine_with_no_route_is_not_told_that_amd_is_coming():
     """AMD ships: five routes in the catalogue list it and the README says so. The
     no-route banner used to promise it anyway -- on the one screen whose whole job is to
     tell a visitor what this machine can actually run."""
-    script = (REPO / "viewer" / "studio" / "setup.js").read_text(encoding="utf-8")
+    script = (REPO / "viewer" / "studio" / "setup-list.js").read_text(encoding="utf-8")
     assert "nothing to install yet" in script
     banner = script.split("nothing to install yet")[0].rsplit("return `", 1)[-1]
     for promise in ("coming", "not yet", "later", "soon"):
@@ -909,23 +891,6 @@ def test_library_picture_loader_marks_only_a_successful_source_as_selected():
 
 
 @needs_node
-def test_library_input_selection_renders_the_input_version_and_opens_its_family():
-    out = _run("library-selection.js", """
-      const viewerAsset = { id: 'viewer', family: 'family' };
-      const inputAsset = { id: 'input-version', family: 'family' };
-      const members = [viewerAsset, inputAsset];
-      const options = { current: viewerAsset, inputId: inputAsset.id, viewingMaking: false };
-      console.log(JSON.stringify({
-        inputRow: { className: 'asset', ariaCurrent: String(m.libraryRowSelection(inputAsset, options)) },
-        viewerRow: { className: 'asset', ariaCurrent: String(m.libraryRowSelection(viewerAsset, options)) },
-        familyOpen: m.libraryFamilyOpen(members, { key: 'family', openFamilies: new Set(), current: viewerAsset, inputId: inputAsset.id }),
-      }));
-    """)
-    assert out == {"inputRow": {"className": "asset", "ariaCurrent": "true"},
-                   "viewerRow": {"className": "asset", "ariaCurrent": "false"}, "familyOpen": True}
-
-
-@needs_node
 def test_library_picture_loader_ignores_old_request_after_create_reopens():
     out = _run("library-picture.js", """
       let pending;
@@ -969,10 +934,10 @@ def test_create_sends_keep_everything_only_when_ticked():
 @needs_node
 def test_every_finished_step_can_be_downloaded_on_its_own():
     """The raw model stays downloadable after Finish (asked for by a user who lost it)."""
-    out = _run("library.js", f"""
+    out = _run("step-view.js", f"""
       const k = {json.dumps(KNIGHT)};
-      console.log(JSON.stringify(['model', 'finished', 'rigged', 'picture', 'animated'].map(s => m.stepFile(k, s))));""")
-    assert out == ["a/k.glb", "finish/k/k_40k.glb", "animate/k/k_rigged.glb", None, None]
+      console.log(JSON.stringify(['model', 'finished', 'rigged'].map(s => m.downloadFor(m.stepView(k, s)))));""")
+    assert out == [{"file": f, "label": "Download GLB"} for f in ("a/k.glb", "finish/k/k_40k.glb", "animate/k/k_rigged.glb")]
 
 
 @needs_node
@@ -1014,19 +979,10 @@ def test_the_viewer_offers_clay_and_normal_views():
     """The buttons exist and are wired to the tested swap; the how-to page names them."""
     viewer = (REPO / "viewer" / "studio" / "viewer.js").read_text(encoding="utf-8")
     for act in ("clay", "normal"):
-        assert f'data-act="{act}"' in viewer
+        assert f"toolButton('{act}'," in viewer
     assert "applyLook(meshesOf(view.materials)" in viewer
     guide = (REPO / "viewer" / "studio" / "pages.js").read_text(encoding="utf-8")
-    assert "clay" in guide and "normals" in guide and "face count" in guide
-
-
-@needs_node
-def test_view_pictures_is_offered_only_when_a_model_covers_the_picture():
-    out = _run("library.js", f"""
-      const a = {json.dumps([KNIGHT, FOX, SHEET])};
-      console.log(JSON.stringify(a.map(m.canViewPictures)));""")
-    # the knight's model hides its picture; the fox is only a picture; the sheet kept none
-    assert out == [True, False, False]
+    assert "clay" in guide and "dents and bumps" in guide and "how heavy the file is" in guide
 
 
 RAW_RIG = {"name": "raw rig", "kind": "character", "stage": "rigged", "picture": "images/r/r.png",
@@ -1216,8 +1172,9 @@ def test_finish_offers_three_tested_detail_levels_and_warns_about_custom():
 
 @needs_node
 def test_an_agents_link_names_the_asset_to_open():
-    out = _run("library.js", """console.log(JSON.stringify(
-      ['#asset=03711bf99d31', 'asset=03711bf99d31', '#asset=../../x', '#asset=', '', null, '#other=1&asset=0123456789ab'].map(m.linkedAssetId)));""")
+    out = _run("router.js", """console.log(JSON.stringify(
+      ['#asset=03711bf99d31', 'asset=03711bf99d31', '#asset=../../x', '#asset=', '', null, '#other=1&asset=0123456789ab']
+        .map((hash) => m.parseRoute(hash)?.id ?? null)));""")
     assert out == ["03711bf99d31", "03711bf99d31", None, None, None, None, "0123456789ab"]
 
 
@@ -1291,15 +1248,14 @@ def test_finish_offers_the_nudge_switch_on_by_default_only_with_a_picture():
 def test_the_raw_model_stays_viewable_after_later_steps():
     finished = {**KNIGHT, "rigged": None, "clips": [], "stage": "finished"}
     raw_only = {**KNIGHT, "finished": None, "rigged": None, "clips": [], "stage": "model"}
-    out = _run("library.js", f"""
+    out = _run("step-view.js", f"""
       const cases = {json.dumps([KNIGHT, finished, raw_only, SHEET])};
-      console.log(JSON.stringify(cases.map((a) => ['model', 'finished', 'rigged'].map((s) => m.canViewStep(a, s)))));""")
-    assert out == [
-        [True, True, False],     # rigged: raw and finished both viewable; the rig is already on screen
-        [True, False, False],    # finished: the raw model is one click away
-        [False, False, False],   # raw only: it is already what the viewer shows
-        [False, False, False],   # a prop set shows its props
-    ]
+      console.log(JSON.stringify(cases.map((a) => ['model', 'finished', 'rigged'].map((s) => m.stepView(a, s).file))));""")
+    raw, done, rig = KNIGHT["model"], KNIGHT["finished"], KNIGHT["rigged"]
+    assert out[0] == [raw, done, rig]      # rigged: each step's own model is one click away
+    assert out[1] == [raw, done, done]     # finished: the raw model too; Rig shows what it would start from
+    assert out[2] == [raw, raw, raw]       # raw only: every later step starts from it
+    assert out[3][0] == SHEET["model"] and out[3][1] == SHEET["props"][0]["file"]   # a prop set shows its props
 
 
 @needs_node
@@ -1490,7 +1446,7 @@ def test_fix_a_spot_works_on_the_finished_model_even_once_rigged():
         noteRigged: m.fixBlockedNote(k), noteRaw: m.fixBlockedNote(raw) }}));""")
     assert out["riggedViaView"] and out["unrigged"]
     assert not any(out[k] for k in ("riggedLatest", "rawStep", "pictures", "notFinished"))
-    assert "View on the Finished step" in out["noteRigged"] and "Finish this one first" in out["noteRaw"]
+    assert "Pick Finish in the steps" in out["noteRigged"] and "Finish this one first" in out["noteRaw"]
 
 
 @needs_node
@@ -1713,36 +1669,6 @@ def test_the_setup_question_lists_what_comes_down_beyond_the_weights():
 # --- the viewer's model switcher, and Library thumbnails for picture-less models ----------
 
 @needs_node
-def test_the_switcher_lists_every_model_the_asset_has():
-    out = _run("model-switch.js", """console.log(JSON.stringify({
-      full: m.modelChoices({ model: 'a.glb', finished: 'b.glb', rigged: 'c.glb' }).map((c) => [c.step, c.label, c.file]),
-      rawOnly: m.modelChoices({ model: 'a.glb' }).map((c) => c.step),
-      pictureOnly: m.modelChoices({ kind: 'picture', picture: 'p.png' }),
-      propSet: m.modelChoices({ kind: 'prop set', model: 'a.glb' }),
-      missing: m.modelChoices(null),
-    }));""")
-    assert out == {
-        "full": [["model", "3D model", "a.glb"], ["finished", "Finished", "b.glb"], ["rigged", "Rigged", "c.glb"]],
-        "rawOnly": ["model"],
-        "pictureOnly": [],
-        "propSet": [],
-        "missing": [],
-    }
-
-
-@needs_node
-def test_the_switcher_marks_the_model_on_screen():
-    out = _run("model-switch.js", """const choices = m.modelChoices({ model: 'a.glb', finished: 'b.glb' });
-      console.log(JSON.stringify({
-        picked: m.activeChoice(choices, { step: 'model', latest: 'b.glb' }),
-        latest: m.activeChoice(choices, { latest: 'b.glb' }),
-        picture: m.activeChoice(choices, { latest: null }),
-        stale: m.activeChoice(choices, { step: 'rigged', latest: 'b.glb' }),
-      }));""")
-    assert out == {"picked": "model", "latest": "finished", "picture": None, "stale": None}
-
-
-@needs_node
 def test_a_row_without_a_picture_asks_for_a_model_thumbnail():
     out = _run("model-thumbs.js", """console.log(JSON.stringify({
       finished: m.thumbFile({ picture: null, model: 'a.glb', finished: 'b.glb', rigged: 'c.glb' }),
@@ -1753,7 +1679,7 @@ def test_a_row_without_a_picture_asks_for_a_model_thumbnail():
       key: m.thumbKey('b.glb'),
     }));""")
     assert out == {"finished": "b.glb", "raw": "a.glb", "rigged": "c.glb",
-                   "pictured": None, "nothing": None, "key": "af-thumb-v2:b.glb"}
+                   "pictured": None, "nothing": None, "key": "af-thumb-v3:b.glb"}
 
 
 @needs_node

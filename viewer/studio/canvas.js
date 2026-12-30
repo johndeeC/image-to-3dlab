@@ -148,7 +148,7 @@ export function groupBounds(gr, nodes, sizes = {}, pad = 18) {
   const inside = nodes.filter((n) => gr.nodes.includes(n.id));
   if (!inside.length) return null;
   const size = (n) => sizes[n.id] || { w: NODE_W, h: 150 };
-  const x = Math.min(...inside.map((n) => n.x)) - pad, y = Math.min(...inside.map((n) => n.y)) - pad - 20;
+  const x = Math.min(...inside.map((n) => n.x)) - pad, y = Math.min(...inside.map((n) => n.y)) - pad - 32;   // room for the frame's name above the boxes' own
   const right = Math.max(...inside.map((n) => n.x + size(n).w)) + pad, bottom = Math.max(...inside.map((n) => n.y + size(n).h)) + pad;
   return { x, y, w: right - x, h: bottom - y };
 }
@@ -365,7 +365,7 @@ export function tileFace(graph, node, state) {
   const given = ['picture', 'asset'].includes(node.type) ? node.settings?.file : null;
   if (!files.length) {
     if (given) return { kind: 'one', file: given, files: [], count: 0, tryIndex: -1, text: '' };
-    const words = node.type === 'picture' ? (node.settings?.prompt || 'Describe it in the side panel') : NODES[node.type].hint;
+    const words = node.type === 'picture' ? (node.settings?.prompt || 'Say what to draw') : NODES[node.type].hint;
     return { kind: 'empty', file: null, files: [], count: 0, tryIndex: -1, text: words };
   }
   if (node.type === 'saveas' && files.length) {   // a file to download, not a picture or a model to show

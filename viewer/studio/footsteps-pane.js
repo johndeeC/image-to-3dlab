@@ -1,4 +1,4 @@
-// Footsteps on a move: one card under the steps while a character's move is on show. It asks
+// Footsteps on a move: one part of the Animate step, there while a character's move is on show. It asks
 // the studio where the feet land (viewer/footsteps_api.py), draws them on a timeline, plays the
 // move with a step sound at each mark, and saves the marks beside the move. The logic is in
 // footsteps.js; this file is the drawing and the buttons.
@@ -33,9 +33,9 @@ export function cardHtml(found, sounds, chosen, on, problem) {
   const choices = soundChoices(sounds, chosen);
   const picked = choices.find((c) => c.selected)?.id ?? '';
   const blocked = problem ? ' disabled' : '';
-  return `<li class="step footsteps" data-step="footsteps"><header><span class="dot">♪</span>
-    <span style="min-width:0"><h3>Footsteps on this move</h3><div class="sum">Marks each step so your game plays a sound there.</div></span>
-    <label class="steps-on"><input type="checkbox" data-steps-on${on ? ' checked' : ''}>On</label></header>
+  return `<section class="extra footsteps" data-step="footsteps"><header><h3>Footsteps on this move</h3>
+    <label class="steps-on"><input type="checkbox" data-steps-on${on ? ' checked' : ''}>On</label>
+    <p class="hint">Marks each step so your game plays a sound there.</p></header>
     <div class="body">
       <label class="field">Step sound<select data-steps-sound>
         ${choices.map((c) => `<option value="${esc(c.id)}"${c.selected ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}
@@ -44,11 +44,11 @@ export function cardHtml(found, sounds, chosen, on, problem) {
       <p class="hint" data-steps-hint>${esc(soundHint(sounds, chosen === '' ? null : picked))}</p>
       <div><div class="steps-title">${esc(foundTitle(found))}</div><p class="steps-found">${esc(found?.words || problem || '')}</p></div>
       ${found ? timelineHtml(found) : ''}
-      <button type="button" class="ghost" data-steps-play${blocked}>Play with sound</button>
-      <button type="button" class="primary" data-steps-save${blocked}>Save step marks</button>
+      <div class="row"><button type="button" class="ghost" data-steps-play${blocked}>Play with sound</button>
+      <button type="button" class="ghost" data-steps-save${blocked}>Save step marks</button></div>
       <p class="hint">Saved beside the move as a small list of times, so your game can play the steps itself. No sound is baked in.</p>
       <p class="hint steps-note" data-steps-note></p>
-    </div></li>`;
+    </div></section>`;
 }
 
 let live = null;   // the card on show: stopped before another takes its place

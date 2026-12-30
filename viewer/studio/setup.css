@@ -1,115 +1,49 @@
-/* Setup & Status in the studio's look. Colours are the studio's. */
-.setup-body { overflow: auto; }
-.setup-scroll { padding: 28px 24px 60px; }
-.bar .back { padding: 8px 14px; }
-.setup-done { margin-top: 24px; }
-.setup-page h2 { font-family: var(--f-display); font-size: 26px; color: var(--bone); }
-.setup-page a { color: var(--flame); }
-.setup-page a.primary { color: #1b0b02; }
-.setup-page button:not(.ghost):not(.setup-tab) { background: var(--ember); color: #1b0b02; border: 0; border-radius: 8px; padding: 8px 14px; font-weight: 600; }
-.setup-page button:disabled { opacity: .5; cursor: default; }
-.setup-tab { background: var(--raise); border: 1px solid var(--line); color: var(--ash); padding: 7px 12px; }
-.setup-page input[type=password], .setup-page input[type=text] { background: var(--coal); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-.progress-track { height: 9px; margin: 12px 0 16px; background: var(--coal); border-radius: 99px; overflow: hidden; }
-/* Every track's fill, not just Generate's: the Finish panel's bar was an id this rule
-   never named, so it sat empty for the whole run (found 2026-09-21). */
-.progress-track > div { height: 100%; width: 0; background: linear-gradient(90deg, var(--ember), #ff9447); transition: width .2s; }
-.setup-page { max-width: 860px; margin: 0 auto; }
-.setup-head { display: flex; gap: 20px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
-.setup-head h2 { margin: 0 0 4px; }
-.setup-sub { font-size: 12px; opacity: .75; margin: 0; max-width: 54ch; }
-.setup-skip { flex: 0 0 auto; font-size: 12px; display: grid;
-  grid-template-columns: auto 1fr; align-items: baseline; gap: 4px 7px; }
-.setup-skip small { grid-column: 2; margin-top: 0; }
-.setup-skip small { display: block; opacity: .6; margin-top: 2px; }
-.setup-summary { margin: 16px 0 12px; padding: 10px 12px; border-radius: 8px;
-  background: #1b2130; font-size: 13px; }
-.setup-backends { display: grid; gap: 12px; }
-.setup-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px;
-  background: var(--panel); }
-.setup-card.ready { border-color: #2a4436; }
-.setup-card.partial { border-color: #4a4426; }
-.setup-card.elsewhere { opacity: .8; }
-.setup-hf-repos { font-size: 12px; margin: 6px 0; padding-left: 18px; }
-.setup-hf-form { display: flex; gap: 8px; margin-top: 8px; }
-.setup-hf-form input { flex: 1; }
-.setup-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 18px 0 10px; }
-.setup-tab { border-radius: 8px 8px 0 0; }
-.setup-tab[aria-selected="true"] { background: var(--raise); border-color: var(--ember); color: #fff; }
-/* A build with no percentage: a sliding band, so the bar never sits empty. */
-.progress-track.busy > div { width: 30% !important; animation: setup-busy 1.4s ease-in-out infinite; }
-@keyframes setup-busy { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
-.setup-card-head { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px;
-  align-items: start; }
-.setup-dot { font-size: 15px; line-height: 1.4; }
-.setup-dot.ok { color: #7fd6a0; }
-.setup-dot.warn { color: #e8c37a; }
-.setup-dot.off { color: #6b7280; }
-.setup-card-title strong { font-size: 14px; }
-.setup-card-state { font-size: 11px; opacity: .7; margin-top: 2px; }
-.setup-pill { font-size: 10px; text-transform: uppercase; letter-spacing: .06em;
-  background: #2b4a6f; color: #ffe2cc; padding: 2px 6px; border-radius: 99px;
-  margin-left: 6px; vertical-align: 2px; }
-.setup-ready { color: #7fd6a0; font-size: 12px; }
-/* Stated, not greyed out: a disabled-looking button invites clicking it again. */
-.setup-unavailable { color: #8a8f98; font-size: 12px; text-align: right; }
-/* Routes the viewer cannot install for you. The command is the whole point, so it is
-   selectable text rather than a tooltip on a dead button. */
-.setup-manual { color: #8a8f98; font-size: 12px; text-align: right; display: block; }
-/* A build that lost part of itself. Says which file, because "Set up" on its own sends
-   people to the install script rather than to the directory that went missing. */
-.setup-build-hint { color: #e8c48a; font-size: 11px; margin: 4px 0 0; text-align: right; }
-.setup-manual code { color: #ffe2cc; user-select: all; word-break: break-all; }
-.setup-card-best { font-size: 12px; margin: 8px 0 2px; }
-.setup-card-trade { font-size: 12px; opacity: .7; margin: 0; }
-.setup-card-caveat { font-size: 12px; margin: 8px 0 0; padding: 7px 9px; border-radius: 6px;
-  background: #3a2f1c; color: #f0d9a8; }
-.setup-card-detail { margin-top: 10px; font-size: 12px; }
-.setup-card-detail summary { cursor: pointer; opacity: .75; }
-.setup-card-detail ul { margin: 8px 0; padding-left: 18px; }
-.setup-card-detail li { margin-bottom: 4px; }
-.setup-card-licence, .setup-card-extra { opacity: .7; margin: 6px 0 0; }
-.setup-run { margin-top: 18px; padding: 12px 14px; border-radius: 10px; background: var(--panel);
-  border: 1px solid var(--line); }
-/* How a run ended. A finished panel that still looks like a running download — bar at 100%,
-   title still saying "Downloading" — reads as a page that gave up halfway. */
-.setup-run.done { border-color: #2f5a43; }
-.setup-run.done .setup-run-title, .setup-run.done .progress-track > div { color: #7fd6a0;
-  background: #7fd6a0; }
-.setup-run.error { border-color: #5a4630; }
-.setup-run.error .setup-run-title, .setup-run.error .progress-track > div { color: #e8c37a;
-  background: #e8c37a; }
-.setup-run.cancelled .setup-run-title { opacity: .7; }
-.setup-run.running .progress-track > div {
-  background: linear-gradient(90deg, var(--ember), #ff9447); }
-.setup-backends .setup-run { margin-top: 0; }
-.setup-run-head { display: flex; justify-content: space-between; align-items: center; }
-.setup-run-detail { font-size: 12px; opacity: .8; margin-top: 4px; }
-.setup-run pre { max-height: 220px; overflow: auto; font-size: 11px; opacity: .65;
-  margin: 10px 0 0; white-space: pre-wrap; }
-.setup-foot { font-size: 11px; opacity: .6; margin-top: 20px; }
+/* Setup's own layout. Colours, type and controls come from base.css. */
+.setup { display: flex; flex-direction: column; }
+.setup > .scroll { flex: 1; }
+.setup-page { width: min(860px, 100%); margin: 0 auto; padding: 20px 20px 48px; display: grid; gap: 8px; }
+.setup-summary { font: 600 16px/22px var(--f-ui); }
+#setup-backends { display: grid; gap: 28px; padding: 20px 0 12px; }
+.setup-group > .hint { margin: 2px 0 10px; }
 
-/* Generate keeps only a health line; the detail lives on the page above. */
-.health-strip { display: flex; align-items: center; gap: 9px; padding: 8px 12px;
-  border-radius: 8px; background: var(--panel); border: 1px solid var(--line); font-size: 12px;
-  margin-bottom: 12px; }
-.health-dot { font-size: 15px; }
-.health-dot.ok { color: #7fd6a0; }
-.health-dot.bad { color: #f0a9a0; }
-.health-dot.warn { color: #e8c37a; }
-.mode.needs-attention::after { content: '•'; color: #e8c37a; margin-left: 5px; }
-.setup-remove { margin-left: 8px; opacity: .65; }
-.setup-remove:hover { opacity: 1; }
-.setup-remove { margin-left: 8px; opacity: .55; border-color: #5a3038; color: #e0a9a9; }
-.setup-remove:hover { opacity: 1; background: #3a1f24; }
-.setup-summary { background: var(--raise); border: 1px solid var(--line); color: var(--bone); }
-.setup-pill { background: var(--raise); color: var(--flame); }
-/* Helper machine (helpers.js): the switch, the one-time key, the list of helpers. */
-.setup-helper-switch { display: flex; gap: 8px; align-items: baseline; margin: 10px 0 6px; font-size: 13px; cursor: pointer; }
-.setup-helper-switch .setup-card-state { display: inline; }
-.setup-helper-pair p { margin: 2px 0; }
-.setup-helper-pair code { color: #ffe2cc; user-select: all; font-size: 13px; }
-.setup-helper-list { list-style: none; margin: 10px 0 6px; padding: 0; display: grid; gap: 8px; }
-.setup-helper-list li { display: grid; grid-template-columns: 20px 1fr auto; gap: 10px; align-items: center; font-size: 13px; }
-.setup-helper-actions { display: flex; gap: 6px; }
-.setup-helper-name .setup-card-state { display: block; }
+/* one thing you can have: its name, a line, how it stands, a button, the rest folded */
+.setup-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 4px 0; border-top: 1px solid var(--line); }
+.setup-row summary { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: 12px; padding: 10px 4px; list-style: none; border-radius: 6px; }
+.setup-row summary::-webkit-details-marker { display: none; }
+.setup-row summary:hover b { text-decoration: underline dotted; text-underline-offset: 4px; }
+.setup-row .who { display: grid; gap: 1px; min-width: 0; font-size: 13.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.setup-row .who b { font: 600 14.5px/20px var(--f-ui); color: var(--text); }
+.setup-row .who b::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 0 3px 9px; border: solid var(--text-3); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.setup-row [open] .who b::after { transform: rotate(-135deg); margin-bottom: -1px; }
+.setup-row .caveat { margin-top: 4px; padding-left: 9px; border-left: 3px solid var(--warn); color: var(--text); }
+.dot { width: 9px; height: 9px; margin-top: 6px; border-radius: 50%; border: 1.5px solid var(--control-line); }
+.dot.ok { border-color: var(--ok); background: var(--ok); } .dot.warn { border-color: var(--warn); background: linear-gradient(90deg, var(--warn) 50%, transparent 50%); }
+.pill { margin-left: 4px; padding: 1px 8px; border-radius: 9px; background: var(--accent-soft); color: var(--accent-text); font: 500 12px/18px var(--f-ui); }
+.act { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 6px; max-width: 260px; padding-top: 12px; }
+.act .meta { padding-top: 7px; }
+.ready { display: flex; align-items: center; gap: 6px; min-height: 32px; color: var(--ok); font-size: 13px; }
+.setup-build-hint { user-select: text; }
+.more { display: grid; justify-items: start; gap: 10px; padding: 4px 4px 16px 26px; font-size: 13.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.more ul { display: grid; gap: 6px; padding-left: 18px; } .more h4 { font: 600 13.5px/19px var(--f-ui); color: var(--text); } .more code { user-select: all; }
+.setup-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; width: min(520px, 100%); color: var(--text); } .setup-form .hint { grid-column: 1 / -1; }
+
+.setup-run { display: grid; gap: 10px; padding: 14px 16px; border-radius: 10px; background: var(--accent-soft); }
+.setup-run.done { background: var(--raised); box-shadow: inset 0 0 0 1px var(--ok); } .setup-run.error { background: var(--danger-soft); } .setup-run.cancelled { background: var(--raised); }
+.setup-run.done .bigbar span { background: var(--ok); } .setup-run.error .bigbar span { background: var(--danger); }
+.setup-run summary { cursor: pointer; } .setup-run .log { margin-top: 8px; }
+
+/* Another computer (helpers.js): the switch, the one-time key, the list of helpers */
+.setup-helper { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); font-size: 13.5px; color: var(--text-2); }
+.setup-helper strong { color: var(--text); font-weight: 600; } .setup-card-state { font-size: 12.5px; color: var(--text-3); } .setup-helper [data-helper-note]:empty { display: none; }
+.setup-card-head, .setup-helper-list li { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.setup-dot { font-size: 12px; color: var(--text-3); } .setup-dot.ok { color: var(--ok); }
+.setup-helper-pair { display: grid; gap: 4px; } .setup-helper-pair code { user-select: all; font-size: 14px; }
+.setup-helper-list { list-style: none; display: grid; gap: 10px; } .setup-helper-name { display: grid; overflow-wrap: anywhere; } .setup-helper-actions { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+
+@media (max-width: 759px) {
+  .setup-page { padding: 16px 12px 32px; }
+  .setup .place-head .seg { flex: 1 1 100%; overflow-x: auto; scrollbar-width: none; }
+  .setup-row { grid-template-columns: minmax(0, 1fr); } .act { justify-content: flex-start; max-width: none; padding: 0 0 10px 26px; } .act:has(.ready) { position: absolute; right: 0; padding: 6px 0 0; } .setup-row { position: relative; } .act:empty { display: none; }
+  .setup-row:has(.ready) .who { padding-right: 70px; }
+  .setup-helper-list li { grid-template-columns: 14px minmax(0, 1fr); } .setup-helper-actions { grid-column: 2; justify-content: flex-start; }
+}

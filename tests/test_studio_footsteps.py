@@ -150,10 +150,10 @@ def test_the_page_puts_the_card_under_the_move_on_show_and_plays_through_the_vie
     viewer = (STUDIO / "viewer.js").read_text(encoding="utf-8")
     pane = (STUDIO / "footsteps-pane.js").read_text(encoding="utf-8")
     assert "from './footsteps-pane.js'" in app and "mountFootsteps($('steps'), stepsCtx)" in app
-    assert "showFootsteps();" in app.split("function renderSteps(asset)")[1].split("\n}\n")[0]   # the list is redrawn there
-    assert "onFrame, replay, currentClip }" in viewer and "frameListener?.(time, duration, !!player?.playing)" in viewer
+    assert "showFootsteps();" in app.split("function renderPanel(asset)")[1].split("\n}\n")[0]   # the panel is redrawn there
+    assert "onFrame, replay, currentClip, setActive" in viewer and "frameListener?.(time, duration, !!player?.playing)" in viewer
     assert "onClipChange?.(null)" in viewer                       # the card goes when no move is on show
     assert "/api/footsteps?file=${encodeURIComponent(clip.file)}" in pane and "call('/api/footsteps', saveRequest(" in pane
     assert "nextStepFile(sound(), played)" in pane                # a set goes round in a game's order
     css = (STUDIO / "studio.css").read_text(encoding="utf-8")
-    assert ".steps-track b" in css and ".step.footsteps" in css
+    assert ".steps-track b" in css and ".extra" in css

@@ -94,7 +94,7 @@ def too_new(card: str | None = None) -> str:
     """The sentence for a card newer than this torch was built for."""
     named = f" ({card})" if card else ""
     return (f"Rig's graphics software is older than your graphics card{named}. Set up the "
-            "auto-rig again from Setup & Status to install a newer one.")
+            "auto-rig again from Setup to install a newer one.")
 
 
 def problem(archs: Sequence[str], capability: tuple[int, int] | None,

@@ -136,7 +136,7 @@ class PictureEngine:
 
     id: str                       # what Create, agents and the picture's record call it
     label: str
-    setup_id: str                 # its card on Setup & Status (viewer/backend_catalog.py)
+    setup_id: str                 # its card on Setup (viewer/backend_catalog.py)
     licence_key: str              # its reviewed profile in provenance.LICENSES
     attribution: str | None
     output_rights: str
@@ -212,7 +212,7 @@ class MissingWeights(RuntimeError):
         self.missing = missing
         super().__init__(
             f"{(engine or QWEN).label} is not set up yet. Missing: " + ", ".join(missing)
-            + ". Open Setup & Status to download it."
+            + ". Open Setup to download it."
         )
 
 

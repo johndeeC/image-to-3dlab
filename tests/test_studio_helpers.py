@@ -52,7 +52,7 @@ def told(tmp_path, *, listening: bool = True, helpers=()):
     return answer
 
 
-# --------------------------------------------------------------------------- Setup & Status
+# --------------------------------------------------------------------------- Setup
 @needs_node
 def test_the_card_when_nothing_listens(tmp_path):
     html = _run("console.log(JSON.stringify(m.helperCardHtml(T)))", T=told(tmp_path, listening=False))
@@ -161,7 +161,7 @@ def test_the_choice_falls_back_to_this_machine_when_its_helper_is_gone():
       m.runOnNote(H, 'aaaa'), m.runOnNote(H, 'any'), m.runOnNote(H, 'mac'), m.runOnNote([], 'any'),
     ]))""", H=helpers)
     assert out == ["aaaa", "any", "mac", "mac", "mac", "mac",
-                   "run on Den PC", "run on whichever is free", "run on this machine", "run on this machine"]
+                   "on Den PC", "on whichever is free", "on this machine", "on this machine"]
 
 
 @needs_node
@@ -239,4 +239,4 @@ def test_the_pages_use_the_shared_words_and_the_studios_routes():
     assert "helpers = pairedHelpers(catalog?.helpers)" in app and "lostHelperButtons(run.lostHelper, here)" in app
     assert "[data-lost]" in app
     css = (STUDIO / "setup.css").read_text(encoding="utf-8")
-    assert ".setup-helper-list" in css and ".setup-helper-switch" in css
+    assert ".setup-helper-list" in css and ".setup-helper-pair" in css

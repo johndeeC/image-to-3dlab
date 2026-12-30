@@ -437,7 +437,7 @@ def test_studio_viewer_3d_tools_follow_real_picture_and_empty_mode_switches():
         "../animation/player.js": "export class AnimationPlayer {}",
         "./gizmo.js": "export const AXES = []; export function projectAxes() { return []; }",
         "./bones.js": "export function createBoneDisplay() { return null; }",
-        "./floor.js": "export function createFloor() { return {}; } export function standOnFloor() { return 1; } export function homeView() { return { target: [0, 0, 0], position: [0, 0, 1] }; } export function facingAngle() { return 0; }",
+        "./floor.js": "export function createFloor() { return {}; } export function setFloorGround() {} export function standOnFloor() { return 1; } export function homeView() { return { target: [0, 0, 0], position: [0, 0, 1] }; } export function facingAngle() { return 0; }",
         "./looks.js": "export function applyLook() {} export function meshesOf() { return []; } export function faceLabel(s) { return s; }",
         "./zoom.js": "export function attachZoom(overlay) { overlay.zoomAttached = true; }",
     }
@@ -467,7 +467,7 @@ def test_studio_viewer_3d_tools_follow_real_picture_and_empty_mode_switches():
       globalThis.addEventListener = () => {{}}; globalThis.removeEventListener = () => {{}};
       globalThis.ResizeObserver = class {{ observe() {{}} disconnect() {{}} }};
       globalThis.requestAnimationFrame = () => 0; globalThis.devicePixelRatio = 1;
-      const {{ createStudioViewer, pictureOverlayTop, pictureMaxHeight }} = await import({json.dumps(module_url)});
+      const {{ createStudioViewer }} = await import({json.dumps(module_url)});
       const stage = make(); const viewer = createStudioViewer({{ stage, logoUrl: 'logo.svg' }});
       const tools = stage.children.find((node) => node.className === 'sv-tools');
       const state = () => [tools.hidden, tools.inert];
@@ -475,16 +475,11 @@ def test_studio_viewer_3d_tools_follow_real_picture_and_empty_mode_switches():
       viewer.showImage('picture.png', 'Picture'); const picture = state(); const zoom = stage.children.find((node) => node.className === 'sv-overlay').zoomAttached;
       viewer.load('model-again.glb'); const modelAgain = state();
       viewer.showEmpty('Nothing here'); const empty = state();
-      console.log(JSON.stringify({{ model, picture, modelAgain, empty, zoom,
-        pictureTop: pictureOverlayTop({{ top: 100 }}, {{ bottom: 180 }}),
-        pictureMax: [pictureMaxHeight({{ top: 0, height: 600 }}, {{ bottom: 180 }}, 40, 20),
-          pictureMaxHeight({{ top: 0, height: 100 }}, {{ bottom: 180 }}, 40, 20)] }}));
+      console.log(JSON.stringify({{ model, picture, modelAgain, empty, zoom }}));
     """
     result = subprocess.run([NODE, "--input-type=module", "--eval", program], check=True, capture_output=True, text=True, encoding="utf-8")
     assert json.loads(result.stdout) == {
         "model": [False, False], "picture": [True, True], "modelAgain": [False, False], "empty": [True, True], "zoom": True,
-        "pictureTop": 92,
-        "pictureMax": [316, 0],
     }
 
 
@@ -521,12 +516,14 @@ def test_picture_zoom_clicks_in_at_the_pointer_and_does_not_zoom_after_drag():
     }
 
 
-def test_picture_overlay_leaves_room_for_stage_heading():
-    """Picture mode starts below the absolute title instead of drawing underneath it."""
+def test_a_picture_always_fits_the_view_it_is_shown_in():
+    """The title has its own row, so a picture only has to fit its box: sized by that box (cq
+    units), never by the window, and a pair shares the width."""
     css = (REPO / "viewer" / "studio" / "studio.css").read_text()
-    assert ".stage:has(.sv-picture) .sv-overlay" in css
-    assert "align-items: start; padding: var(--sv-picture-top, 24px) 24px 24px" in css
-    assert "var(--sv-picture-max-height, 78vh)" in css
+    overlay = next(line for line in css.splitlines() if line.startswith(".sv-overlay {"))
+    assert "container-type: size" in overlay
+    assert ".sv-picture img { display: block; max-width: 100cqw; max-height: calc(100cqh - " in css
+    assert ".sv-picture.two img { max-width: calc(50cqw - " in css
 
 
 @pytest.mark.skipif(NODE is None, reason="Node is required to execute browser ES modules")
@@ -601,10 +598,14 @@ def test_initial_library_failure_keeps_controls_hidden_and_retries_in_loader():
 
 
 @pytest.mark.skipif(NODE is None, reason="Node is required to execute browser ES modules")
-def test_library_filters_wrap_before_select_labels_are_clipped():
-    """The filter row's columns have room for their native select arrows and labels."""
-    css = (REPO / "viewer" / "studio" / "studio.css").read_text()
-    assert "grid-template-columns: repeat(auto-fit, minmax(112px, 1fr))" in css
+def test_library_filters_have_a_line_each_so_no_label_is_clipped():
+    """The filters live in a menu: every select sits under its own label at full width."""
+    page = (REPO / "viewer" / "studio.html").read_text()
+    menu = page.split('id="filterMenu"')[1].split("popover")[1]
+    for name in ("stageFilter", "engineFilter", "sortBy"):
+        assert '<label class="field">' in menu and f'<select id="{name}">' in menu, name
+    base = (REPO / "viewer" / "studio" / "base.css").read_text()
+    assert ".field" in base and "select" in base
 
 
 def test_library_load_runner_ignores_stale_success_and_failure():
