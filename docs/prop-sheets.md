@@ -3,7 +3,7 @@
 ![A generated 3x3 sheet of medieval props, and the nine separate game-ready props made from it](images/prop-sheet-one-image-nine-props.jpg)
 
 A **prop sheet** is one image holding a grid of separate props: barrels, crates, a chest.
-Pixal3D turns the whole sheet into 3D in a single run, and the **Props** tab takes it apart
+Pixal3D turns the whole sheet into 3D in a single run, and the **Split** step takes it apart
 into separate, upright, named props, each with game-ready levels of detail.
 
 It is for **props**: things that stand on their own and read from any side. Characters
@@ -38,14 +38,14 @@ The pictures Qwen-Image makes are yours ([Qwen's statement](https://x.com/QwenDe
 
 ## 2. Turn it into 3D
 
-In **Generate 3D**, pick **Pixal3D** and the sheet, and keep the default settings
-(resolution 1024, field of view 20°).
+In the studio, press **Create**, pick **Nine props**, start from **A picture** and give it the
+sheet. Keep the **Best detail · Pixal3D** engine and its default settings (resolution 1024,
+field of view 20°).
 
 ## 3. Split and finish in the studio
 
-In the studio, press **+ Create**, start from the sheet's picture and pick **Nine props**: it
-makes the 3D model and splits it. A sheet that is already split can be split again from the
-Steps panel. Props come out numbered (`prop_01` … `prop_09`, top row first, left to right).
+The same run splits it, once the 3D model is made. A sheet that is already split can be split again from its
+own page, under **Split**. Props come out numbered (`prop_01` … `prop_09`, top row first, left to right).
 From the command line, `scripts/blender_split_props.py` also takes names in that order.
 
 Each prop comes out:
@@ -58,14 +58,13 @@ Each prop comes out:
 - **In two file types**: a plain `.glb` for any engine, and a compressed `.web.glb`
   (WebP textures, compressed mesh, a few hundred KB) for web games. three.js reads it;
   for other engines, check they support `EXT_meshopt_compression` and `EXT_texture_webp`.
-  The `.web.glb` needs gltfpack: one click in **Setup & Status**.
+  The `.web.glb` needs gltfpack: one click in **Setup**.
 
-Click a prop's chip to see it in 3D and download its files.
+Click a prop's picture to see it in 3D and download its files.
 
-**If a prop faces sideways, press Turn 90°.** A box drawn almost exactly corner-on is a
-coin toss between its front and its side; those get a ⚠ on their chip. Turn 90° re-bakes
-just that prop. Click again to turn it again. If a turn fails or you cancel it, the prop
-stays as it was.
+**A prop can come out facing sideways.** A box drawn almost exactly corner-on is a coin toss
+between its front and its side. The studio has no button to turn one prop yet; turn it in your
+game engine.
 
 **Why props need standing up.** The sheet is drawn from a little above, so Pixal3D tips
 each prop back to show its top. The split undoes that, and turns box-like props to

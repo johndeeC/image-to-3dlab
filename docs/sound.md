@@ -9,8 +9,9 @@ Or describe a tune: see [Music](#music-a-tune-from-a-description).
 
 1. Install the engine once: **Setup → MOSS-SoundEffect v2.0**. It tells you what it fetches
    (about 6.4 GB of model files, plus about 0.5 GB of Python packages) and waits for a yes.
-   Nothing else ever downloads it: without it, the Sound sheet says so and points to Setup.
-2. Press **Sound**, beside + Create and Canvas.
+   Nothing else ever downloads it: without it, the Sound page says so and points to Setup.
+2. Press **Sound** in the menu. The tabs at the top are the kinds: Effect, Background loop, Music,
+   Voice and Layers.
 3. **Describe it.** One thing happening, close up. Say what hits what: *"sword striking a
    wooden shield, one hit, dry"*.
 4. **Leave out** what you do not want: music, voices, room echo.
@@ -18,7 +19,7 @@ Or describe a tune: see [Music](#music-a-tune-from-a-description).
    runs a little longer, so it is not cut off; each try shows its real length.
 6. Press **Make 4**. Play each try, look at its wave, and press **Keep** on the good one.
 
-Kept sounds show under **Library → Sounds**; click one to hear it. Tries you do not keep
+Kept sounds show under **Your sounds**, on the same page; press one's play button to hear it. Tries you do not keep
 are cleared when you make the next batch.
 
 On a try, **Make more like this** starts four new tries from the same description and
@@ -28,7 +29,7 @@ settings. Tries you have not kept are cleared, as with any new batch.
 
 Rain, wind, a crowd, an engine: a sound that sits under the game and never ends. A game
 plays a few seconds of it round and round, so the end must run into the start with no click
-and no bump. **What kind? → Background loop** makes one.
+and no bump. The **Background loop** tab makes one.
 
 1. **Describe it**: one sound that goes on and on. *"Rain on a tent"*, *"spaceship engine
    hum"*. Leave out things that happen once, like a door or a shout.
@@ -36,7 +37,7 @@ and no bump. **What kind? → Background loop** makes one.
 3. Press **Make 4**. Each try plays **round and round** until you stop it, so you hear
    it as a game would play it. **Hear the join** plays just the end running into the start,
    two seconds of each.
-4. **Keep** the good one. In the Library it says "Background loop" and plays round too.
+4. **Keep** the good one. In Your sounds it says "Background loop" and plays round too.
 
 **What is different from an effect**
 
@@ -100,7 +101,7 @@ handful of slightly different takes and playing one at random. **Make variations
 that handful from a sound you kept. No model runs, so it takes about a second and works
 without the engine installed.
 
-1. Press **Make variations** on a kept sound (in **Library → Sounds**, or on a try you kept).
+1. Press **Make variations** on a kept sound (under **Your sounds**, or on a try you kept).
 2. **How many**: 2 to 12. The first is always the sound as it is.
 3. **How different**:
 
@@ -154,11 +155,11 @@ unverified.
 ```
 
 `volume_db` is how loud a take is beside the original; `gain_db` is what was really applied
-(that, plus the set's turn-down). In the Library a set is one row; each click plays a
+(that, plus the set's turn-down). Under Your sounds a set is one row; each press plays a
 different take.
 
 Agents and the server can also ask for `"start"` under what changes: each take starts up to
-8 milliseconds earlier or later. It is not on the sheet, to keep the sheet short.
+8 milliseconds earlier or later. It is not on the page, to keep the page short.
 
 ## Layers
 
@@ -167,7 +168,8 @@ a target. Asked for in one go, the engine tends to blur them, or play the hit se
 In our listen test the one-description arrow had 14 separate hits in it; made as two layers
 it has the whoosh and one thud. So: make each part on its own, then stack them.
 
-1. On the Sound sheet, describe the whole sound and press **Build it from layers**. A small
+1. On the **Effect** tab, describe the whole sound and press **Build it from layers** (or open the
+   **Layers** tab). A small
    rule table splits it into two or three descriptions (a lead-in, the hit, a tail), each to
    edit. With no rule for what you typed, you get one layer as typed and add the rest yourself.
 2. Press **Make** on each layer (1 to 4 tries, about a minute a try), play the tries and press
@@ -251,15 +253,15 @@ A walk needs a step sound each time a foot lands. Games do not want that baked i
 sound file: they want to know *when* each foot lands, and play the sound themselves. So the
 studio marks the landings and saves them as a small list of times.
 
-1. Open a character and pick a move (walk, run). Under the steps there is a card:
-   **Footsteps on this move**.
+1. Open a character and pick a move (walk, run). Under the moves there is a part
+   called **Footsteps on this move**.
 2. **Step sound**: a kept sound or a set. A set sounds best: no two steps in a row the same.
 3. **Found in the walk** says what it found, such as "2 steps in each 1 s loop: left, right."
    The timeline has a row a foot. Shaded is foot on the ground; a dot is where a sound plays.
 4. **Play with sound** plays the move with the steps, in the order a game would.
 5. **Save step marks** writes the list beside the move. **On** unticked saves it switched off.
 
-A move where the feet never leave the floor (idle, wave) has no steps, and the card says so.
+A move where the feet never leave the floor (idle, wave) has no steps, and the page says so.
 
 ### How the steps are found
 
@@ -324,9 +326,9 @@ Times are counted from that first frame. If your engine counts from zero instead
 
 ## Voice: a line said out loud
 
-Press **Sound**, then **Voice** under "What kind?".
+Press **Sound**, then the **Voice** tab.
 
-1. **How should it sound?** Two choices, each its own engine and its own card on Setup:
+1. **How should it sound?** Two choices, each its own engine and its own row on Setup:
    - **Clear and quick** reads a line plainly in about a second. English, 28 voices,
      American and British. Pick it for narration and plain talk.
    - **With feeling** can shout, whisper or sound sad. Nine voices, ten languages. Pick it
@@ -443,7 +445,7 @@ it ended at and how far the peaks were pressed.
 
 ## Music: a tune from a description
 
-Press **Sound**, then **Music** under "What kind?".
+Press **Sound**, then the **Music** tab.
 
 1. Install the engine once: **Setup → ACE-Step 1.5**. It tells you what it fetches (10.1 GB
    of model files in four parts, plus about 0.7 GB of Python packages) and waits for a yes.
@@ -464,7 +466,7 @@ Press **Sound**, then **Music** under "What kind?".
 A try made with the planner says what was planned for it: "24 s · 91 beats a minute · C
 major".
 
-Kept music shows under **Library → Sounds** with the rest. Music has no variations: a tune
+Kept music shows under **Your sounds** with the rest. Music has no variations: a tune
 at another pitch is another tune. Make more tries instead.
 
 ### Stereo, and how loud

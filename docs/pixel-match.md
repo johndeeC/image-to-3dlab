@@ -29,8 +29,8 @@ It is part of **Finish** in the studio, on by default:
   point at.
 - **Anything else** (another generator, a model from elsewhere): skipped, with a note
   saying so. There is no saved camera to project through.
-- **Turn it off** by unticking the **Pixel Match** box on the Finish step. Each step in
-  the Steps panel has its own Download GLB, so the model from before Pixel Match is
+- **Turn it off** by unticking the **Pixel Match** box on the Finish step. Each step on
+  the asset's page has its own Download GLB, so the model from before Pixel Match is
   always one click away too.
 
 ## How it works

@@ -14,10 +14,10 @@ pictures as they pass. Use it on a network you trust. Hiding the traffic is a la
 ## Set it up
 
 You need the studio installed on both computers. On the helper, FLUX.2 [klein] must be
-installed from **that computer's own** Setup & Status page. The helper never downloads
+installed from **that computer's own** Setup page. The helper never downloads
 anything by itself.
 
-1. **On the Mac**, open Setup & Status and find **Helper machine**.
+1. **On the Mac**, open Setup and find **Helper machine**, at the bottom.
 2. Switch on **Listen for helpers**. It shows an address, like `http://192.168.1.84:8778`.
 3. Press **Add a helper**. It shows a **one-time key**, once. It stops working after ten
    minutes if nobody types it in.
