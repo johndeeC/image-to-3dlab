@@ -1,0 +1,801 @@
+"""Copy a video: make a 3D model move the way the subject in a video moves.
+
+One engine, Meta **ActionMesh V2**, run on a Mac by the pure-MLX port `vanch007/mlx-actionmesh-v2`
+from an environment of its own (`vendor/actionmesh/.venv` and the clone
+`vendor/actionmesh/mlx-actionmesh-v2`), started as `scripts/actionmesh_generate.py`. This
+module never imports it, and none of its code (or Meta's) is copied into this repository.
+
+What goes in and what comes out:
+
+- A 3D model (a GLB the studio made: one mesh in one piece, no skeleton yet) **standing like the
+  subject in the first frame**, and a video (MP4, MOV or WEBM). The part of the video you pick,
+  1.5 to 10 seconds, is read here at 12 frames a second (`image_to_3dlab/video_frames.py`),
+  each frame's background is cleared with the studio's own remover, and the engine is handed
+  that folder of pictures. It never opens the video and never loads a remover of its own.
+- The same model comes back with a skin of up to 1,024 loose joints and one move, its shape,
+  UVs and pictures untouched. It is **not a normal skeleton**: ready-made moves cannot be
+  played on it, and it has no named bones. Save as (FBX, FBX for Unreal, USDZ) takes it.
+- It lands as a new rigged version of the asset, `output/animate/<name>__rig__<time>/`, the
+  folder shape every rigged model has, so the Library, the 3D view and Save as find it:
+  `<name>_rigged.glb` (the new skin, standing still) and `<name>_<video>.glb` (the move).
+
+**The licence limits what it makes.** ActionMesh V2 is under Meta's FAIR Noncommercial Research
+License, whose clause 1.b.i covers "any outputs or results". So every file made here is
+recorded research-only (`provenance.LICENSES["actionmesh-v2"]`), whatever the model it started
+from, and everything made from it stays so (`provenance.mixed_class`). The words people are
+shown are `provenance.ACTIONMESH_USE_LIMIT`, the same in the studio, the agent tools and the
+command line.
+
+Timing is its author's, on an M3 Max: 100 s for 46 frames, 10.8 GB at its peak. Ours is
+untested until the weights are on disk. Limits refuse and never clip, as everywhere else.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+REPO = Path(__file__).resolve().parents[1]
+if str(REPO) not in sys.path:
+    sys.path.insert(0, str(REPO))
+
+import moves_api
+
+from image_to_3dlab import host, video_copy_glb, video_frames
+from image_to_3dlab.host import venv_python
+from image_to_3dlab.provenance import (
+    ACTIONMESH_USE_LIMIT,
+    LICENSES,
+    MATTE_LICENSES,
+    RESEARCH_ONLY,
+)
+
+Part = moves_api.Part                  # one download: where from, what it does, its size and licence
+
+RUNNER = REPO / "scripts" / "actionmesh_generate.py"
+NAME = "Copy a video"                  # what the studio, the canvas and agents call it
+ENGINE_NAME = "ActionMesh V2"          # named on Setup and in the docs, never on the button
+HINT = "Makes a 3D model move the way the subject in a video moves."
+MODEL_HINT = "The model should be standing like the subject in the first frame of the part you pick."
+FROM_VIDEO_HINT = ("Builds the 3D model from the first frame of the part you pick, so it starts in the "
+                   "right pose, then makes it copy the video.")
+NOT_A_SKELETON = ("It moves by many loose joints, not a skeleton: ready-made moves cannot be played on it. "
+                  "Save as takes it.")
+APPLE_ONLY = "Copy a video runs on Apple Silicon Macs only for now."
+USE_LIMIT = ACTIONMESH_USE_LIMIT
+VIDEO_FOLDER = "videos/uploads"        # in output/: where an uploaded video is kept
+MODEL_SUFFIXES = (".glb",)
+CLIP_LIMIT = 30                        # the longest name a copied move gets from its video
+REPO_ID = "vanch007/ActionMeshV2-MLX-bf16"
+REVISION = "d78e8365820c37c6d9cb513ca1980881477331eb"
+FAIR = "FAIR Noncommercial Research License v1"
+
+# One Hugging Face repository, three things in it, each with its own licence. Only what
+# animating a mesh loads: the repository's `mesh/coupler` (read only to turn poses back into
+# shapes, which nothing here does) and both `gaussians/` folders are never fetched.
+PARTS = (
+    Part("motion", "motion model (ActionMesh V2)", "Copies the movement onto the model.",
+         REPO_ID, REVISION, 3_243_446_826 + 194 + 1_008_889_024 + 44 + 58 + 11_471,
+         FAIR, LICENSES["actionmesh-v2"].license_url, RESEARCH_ONLY,
+         ("config.json", "LICENSE.txt", "motion_diffusion_model/config.json",
+          "motion_diffusion_model/model.safetensors", "mesh/decoupler/config.json",
+          "mesh/decoupler/model.safetensors")),
+    Part("video-reader", "video reader (DINOv2-large)", "Reads each frame of the video.",
+         REPO_ID, REVISION, 608_785_904 + 549 + 436,
+         "Apache-2.0", "https://huggingface.co/facebook/dinov2-large", "commercial-clear",
+         ("dinov2-large/config.json", "dinov2-large/preprocessor_config.json", "dinov2-large/model.safetensors")),
+    Part("shape-reader", "shape reader (TripoSG)", "Reads the model's shape.",
+         REPO_ID, REVISION, 485_361_818 + 525 + 335,
+         "MIT", "https://huggingface.co/VAST-AI/TripoSG", "commercial-clear",
+         ("triposg/model_index.json", "triposg/vae/config.json", "triposg/vae/diffusion_pytorch_model.safetensors")),
+)
+
+
+@dataclass(frozen=True)
+class CopyEngine:
+    """The model that copies a video: where it lives, its limits and its licence."""
+
+    id: str
+    label: str
+    setup_id: str                 # its card on Setup (viewer/backend_catalog.py)
+    licence_key: str              # its reviewed profile in provenance.LICENSES
+    route: str
+    size: str
+    environment: Path             # the folder holding its own .venv and the clone
+    code_repo: str
+    code_commit: str              # the commit the runner was written against
+    code_licence: str
+    upstream_repo: str            # Meta's own code, which the port is a port of
+    upstream_commit: str
+    parts: tuple[Part, ...]
+    fps: float                    # what the video is read at, and the move is saved at
+    min_frames: int               # the engine's own floor: one window
+    window: int                   # frames it works on at a time
+    steps: int                    # passes it makes over each window
+    min_seconds: float
+    max_seconds: float
+    default_seconds: float
+
+    @property
+    def licence(self):
+        return LICENSES[self.licence_key]
+
+    @property
+    def python(self) -> Path:
+        return venv_python(self.environment)
+
+    @property
+    def code(self) -> Path:
+        return self.environment / "mlx-actionmesh-v2"
+
+    @property
+    def package(self) -> Path:
+        return self.code / "mlx_actionmesh_v2"
+
+    @property
+    def repo(self) -> str:
+        return self.parts[0].repo
+
+    @property
+    def revision(self) -> str:
+        return self.parts[0].revision
+
+    @property
+    def max_seed(self) -> int:
+        return 2**31 - 1
+
+
+ACTIONMESH = CopyEngine(
+    id="actionmesh-v2", label="Meta ActionMesh V2 (Apple port)", setup_id="copy-video",
+    licence_key="actionmesh-v2", route="MLX on Metal, through the mlx-actionmesh-v2 port", size="5.35 GB",
+    environment=REPO / "vendor" / "actionmesh",
+    code_repo="https://github.com/vanch007/mlx-actionmesh-v2",
+    code_commit="9008f22840459773b1d81654d6b82e785144a04d",
+    code_licence=f"{FAIR} (the port labels itself MIT; it is a port of Meta's code, whose licence covers "
+                 "derivative works, so we treat it as FAIR)",
+    upstream_repo="https://github.com/facebookresearch/ActionMeshV2",
+    upstream_commit="faa3d3c092b989f65af71afe911b18751c54abd8",
+    parts=PARTS,
+    # Meta's own examples are rendered at 12 frames a second; the engine wants a moderate rate.
+    fps=12.0, min_frames=16, window=16, steps=15,
+    # 1.5 s is 19 frames, clear of the engine's floor of 16. 10 s is 121 frames: about six minutes
+    # on the author's M3 Max by `estimate_seconds`, and as long as we will promise untested.
+    min_seconds=1.5, max_seconds=10.0, default_seconds=4.0,
+)
+
+ENGINES = {engine.id: engine for engine in (ACTIONMESH,)}
+
+
+class MissingEngine(RuntimeError):
+    """Copy a video is not installed. Names what is absent; never fetches it."""
+
+    def __init__(self, missing: list[str], engine: CopyEngine = ACTIONMESH):
+        self.missing = missing
+        super().__init__(f"{NAME} is not set up yet. Missing: " + ", ".join(missing)
+                         + f". Open Setup to download it ({engine.size} in all).")
+
+
+def pick_engine(requested: str | None = None) -> CopyEngine:
+    if requested and requested not in ENGINES:
+        raise ValueError(f"no engine {requested!r}; choose {' or '.join(ENGINES)}")
+    return ENGINES[requested] if requested else ACTIONMESH
+
+
+def supported() -> bool:
+    """Whether this machine can run it: an Apple Silicon Mac, for now."""
+    return host.host_platform() == host.APPLE
+
+
+# ----------------------------------------------------------------------------- what is on disk
+
+def weights_folder(engine: CopyEngine = ACTIONMESH, hub: Path | None = None) -> Path:
+    """Where the weights sit in the Hugging Face cache, at the revision we pinned."""
+    return moves_api.part_folder(engine.parts[0], hub)
+
+
+def code_missing(engine: CopyEngine = ACTIONMESH) -> list[str]:
+    """What is wrong with the clone of the port's code. Empty when it is the one we tested."""
+    if not (engine.package / "pipeline.py").is_file():
+        return ["the code that runs it (mlx-actionmesh-v2)"]
+    if moves_api.clone_commit(engine.code) != engine.code_commit:
+        return ["the code that runs it is not the version we tested"]
+    return []
+
+
+def missing(engine: CopyEngine = ACTIONMESH, hub: Path | None = None) -> list[str]:
+    """What it still needs before it can run, in plain words. Empty when ready. Looks; never downloads."""
+    absent = [] if engine.python.exists() else ["its own Python environment"]
+    absent += code_missing(engine)
+    for part in engine.parts:
+        absent += moves_api.part_missing(part, hub)
+    return absent
+
+
+def check_ready(engine: CopyEngine = ACTIONMESH, hub: Path | None = None) -> None:
+    absent = missing(engine, hub)
+    if absent:
+        raise MissingEngine(absent, engine)
+
+
+def is_installed(engine: CopyEngine = ACTIONMESH, hub: Path | None = None) -> bool:
+    return not missing(engine, hub)
+
+
+# ----------------------------------------------------------------------------- how long it takes
+
+LOAD_SECONDS = 5.0        # the author: 2.5 s to load; a first run reads 5 GB from disk
+SHAPE_SECONDS = 6.0       # ...3.4 s to read the model's shape, 2.4 s to fit the skin
+STEP_SECONDS = 2.07       # ...2,066.7 ms a pass on an M3 Max, and that is nearly all of the run
+CUT_SECONDS = 1.0         # our remover on one frame. Not measured for this job: a guess, said as one
+MEASURED_ON = "an M3 Max"
+
+
+def windows(frames: int, window: int = ACTIONMESH.window) -> int:
+    """How many overlapping stretches the engine works through: the first holds `window` frames,
+    each one after it carries one frame over and adds the rest."""
+    return 1 + max(0, math.ceil((int(frames) - window) / (window - 1)))
+
+
+def estimate_seconds(frames: int, engine: CopyEngine = ACTIONMESH) -> float:
+    """About how long a run of `frames` takes on the Mac it was measured on."""
+    return round(LOAD_SECONDS + SHAPE_SECONDS + CUT_SECONDS * frames
+                 + STEP_SECONDS * engine.steps * windows(frames, engine.window), 1)
+
+
+def estimate_words(seconds: float) -> str:
+    """The estimate as a person reads it, before the run: never promised for their Mac."""
+    minutes = seconds / 60.0
+    about = (f"About {max(1, round(minutes))} minute{'s' if round(minutes) > 1 else ''}" if seconds >= 50
+             else f"About {int(round(seconds, -1)) or 10} seconds")
+    return f"{about} on {MEASURED_ON}. Other Macs take longer, and it uses about 11 GB of memory."
+
+
+# ----------------------------------------------------------------------------- what was asked
+
+def _number(raw: dict[str, Any], key: str, kind: type, what: str) -> Any:
+    value = raw.get(key)
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"{what} must be a number")
+    try:
+        number = kind(value)
+    except (TypeError, ValueError):
+        raise ValueError(f"{what} must be a number") from None
+    if kind is int and isinstance(value, float) and value != number:
+        raise ValueError(f"{what} must be a whole number")
+    if kind is float and not math.isfinite(number):
+        raise ValueError(f"{what} must be a number")
+    return number
+
+
+def _inside(relative: Any) -> str:
+    """A path in output/ as a plan names one: no folders above it, no drive, no backslash."""
+    text = str(relative or "").strip()
+    parts = Path(text).parts
+    if not text or text.startswith(("/", "\\")) or ".." in parts or "\\" in text or ":" in text \
+            or any(part.startswith(".") for part in parts):
+        return ""
+    return text
+
+
+def clean_request(raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
+    """What to copy onto what, checked. Outside the limits is refused with the limit named
+    (ValueError), never quietly pulled inside it. `seconds` stays None when not asked for: the
+    video decides (`fit_part`)."""
+    if not isinstance(raw, dict):
+        raise ValueError("send the model and the video to copy")
+    model, video = _inside(raw.get("model")), _inside(raw.get("video"))
+    if not model or Path(model).suffix.lower() not in MODEL_SUFFIXES:
+        raise ValueError("pick the 3D model to animate: a GLB in your Library")
+    if not video or Path(video).suffix.lower() not in video_frames.VIDEO_SUFFIXES:
+        raise ValueError("pick a video: an MP4, MOV or WEBM")
+    start = _number(raw, "start", float, "the start")
+    start = 0.0 if start is None else start
+    if not 0.0 <= start <= 3600.0:
+        raise ValueError("the start is how many seconds into the video to begin, 0 or more")
+    seconds = _number(raw, "seconds", float, "the length")
+    if seconds is not None and not engine.min_seconds <= seconds <= engine.max_seconds:
+        raise ValueError(f"{NAME} copies from {engine.min_seconds:g} to {engine.max_seconds:g} seconds of a video")
+    seed = _number(raw, "seed", int, "the seed")
+    if seed is None:
+        seed = secrets.randbelow(engine.max_seed + 1)
+    elif not 0 <= seed <= engine.max_seed:
+        raise ValueError(f"the seed must be between 0 and {engine.max_seed}")
+    return {"kind": "copy-video", "engine": engine.id, "model": model, "video": video,
+            "start": round(start, 2), "seconds": None if seconds is None else round(seconds, 1), "seed": seed,
+            "name": " ".join(str(raw.get("name") or "").split())[:60]}
+
+
+def fit_part(request: dict[str, Any], video: dict[str, Any], engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
+    """The part of the video that will be copied, now that the video's own length is known:
+    {start, seconds, frames, estimate_seconds, estimate}. With no length asked for it is the
+    usual one, or what is left of a shorter video. A part that does not fit is refused
+    (`VideoProblem`), saying how long the video is."""
+    start, asked, total = request["start"], request["seconds"], float(video["seconds"])
+    left = math.floor((total - start) * 10 + 1e-6) / 10       # a tenth of a second, never rounded up
+    if left < engine.min_seconds:
+        raise video_frames.VideoProblem(
+            f"The video is {total:.1f} s long, so from {start:g} s there is {max(left, 0):.1f} s left. "
+            f"The shortest part {NAME} takes is {engine.min_seconds:g} s. Pick an earlier start or a longer video.")
+    if asked is not None and asked > left + 1e-6:
+        raise video_frames.VideoProblem(
+            f"The video is {total:.1f} s long, so from {start:g} s there is {left:.1f} s left, and "
+            f"{asked:g} s was asked for. Pick a shorter length or an earlier start.")
+    seconds = asked if asked is not None else min(engine.default_seconds, engine.max_seconds, left)
+    frames = video_frames.frame_count(seconds, engine.fps)
+    if frames < engine.min_frames:      # the limits above already keep this from happening; the engine's floor is said anyway
+        raise video_frames.VideoProblem(f"That part is {frames} pictures long and the engine needs {engine.min_frames}.")
+    took = estimate_seconds(frames, engine)
+    return {"start": start, "seconds": round(seconds, 1), "frames": frames,
+            "estimate_seconds": took, "estimate": estimate_words(took)}
+
+
+def clip_name(video: str, name: str = "") -> str:
+    """What the copied move is called, from the video's file name ("Kangaroo hop.mp4" is
+    "kangaroo-hop"). Dashes only: a name ending in "_b" would read as a second take of a move."""
+    stem = Path(video).stem.split("__")[0]
+    words = re.sub(r"[^a-z0-9]+", "-", (name or stem).lower()).strip("-")[:CLIP_LIMIT].strip("-")
+    return words if words and words != "rigged" else "video"
+
+
+# ----------------------------------------------------------------------------- files in output/
+
+def resolve(output: Path, relative: str, suffixes: tuple[str, ...], what: str) -> Path:
+    """A file a job may read: inside output/, existing, of the right kind."""
+    root = Path(output).resolve()
+    path = (root / _inside(relative)).resolve() if _inside(relative) else root
+    if root not in path.parents or not path.is_file() or path.suffix.lower() not in suffixes:
+        raise ValueError(f"not {what} in output/: {relative}")
+    return path
+
+
+def keep_video_upload(output: Path, name: Any, data: bytes) -> dict[str, Any]:
+    """A video someone picked, kept as `videos/uploads/<name>__<id>.<ending>` once it has passed
+    every check: its size, what the file really is, and that it opens and has pictures in it.
+    One that fails is not kept. Returns {video: its path in output/, ...what `probe` found}."""
+    video_frames.check_upload(name, data)
+    suffix = Path(str(name)).suffix.lower()
+    stem = re.sub(r"[^a-z0-9]+", "-", Path(str(name)).stem.lower()).strip("-")[:40] or "video"
+    relative = f"{VIDEO_FOLDER}/{stem}__{os.urandom(4).hex()}{suffix}"
+    path = Path(output) / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+    try:
+        facts = video_frames.probe(path)
+    except video_frames.VideoProblem:
+        path.unlink(missing_ok=True)
+        raise
+    return {"video": relative, **facts}
+
+
+def plan(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
+    """Everything that can be known before the run, for the form and for agents: the video's
+    facts, the part that will be copied, how long it should take, and the licence words. Reads
+    the files; starts nothing. ValueError (or VideoProblem) says what is wrong."""
+    has_model = isinstance(raw, dict) and bool(raw.get("model"))      # "From a video" has no model yet
+    request = clean_request(raw if has_model or not isinstance(raw, dict) else {**raw, "model": "not-yet.glb"}, engine)
+    video = resolve(output, request["video"], video_frames.VIDEO_SUFFIXES, "a video")
+    if has_model:
+        video_copy_glb.check_model(resolve(output, request["model"], MODEL_SUFFIXES, "a 3D model").read_bytes())
+    facts = video_frames.probe(video)
+    part = fit_part(request, facts, engine)
+    return {"video": {"path": request["video"], **facts}, **part, "fps": engine.fps,
+            "use_limit": USE_LIMIT, "model_hint": MODEL_HINT}
+
+
+# ----------------------------------------------------------------------------- the record
+
+def licence_block(engine: CopyEngine = ACTIONMESH, source: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The licence a copied move carries: the engine's reviewed profile, with the licence of the
+    model it was made from named beside it and its conditions kept. Always research-only."""
+    profile = engine.licence
+    block: dict[str, Any] = {"name": profile.license_name, "url": profile.license_url,
+                             "conditions": list(profile.conditions), "use_limit": USE_LIMIT}
+    theirs = (source or {}).get("license")
+    if isinstance(theirs, dict) and theirs.get("name"):
+        block["name"] = f"{profile.license_name} + {theirs['name']}"
+        block["conditions"] += [term for term in theirs.get("conditions", []) if term not in block["conditions"]]
+        if theirs.get("verified") is False:
+            block["verified"] = False
+    else:
+        block["name"] = f"{profile.license_name} + {theirs or 'the model: licence not checked'}"
+        block["verified"] = False
+        block["conditions"].append("The model it was made from has no licence record: check that one yourself.")
+    return block
+
+
+def parts_used(engine: CopyEngine = ACTIONMESH, remover: str | None = None) -> list[dict[str, Any]]:
+    """Everything a copy ran through, each with its own licence: the three models in the
+    download, the port's code, Meta's code it ports, and the background remover."""
+    used = [{"part": part.label, "does": part.does, "model": part.repo, "revision": part.revision,
+             "licence": part.licence, "licence_url": part.licence_url,
+             "classification": part.classification} for part in engine.parts]
+    used.append({"part": "code", "does": "Runs the models on a Mac.", "model": engine.code_repo,
+                 "revision": engine.code_commit, "licence": engine.code_licence,
+                 "licence_url": engine.licence.license_url, "classification": RESEARCH_ONLY})
+    used.append({"part": "Meta's own code", "does": "What the Mac code is a port of. Not run here.",
+                 "model": engine.upstream_repo, "revision": engine.upstream_commit, "licence": FAIR,
+                 "licence_url": engine.licence.license_url, "classification": RESEARCH_ONLY})
+    if remover:
+        used.append({"part": "background remover", "does": "Clears the background of each frame.",
+                     "model": f"rembg/{remover}", "licence": MATTE_LICENSES.get(remover, "see the remover's card"),
+                     "classification": "commercial-clear"})
+    return used
+
+
+def copy_record(job: Any, facts: dict[str, Any], *, moving: bool, remover: str | None = None) -> dict[str, Any]:
+    """The record beside a file a copy made. It has the shape a rigged model's record has (the
+    Library links it to its model by `input.sha256`), and says research-only at the top."""
+    engine, request, part = job.engine, job.request, job.part
+    record: dict[str, Any] = {
+        "schema_version": 1,
+        "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "tool": job.tool,
+        "input": {"name": Path(request["model"]).name, "path": request["model"], "sha256": job.model_sha,
+                  "source": "generated" if job.source_record else "uploaded"},
+        "video": {"path": request["video"], "sha256": job.video_sha, "start": part["start"],
+                  "seconds": part["seconds"], "frames": part["frames"], "fps": engine.fps,
+                  "its_own": {k: job.video_facts[k] for k in ("width", "height", "fps", "seconds")}},
+        "license": licence_block(engine, job.source_record),
+        "classification": RESEARCH_ONLY,
+        "rig": {"tool": ENGINE_NAME, "kind": "copied-video", "joints": facts["joints"],
+                "note": NOT_A_SKELETON, "license": {"name": engine.licence.license_name,
+                                                    "url": engine.licence.license_url, "model": engine.repo}},
+        "making": {"engine": engine.id, "label": engine.label, "route": engine.route, "repo": engine.repo,
+                   "revision": engine.revision, "code": engine.code_repo, "code_commit": engine.code_commit,
+                   "seed": request["seed"], "steps": engine.steps, "windows": windows(part["frames"], engine.window),
+                   "notes": list(job.notes)},
+        "parts": parts_used(engine, remover),
+        "source_record": job.source_record,
+    }
+    if moving:
+        record["motion"] = {"preset": job.clip, "label": job.clip.replace("-", " "), "made_with": ENGINE_NAME,
+                            "license": {"name": engine.licence.license_name, "url": engine.licence.license_url,
+                                        "classification": RESEARCH_ONLY, "use_limit": USE_LIMIT},
+                            "seconds": facts["seconds"], "frames": facts["frames"], "fps": engine.fps,
+                            "loop": False, "in_place": False}
+    return record
+
+
+# ----------------------------------------------------------------------------- the studio
+
+def not_installed_words(engine: CopyEngine = ACTIONMESH) -> str:
+    return (f"{NAME} is not installed. Setup has it: {engine.size} in all. {USE_LIMIT}")
+
+
+def defaults_payload(engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
+    """What the "Copy a video" form needs to draw itself. `GET /api/copy-video/defaults`."""
+    absent = missing(engine)
+    profile = engine.licence
+    return {
+        "engine": engine.id, "name": NAME, "label": engine.label, "hint": HINT, "model_hint": MODEL_HINT,
+        "from_video_hint": FROM_VIDEO_HINT, "not_a_skeleton": NOT_A_SKELETON,
+        "supported": supported(), "not_here": None if supported() else APPLE_ONLY,
+        "installed": not absent, "missing": absent, "setup_id": engine.setup_id, "download_size": engine.size,
+        "not_installed": not_installed_words(engine),
+        "use_limit": USE_LIMIT,
+        "limits": {"min_seconds": engine.min_seconds, "max_seconds": engine.max_seconds,
+                   "default_seconds": engine.default_seconds, "fps": engine.fps, "min_frames": engine.min_frames,
+                   "upload_mb": video_frames.UPLOAD_LIMIT // (1024 * 1024), "max_seed": engine.max_seed},
+        "kinds": [video_frames.KIND_NAMES[kind] for kind in ("mp4", "mov", "webm")],
+        "accept": ",".join(video_frames.VIDEO_SUFFIXES) + ",video/mp4,video/quicktime,video/webm",
+        "parts": [{"label": part.label, "does": part.does, "gb": part.gb, "licence": part.licence}
+                  for part in engine.parts],
+        "license": {"name": profile.license_name, "url": profile.license_url,
+                    "classification": profile.classification},
+    }
+
+
+# ----------------------------------------------------------------------------- the first frame
+
+FRAME_SIDE = 2048       # the first frame is a 3D engine's picture: kept larger than the frames the copy reads
+
+
+def studio_cutter() -> tuple[Any, str]:
+    """The studio's own background remover, loaded once for a whole video: (cut, its name)."""
+    from image_to_3dlab import matte
+
+    session = matte.new_session()
+    return (lambda picture: matte.cut_out(picture, session)[0]), getattr(session, "model_name", matte.matte_model())
+
+
+def frame_work(output: Path, video: str, start: Any = 0, cut: Any = None):
+    """The tool job behind a Video box and "From a video": the first frame of the part, its
+    background cleared, as a picture in output/images/. A 3D engine builds from it, so the model
+    starts standing as the video does."""
+    import tool_jobs
+
+    source = resolve(output, video, video_frames.VIDEO_SUFFIXES, "a video")
+    begin = _number({"start": start}, "start", float, "the start") or 0.0
+    if not 0.0 <= begin <= 3600.0:
+        raise ValueError("the start is how many seconds into the video to begin, 0 or more")
+
+    def work(job: Any) -> dict[str, Any]:
+        job.emit("Reading the first frame", 20)
+        frame = video_frames.read_frames(source, begin, 0.0, ACTIONMESH.fps, longest=FRAME_SIDE)[0]
+        job.emit("Cutting out the background", 50)
+        cutter = cut or studio_cutter()[0]
+        cleared = video_frames.cut_frames([frame], cutter)
+        video_frames.check_subject(cleared, ACTIONMESH.fps)
+        target = tool_jobs.made_path(output, "images", tool_jobs.stem_of(source), "frame", ".png")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cleared[0].save(target, "PNG")
+        tool_jobs.carry_provenance(output, source, target, "video-frame")
+        return {"picture": tool_jobs.rel(output, target)}
+    return work
+
+
+# ----------------------------------------------------------------------------- the job
+#
+# Copying a video is an Animate job (`autorig_api.ANIMATE_JOBS`), as making a move is: the same
+# one-at-a-time rule as a rig, and the same status, events and cancel (`/api/animate/<id>/...`).
+# `autorig_api` is imported inside these functions: the runner imports this module from the
+# engine's own environment, which has none of the studio's.
+
+JOB_KIND = "copy-video"
+STUDIO_TOOL, AGENT_TOOL = "studio: Copy a video", "agent: copy_video"
+FRAMES_PCT, LOADED_PCT, SAVING_PCT = 15.0, 20.0, 96.0     # how far along the bar is after each stage
+
+
+def build_command(job_dir: Path, model: Path, frames: Path, work: Path, request: dict[str, Any],
+                  engine: CopyEngine = ACTIONMESH, tool: str = STUDIO_TOOL) -> list[str]:
+    """The runner's argument list, as a pure function so a test can read it without a model."""
+    return [str(engine.python), str(RUNNER), "--engine", engine.id, "--model", str(model),
+            "--frames", str(frames), "--out", str(work), "--fps", f"{engine.fps:g}",
+            "--seed", str(request["seed"]), "--tool", tool]
+
+
+def read_event(line: str) -> dict[str, Any] | None:
+    return moves_api.read_event(line)
+
+
+def progress_of(event: dict[str, Any]) -> dict[str, Any] | None:
+    """What a runner event means for the progress card: how far along, and a line to show."""
+    kind = event.get("event")
+    if kind == "loading":
+        return {"phase": "loading", "overall_pct": FRAMES_PCT + 1, "message": "Loading the engine"}
+    if kind == "reading":
+        return {"phase": "reading", "overall_pct": LOADED_PCT, "message": "Reading the model's shape"}
+    if kind == "step":
+        total = max(1, int(event.get("windows") or 1))
+        window = min(total, max(1, int(event.get("window") or 1)))
+        share = (window - 1 + int(event.get("step") or 0) / max(1, int(event.get("total") or 1))) / total
+        return {"phase": "copying", "overall_pct": round(LOADED_PCT + (SAVING_PCT - LOADED_PCT) * min(1.0, share), 1),
+                "message": "Copying the movement" + (f": part {window} of {total}" if total > 1 else "")}
+    if kind == "saving":
+        return {"phase": "saving", "overall_pct": SAVING_PCT, "message": "Fitting the skin and saving"}
+    if kind == "note":
+        return {"phase": "note", "message": str(event.get("note") or "")}
+    if kind == "problem":
+        return {"phase": "problem", "message": str(event.get("error") or "")}
+    return None
+
+
+def _sha(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def create_job(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None, output: Path | None = None,
+               by_agent: bool = False) -> Any:
+    """Check everything that can be checked in seconds (the request, the model, the video and
+    the part of it), then claim the Animate queue. ValueError: refused as asked; RuntimeError: an
+    Animate job is already running. Nothing is started yet, and nothing is written when refused."""
+    import autorig_api
+
+    manager = manager or autorig_api.ANIMATE_JOBS
+    output = Path(output) if output is not None else manager.output_root.parent
+    request = clean_request(raw, engine)
+    model = resolve(output, request["model"], MODEL_SUFFIXES, "a 3D model")
+    video = resolve(output, request["video"], video_frames.VIDEO_SUFFIXES, "a video")
+    data = model.read_bytes()
+    video_copy_glb.check_model(data)
+    facts = video_frames.probe(video)
+    part = fit_part(request, facts, engine)
+    with manager.lock:
+        if manager.busy():
+            raise RuntimeError("an Animate job is already running")
+        stem = autorig_api._slug(model.stem)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        directory, suffix = manager.output_root / f"{stem}__rig__{stamp}", 2
+        while directory.exists():
+            directory = manager.output_root / f"{stem}__rig__{stamp}-{suffix}"
+            suffix += 1
+        (directory / "input").mkdir(parents=True)
+        source = directory / "input" / "source.glb"
+        source.write_bytes(data)
+        clip = clip_name(request["video"], request["name"])
+        result = directory / f"{stem}_{clip}.glb"
+        tool = AGENT_TOOL if by_agent else STUDIO_TOOL
+        work, frames = directory / "steps" / "copy", directory / "input" / "frames"
+        handed, taken = video_copy_glb.without_required(data)
+        prepared = source
+        if taken:
+            prepared = directory / "input" / "prepared.glb"
+            prepared.write_bytes(handed)
+        job = autorig_api.AnimateJob(
+            uuid.uuid4().hex, JOB_KIND, directory, result,
+            [(build_command(directory, prepared, frames, work, request, engine, tool), REPO)],
+            part["estimate_seconds"], {"name": stem, "request": dict(request)})
+        job.request, job.engine, job.part, job.tool, job.clip = request, engine, part, tool, clip
+        job.output, job.video_path, job.video_facts, job.frames_dir, job.work_dir = output, video, facts, frames, work
+        job.rigged = directory / f"{stem}_rigged.glb"
+        job.taken, job.notes, job.made = taken, [], None
+        job.model_sha, job.video_sha = hashlib.sha256(data).hexdigest(), _sha(video)
+        job.source_record = autorig_api.source_record_for(model)
+        return manager._claim(job)
+
+
+def status_payload(job: Any) -> dict[str, Any]:
+    """A copy job's status: the Animate one, plus what was asked and what it made."""
+    return {"status": job.status, "kind": job.kind, "log_tail": "\n".join(job.log_lines)[-4000:],
+            "last_event": job.events[-1] if job.events else None,
+            "model": job.request["model"], "video": job.request["video"], "seed": job.request["seed"],
+            **job.part, "made": job.made, "use_limit": USE_LIMIT}
+
+
+class Cancelled(RuntimeError):
+    """The job was stopped while the frames were being read."""
+
+
+def prepare_frames(job: Any, cut: Any = None) -> str | None:
+    """Stage one, here in the studio: the part of the video as cut-out pictures in the job's own
+    folder, checked. Returns the remover's name. VideoProblem says what is wrong with the video."""
+    engine, part = job.engine, job.part
+    job.emit({"phase": "frames", "overall_pct": 1, "message": "Reading the video"})
+    frames = video_frames.read_frames(job.video_path, part["start"], part["seconds"], engine.fps)
+    remover = None
+    if cut is None:
+        cut, remover = studio_cutter()
+
+    def tell(done: int, total: int) -> None:
+        if job.cancel_requested:
+            raise Cancelled()
+        job.emit({"phase": "frames", "overall_pct": round(1 + (FRAMES_PCT - 1) * done / total, 1),
+                  "message": f"Cutting out frame {done} of {total}"})
+
+    cleared = video_frames.cut_frames(frames, cut, tell)
+    job.notes += video_frames.check_subject(cleared, engine.fps)
+    for note in job.notes:
+        job.append_log(note)
+    video_frames.save_frames(cleared, job.frames_dir)
+    cleared[0].save(job.directory / "input" / "first-frame.png", "PNG")
+    return remover
+
+
+def finish(job: Any, remover: str | None = None) -> dict[str, Any]:
+    """Stage three: what the engine wrote becomes the two files a rigged asset has, each with
+    its record. ValueError when the engine's file is not a model with a skin and a move."""
+    from image_to_3dlab.provenance import set_glb_generator, write_provenance
+
+    made = job.work_dir / "animated.glb"
+    if not made.is_file():
+        raise ValueError("the engine wrote no file")
+    data = video_copy_glb.with_required(made.read_bytes(), job.taken)
+    facts = video_copy_glb.move_facts(data)
+    job.result.write_bytes(data)
+    job.rigged.write_bytes(video_copy_glb.standing_still(data))
+    for file, moving in ((job.rigged, False), (job.result, True)):
+        set_glb_generator(file)
+        write_provenance(file.with_suffix(".provenance.json"),
+                         copy_record(job, facts, moving=moving, remover=remover), output_root=job.output)
+    shutil.rmtree(job.frames_dir, ignore_errors=True)            # 50 to 120 pictures nobody reads again
+    shutil.rmtree(job.work_dir, ignore_errors=True)
+    (job.directory / "input" / "prepared.glb").unlink(missing_ok=True)
+    return facts
+
+
+def run_job(job: Any, manager: Any = None, command: list[str] | None = None, cut: Any = None) -> None:
+    """Drive one copy to its end: the frames, the engine, the two files and their records."""
+    import autorig_api
+
+    from image_to_3dlab import processes
+
+    manager = manager or autorig_api.ANIMATE_JOBS
+    problem = None
+
+    def fail(message: str, **extra: Any) -> None:
+        job.status = "error"
+        job.emit({"phase": "error", "message": message, **extra})
+        autorig_api.write_history(job, manager, message)
+
+    try:
+        job.status = "running"
+        job.emit({"phase": "queued", "overall_pct": 0, "message": f"Starting {NAME}"})
+        if command is None:
+            check_ready(job.engine)
+            command = job.commands[0][0]
+        remover = prepare_frames(job, cut)
+        job.process = subprocess.Popen(
+            command, cwd=str(REPO), env=processes.child_env(HF_HUB_OFFLINE="1"), stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT, bufsize=1, **processes.TEXT_PIPE, **processes.group_popen_kwargs())
+        job.directory.joinpath("pid").write_text(processes.pid_record(job.process.pid), encoding="utf-8")
+        assert job.process.stdout is not None
+        for raw in job.process.stdout:
+            line = raw.rstrip("\n")
+            if not line.strip():
+                continue
+            event = read_event(line)
+            if event is None:
+                job.append_log(line)
+                continue
+            if event["event"] == "problem":
+                problem = str(event.get("error") or "")
+                job.append_log(problem)
+            shown = progress_of(event)
+            if shown:
+                job.emit(shown)
+        code = job.process.wait()
+        if job.cancel_requested:
+            raise Cancelled()
+        if code != 0:
+            reason = problem or next((line for line in reversed(job.log_lines) if line.strip()), None) \
+                or f"the engine stopped with code {code}"
+            fail(reason, log_tail="\n".join(job.log_lines)[-6000:])
+            return
+        facts = finish(job, remover)
+        relative = job.result.relative_to(job.output).as_posix()
+        job.made = {"path": relative, "rigged": job.rigged.relative_to(job.output).as_posix(), "clip": job.clip,
+                    "seconds": facts["seconds"], "frames": facts["frames"], "joints": facts["joints"]}
+        # the done event goes out before the status flips: whoever polls the status reads the last event
+        job.emit({"phase": "done", "overall_pct": 100, "kind": job.kind, "humanoid": False,
+                  "message": f"Copied. It is in the Library as a new version, playing “{job.clip}”.",
+                  "path": relative, "rigged": job.made["rigged"], "clip": job.clip,
+                  "result_url": autorig_api.served_url(job.result), "size_bytes": job.result.stat().st_size,
+                  "use_limit": USE_LIMIT, **({"note": " ".join(job.notes)} if job.notes else {})})
+        job.status = "done"
+    except Cancelled:
+        job.status = "cancelled"
+        job.emit({"phase": "error", "message": "Cancelled"})
+    except MissingEngine as exc:
+        job.status = "error"
+        job.emit({"phase": "error", "message": str(exc), "needs_setup": True, "setup_id": job.engine.setup_id})
+    except (video_frames.VideoProblem, ValueError) as exc:
+        fail(str(exc))
+    except Exception as exc:
+        fail(f"{type(exc).__name__}: {exc}")
+    finally:
+        job.directory.joinpath("pid").unlink(missing_ok=True)
+        if job.process is not None and job.process.poll() is None:
+            try:
+                processes.terminate_group(job.process.pid)
+                job.process.wait(timeout=30)
+            except Exception as cleanup_exc:
+                job.append_log(f"cleanup warning: {cleanup_exc}")
+        if job.status != "done":
+            # a run that made nothing leaves no half-made version in the Library; its log stays in the history
+            shutil.rmtree(job.directory, ignore_errors=True)
+        manager.finish(job)
+
+
+def start(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None, output: Path | None = None,
+          by_agent: bool = False) -> Any:
+    """Check the request, then copy in the background. ValueError: refused as asked;
+    RuntimeError: an Animate job is already running."""
+    job = create_job(raw, engine, manager=manager, output=output, by_agent=by_agent)
+    threading.Thread(target=run_job, args=(job, manager), daemon=True, name=f"copy-video-{job.id[:8]}").start()
+    return job
+
+
+def started_payload(job: Any) -> dict[str, Any]:
+    """What the caller is told when a copy starts: where to follow it, the part, the estimate
+    and the licence words, before a minute of work is done."""
+    return {"job_id": job.id, "kind": job.kind, "engine": job.engine.id, "seed": job.request["seed"], **job.part,
+            "use_limit": USE_LIMIT, "events_url": f"/api/animate/{job.id}/events",
+            "status_url": f"/api/animate/{job.id}/status"}

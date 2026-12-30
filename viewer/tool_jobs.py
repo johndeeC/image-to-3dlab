@@ -42,7 +42,7 @@ MAX_PARTS = 24
 
 # What each tool is called on screen and in its folder name.
 LABELS = {"cutout": "Cut out background", "remesh": "Quad remesh", "unwrap": "UV unwrap",
-          "export": "Save as", "combine": "Put together", "mirror": "Mirror"}
+          "export": "Save as", "combine": "Put together", "mirror": "Mirror", "frame": "First frame"}
 
 
 class ToolJob:

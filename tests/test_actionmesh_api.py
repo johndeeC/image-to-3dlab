@@ -1,0 +1,396 @@
+"""viewer/actionmesh_api.py: Copy a video. The limits, the early refusals, the estimate, the job
+and the record, with a stand-in for the engine (tests/copy_video_stand_in.py): no weights."""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(REPO), str(REPO / "viewer")]
+
+import actionmesh_api as api
+import autorig_api
+import copy_video_stand_in
+from glb_fixtures import copied_video_glb, plain_model_glb
+from video_fixtures import blob_video, bright_cut
+
+from image_to_3dlab import provenance, video_frames
+from image_to_3dlab.glb_turn import parse_glb
+
+ENGINE = api.ACTIONMESH
+
+
+def studio_in(tmp_path, *, model=None, seconds=3.0, record=True, **video):
+    """An output folder with one finished model (and its licence record) and one uploaded video."""
+    output = tmp_path / "output"
+    finished = output / "finish" / "knight__finish__20261230-100000"
+    finished.mkdir(parents=True)
+    glb = finished / "knight_20k.glb"
+    glb.write_bytes(model if model is not None else plain_model_glb(required=("EXT_texture_webp",)))
+    if record:
+        glb.with_suffix(".provenance.json").write_text(json.dumps({
+            "license": {"name": "MIT (Pixal3D)", "conditions": ["Pixal3D code and flow weights are MIT licensed."]},
+            "output": {"classification": "commercial-clear"}}))
+    (output / api.VIDEO_FOLDER).mkdir(parents=True)
+    blob_video(output / api.VIDEO_FOLDER / "Kangaroo hop__1a2b3c4d.mp4", seconds=seconds, **video)
+    manager = autorig_api.AnimateJobManager(output / "animate", activity_root=output)
+    ask = {"model": "finish/knight__finish__20261230-100000/knight_20k.glb",
+           "video": f"{api.VIDEO_FOLDER}/Kangaroo hop__1a2b3c4d.mp4"}
+    return output, manager, ask
+
+
+# ----------------------------------------------------------------------------- the engine
+
+def test_the_engine_is_pinned_and_named_by_what_it_does():
+    assert api.NAME == "Copy a video" and api.ENGINE_NAME == "ActionMesh V2"
+    assert ENGINE.setup_id == "copy-video" and ENGINE.licence_key == "actionmesh-v2"
+    assert ENGINE.licence.classification == "research-only"
+    assert ENGINE.environment == REPO / "vendor" / "actionmesh" and ENGINE.python.parts[-3:-1] != ()
+    assert ENGINE.code == REPO / "vendor" / "actionmesh" / "mlx-actionmesh-v2"
+    assert len(ENGINE.code_commit) == 40 and len(ENGINE.upstream_commit) == 40 and len(ENGINE.revision) == 40
+    assert "MLX on Metal" in ENGINE.route
+    assert (ENGINE.fps, ENGINE.min_frames, ENGINE.window, ENGINE.steps) == (12.0, 16, 16, 15)
+    assert (ENGINE.min_seconds, ENGINE.max_seconds, ENGINE.default_seconds) == (1.5, 10.0, 4.0)
+    assert video_frames.frame_count(ENGINE.min_seconds, ENGINE.fps) >= ENGINE.min_frames
+
+
+def test_only_what_animating_a_mesh_loads_is_listed_and_the_size_adds_up():
+    needs = [name for part in ENGINE.parts for name in part.needs]
+    assert len(needs) == len(set(needs)) == 12
+    assert not any("gaussians" in name or "coupler/" in name.replace("decoupler/", "") for name in needs)
+    total = sum(part.size for part in ENGINE.parts)
+    assert total == 5_346_497_184 and ENGINE.size == f"{total / 1e9:.2f} GB"
+    assert [part.classification for part in ENGINE.parts] == ["research-only", "commercial-clear", "commercial-clear"]
+    assert {part.repo for part in ENGINE.parts} == {"vanch007/ActionMeshV2-MLX-bf16"}
+    assert all(part.repo in ENGINE.licence.models for part in ENGINE.parts) and not any(p.gated for p in ENGINE.parts)
+
+
+def test_missing_says_what_is_absent_and_downloads_nothing(tmp_path, monkeypatch):
+    engine = dataclasses.replace(ENGINE, environment=tmp_path / "none")
+    absent = api.missing(engine, hub=tmp_path / "hub")
+    assert absent[0] == "its own Python environment" and "the code that runs it (mlx-actionmesh-v2)" in absent
+    assert "the motion model (ActionMesh V2) (4.25 GB)" in absent and len(absent) == 5
+    with pytest.raises(api.MissingEngine, match=r"Copy a video is not set up yet.*Open Setup to download it \(5.35 GB"):
+        api.check_ready(engine, hub=tmp_path / "hub")
+    folder = api.weights_folder(engine, tmp_path / "hub")
+    assert folder.parts[-3:] == ("models--vanch007--ActionMeshV2-MLX-bf16", "snapshots", ENGINE.revision)
+    (engine.package).mkdir(parents=True)
+    (engine.package / "pipeline.py").write_text("")
+    assert api.code_missing(engine) == ["the code that runs it is not the version we tested"]
+    (engine.code / ".git").mkdir()
+    (engine.code / ".git" / "HEAD").write_text(ENGINE.code_commit)
+    assert api.code_missing(engine) == []
+
+
+# ----------------------------------------------------------------------------- limits and words
+
+def test_a_request_outside_the_limits_is_refused_never_clipped():
+    ask = {"model": "finish/a/b.glb", "video": "videos/uploads/a.mp4"}
+    clean = api.clean_request({**ask, "start": "1.5", "seconds": 4, "seed": 7})
+    assert (clean["start"], clean["seconds"], clean["seed"]) == (1.5, 4.0, 7)
+    assert api.clean_request(ask)["seconds"] is None and 0 <= api.clean_request(ask)["seed"] <= ENGINE.max_seed
+    for bad, words in (({"seconds": 1.4}, "copies from 1.5 to 10 seconds"), ({"seconds": 10.1}, "copies from 1.5 to 10"),
+                       ({"seconds": "long"}, "the length must be a number"), ({"start": -1}, "the start is how many"),
+                       ({"seed": -1}, "the seed must be between"), ({"seed": 1.5}, "whole number"),
+                       ({"seconds": True}, "must be a number"), ({"seconds": float("nan")}, "must be a number"),
+                       ({"model": "../x.glb"}, "pick the 3D model"), ({"model": "a.fbx"}, "pick the 3D model"),
+                       ({"model": ""}, "pick the 3D model"), ({"video": "/etc/passwd"}, "pick a video"),
+                       ({"video": "a.gif"}, "pick a video"), ({"video": ".hidden/a.mp4"}, "pick a video"),
+                       ({"video": "a\\b.mp4"}, "pick a video")):
+        with pytest.raises(ValueError, match=words):
+            api.clean_request({**ask, **bad})
+    with pytest.raises(ValueError, match="send the model and the video"):
+        api.clean_request("a string")
+
+
+def test_the_part_follows_the_video_and_a_part_that_does_not_fit_says_how_long_the_video_is():
+    ask = api.clean_request({"model": "a.glb", "video": "a.mp4"})
+    long, short, tiny = {"seconds": 30.0}, {"seconds": 2.34}, {"seconds": 1.2}
+    assert api.fit_part(ask, long)["seconds"] == 4.0 and api.fit_part(ask, long)["frames"] == 49
+    assert api.fit_part(ask, short)["seconds"] == 2.3           # what is there, never rounded up past the end
+    with pytest.raises(video_frames.VideoProblem, match=r"The video is 1\.2 s long, so from 0 s there is 1\.2 s left. "
+                                                         r"The shortest part Copy a video takes is 1\.5 s"):
+        api.fit_part(ask, tiny)
+    asked = api.clean_request({"model": "a.glb", "video": "a.mp4", "start": 1, "seconds": 3})
+    with pytest.raises(video_frames.VideoProblem, match=r"from 1 s there is 1\.3 s left"):
+        api.fit_part(asked, short)
+    with pytest.raises(video_frames.VideoProblem, match=r"there is 2\.0 s left, and 3 s was asked for"):
+        api.fit_part(asked, {"seconds": 3.0})
+    assert api.fit_part(asked, {"seconds": 4.0}) == {
+        "start": 1.0, "seconds": 3.0, "frames": 37, "estimate_seconds": api.estimate_seconds(37),
+        "estimate": api.estimate_words(api.estimate_seconds(37))}
+
+
+def test_the_estimate_comes_from_the_author_s_timing_and_says_whose_mac():
+    assert [api.windows(n) for n in (16, 17, 31, 32, 46, 121)] == [1, 2, 2, 3, 3, 8]
+    # the author's run: 46 frames, 3 stretches of 15 passes, 100 s in all
+    assert 93 <= api.STEP_SECONDS * ENGINE.steps * api.windows(46) <= 94
+    assert 140 <= api.estimate_seconds(46) <= 160                  # ...plus loading, the shape and our cut-out
+    assert api.estimate_words(150) == ("About 2 minutes on an M3 Max. Other Macs take longer, and it uses "
+                                       "about 11 GB of memory.")
+    assert api.estimate_words(65).startswith("About 1 minute on") and api.estimate_words(40).startswith("About 40 seconds")
+    assert api.estimate_seconds(121) < 7 * 60                      # the longest part: about six minutes there
+
+
+def test_a_copied_move_is_named_from_its_video_with_dashes_only():
+    assert api.clip_name("videos/uploads/Kangaroo hop__1a2b3c4d.mp4") == "kangaroo-hop"
+    assert api.clip_name("videos/uploads/take_b__1a2b3c4d.mov") == "take-b"     # never "_b": that reads as a second take
+    assert api.clip_name("videos/uploads/__x.mp4") == "video" and api.clip_name("v/rigged.mp4") == "video"
+    assert api.clip_name("v/a.mp4", "My Dance!") == "my-dance" and len(api.clip_name("v/" + "x" * 80 + ".mp4")) == 30
+
+
+def test_the_form_is_told_the_words_the_limits_and_the_licence(monkeypatch):
+    monkeypatch.setattr(api, "missing", lambda engine=ENGINE, hub=None: ["the motion model (ActionMesh V2) (4.25 GB)"])
+    monkeypatch.setattr(api, "supported", lambda: False)
+    told = api.defaults_payload()
+    assert told["name"] == "Copy a video" and told["installed"] is False and told["setup_id"] == "copy-video"
+    assert told["hint"] == "Makes a 3D model move the way the subject in a video moves."
+    assert told["model_hint"] == "The model should be standing like the subject in the first frame of the part you pick."
+    assert told["use_limit"] == provenance.ACTIONMESH_USE_LIMIT and told["use_limit"] in told["not_installed"]
+    assert told["not_here"] == "Copy a video runs on Apple Silicon Macs only for now." and told["supported"] is False
+    assert told["limits"] == {"min_seconds": 1.5, "max_seconds": 10.0, "default_seconds": 4.0, "fps": 12.0,
+                              "min_frames": 16, "upload_mb": 200, "max_seed": 2**31 - 1}
+    assert told["kinds"] == ["MP4", "MOV", "WEBM"] and ".webm" in told["accept"]
+    assert told["license"]["classification"] == "research-only" and "5.35 GB" in told["not_installed"]
+    assert "ready-made moves cannot be played on it" in told["not_a_skeleton"]
+    for words in (told["hint"], told["model_hint"], told["from_video_hint"], told["not_a_skeleton"], told["use_limit"]):
+        assert "ActionMesh" not in words and "MLX" not in words and "skinn" not in words      # the user's words, not ours
+
+
+# ----------------------------------------------------------------------------- uploads and the plan
+
+def test_an_uploaded_video_is_kept_only_once_it_has_passed_every_check(tmp_path):
+    output = tmp_path / "output"
+    video = blob_video(tmp_path / "Hop Hop.mp4", seconds=2).read_bytes()
+    kept = api.keep_video_upload(output, "Hop Hop.mp4", video)
+    assert kept["video"].startswith("videos/uploads/hop-hop__") and kept["video"].endswith(".mp4")
+    assert kept["seconds"] == 2.0 and kept["frames"] == 49 and (output / kept["video"]).read_bytes() == video
+    with pytest.raises(video_frames.VideoProblem, match="not a video we can read"):
+        api.keep_video_upload(output, "x.mp4", b"\x89PNG\r\n\x1a\n" + b"\0" * 64)
+    with pytest.raises(video_frames.VideoProblem):                       # it says MP4 and starts like one, but will not open
+        api.keep_video_upload(output, "broken.mp4", b"\x00\x00\x00\x18ftypmp42" + b"\0" * 300)
+    assert len(list((output / "videos" / "uploads").iterdir())) == 1     # the two refused ones were not kept
+
+
+def test_the_plan_says_everything_before_the_run(tmp_path):
+    output, _, ask = studio_in(tmp_path, seconds=3.0)
+    told = api.plan(output, {**ask, "start": 0.5})
+    assert told["video"]["seconds"] == 3.0 and told["start"] == 0.5 and told["seconds"] == 2.5 and told["frames"] == 31
+    assert told["estimate"].startswith("About ") and told["use_limit"] == provenance.ACTIONMESH_USE_LIMIT
+    assert api.plan(output, {"video": ask["video"]})["seconds"] == 3.0            # "From a video": no model yet
+    with pytest.raises(ValueError, match="not a video in output/"):
+        api.plan(output, {**ask, "video": "videos/uploads/gone.mp4"})
+    with pytest.raises(ValueError, match="not a 3D model in output/"):
+        api.plan(output, {**ask, "model": "finish/gone.glb"})
+
+
+def test_the_first_frame_becomes_a_cut_out_picture_with_a_record(tmp_path):
+    import tool_jobs
+
+    output, _, ask = studio_in(tmp_path)
+    job = tool_jobs.ToolJob("frame")
+    made = api.frame_work(output, ask["video"], 0.5, cut=bright_cut)(job)
+    picture = output / made["picture"]
+    assert made["picture"].startswith("images/kangaroo-hop__frame__") and picture.suffix == ".png"
+    from PIL import Image
+    with Image.open(picture) as opened:
+        assert opened.mode == "RGBA" and opened.size == (160, 120)
+        assert 0.05 < video_frames.subject_facts(opened)["cover"] < 0.3
+    record = json.loads(picture.with_suffix(".provenance.json").read_text())
+    assert record["operation"] == "video-frame" and record["input"]["path"] == ask["video"]
+    with pytest.raises(ValueError, match="not a video in output/"):
+        api.frame_work(output, "videos/uploads/none.mp4")
+    with pytest.raises(ValueError, match="the start is"):
+        api.frame_work(output, ask["video"], -2)
+    empty, _, ask2 = studio_in(tmp_path / "b", empty_at=0.0)
+    with pytest.raises(video_frames.VideoProblem, match="No subject was found"):
+        api.frame_work(empty, ask2["video"], 0, cut=bright_cut)(tool_jobs.ToolJob("frame"))
+
+
+# ----------------------------------------------------------------------------- the job
+
+def test_the_command_hands_the_runner_folders_never_a_video(tmp_path):
+    request = api.clean_request({"model": "a.glb", "video": "v.mp4", "seed": 9})
+    command = api.build_command(tmp_path, tmp_path / "in.glb", tmp_path / "frames", tmp_path / "work", request)
+    assert command[:2] == [str(ENGINE.python), str(REPO / "scripts" / "actionmesh_generate.py")]
+    assert command[2:] == ["--engine", "actionmesh-v2", "--model", str(tmp_path / "in.glb"),
+                           "--frames", str(tmp_path / "frames"), "--out", str(tmp_path / "work"), "--fps", "12",
+                           "--seed", "9", "--tool", "studio: Copy a video"]
+    assert not any(part.endswith((".mp4", ".mov", ".webm")) for part in command)
+
+
+def test_runner_lines_become_progress_in_plain_words():
+    seen = [api.progress_of(event) for event in (
+        {"event": "loading"}, {"event": "reading"}, {"event": "step", "window": 1, "windows": 3, "step": 15, "total": 15},
+        {"event": "step", "window": 3, "windows": 3, "step": 15, "total": 15}, {"event": "saving"})]
+    assert [s["message"] for s in seen] == ["Loading the engine", "Reading the model's shape",
+                                             "Copying the movement: part 1 of 3", "Copying the movement: part 3 of 3",
+                                             "Fitting the skin and saving"]
+    percents = [s["overall_pct"] for s in seen]
+    assert percents == sorted(percents) and percents[0] > api.FRAMES_PCT and percents[-1] == api.SAVING_PCT < 100
+    assert api.progress_of({"event": "step", "window": 1, "windows": 1, "step": 3, "total": 15})["message"] == "Copying the movement"
+    assert api.progress_of({"event": "problem", "error": "no"}) == {"phase": "problem", "message": "no"}
+    assert api.progress_of({"event": "done"}) is None and api.read_event("chatter") is None
+
+
+def test_a_bad_model_or_video_is_refused_before_anything_is_written_or_claimed(tmp_path):
+    moving = copied_video_glb(tmp_path / "m.glb", joints=8, frames=16)["path"].read_bytes()
+    output, manager, ask = studio_in(tmp_path / "a", model=moving)
+    with pytest.raises(ValueError, match="already has a skeleton or a move"):
+        api.create_job(ask, manager=manager)
+    output, manager, ask = studio_in(tmp_path / "b", seconds=1.0)
+    with pytest.raises(video_frames.VideoProblem, match="The shortest part Copy a video takes is 1.5 s"):
+        api.create_job(ask, manager=manager)
+    with pytest.raises(ValueError, match="copies from 1.5 to 10"):
+        api.create_job({**ask, "seconds": 60}, manager=manager)
+    assert not manager.busy() and not (output / "animate").exists()
+
+
+def run(tmp_path, monkeypatch, *extra, raw=None, **studio):
+    copy_video_stand_in.install(monkeypatch, *extra)
+    output, manager, ask = studio_in(tmp_path, **studio)
+    job = api.create_job({**ask, "seed": 5, **(raw or {})}, manager=manager)
+    api.run_job(job, manager)
+    return output, manager, job
+
+
+def test_a_copy_lands_as_a_new_rigged_version_with_its_move_and_both_records(tmp_path, monkeypatch):
+    output, manager, job = run(tmp_path, monkeypatch, raw={"seconds": 2})
+    assert job.status == "done" and not manager.busy(), job.events[-1]
+    phases = [event["phase"] for event in job.events]
+    assert phases[0] == "queued" and phases[-1] == "done" and "frames" in phases and "copying" in phases
+    assert [e["message"] for e in job.events if e["phase"] == "frames"][-1] == "Cutting out frame 25 of 25"
+    percents = [e["overall_pct"] for e in job.events if "overall_pct" in e]
+    assert percents == sorted(percents) and percents[-1] == 100
+    done = job.events[-1]
+    run_dir = job.directory
+    assert run_dir.parent == output / "animate" and autorig_api.RUN_DIRECTORY.fullmatch(run_dir.name)
+    assert done["path"] == f"animate/{run_dir.name}/knight_20k_kangaroo-hop.glb" and done["clip"] == "kangaroo-hop"
+    assert done["rigged"] == f"animate/{run_dir.name}/knight_20k_rigged.glb"
+    assert done["use_limit"] == provenance.ACTIONMESH_USE_LIMIT and done["kind"] == "copy-video"
+    assert "new version" in done["message"] and done["humanoid"] is False
+    moving, still = output / done["path"], output / done["rigged"]
+    document, _ = parse_glb(moving.read_bytes())
+    # what was taken out for the engine is back, and the file says who made it
+    assert document["extensionsRequired"] == ["EXT_texture_webp"] and "AssetFurnace" in document["asset"]["generator"]
+    assert len(document["animations"]) == 1 and "animations" not in parse_glb(still.read_bytes())[0]
+    # the folder holds what a rigged asset's folder holds, and nothing left over from the run
+    assert (run_dir / "input" / "source.glb").is_file() and (run_dir / "input" / "first-frame.png").is_file()
+    assert not (run_dir / "input" / "frames").exists() and not (run_dir / "input" / "prepared.glb").exists()
+    assert not (run_dir / "steps" / "copy").exists() and not (run_dir / "pid").exists()
+    for file, has_move in ((moving, True), (still, False)):
+        record = json.loads(file.with_suffix(".provenance.json").read_text())
+        assert record["classification"] == "research-only" and provenance.record_use_limit(record) == api.USE_LIMIT
+        assert record["license"]["name"] == "FAIR Noncommercial Research License v1 (Meta) + MIT (Pixal3D)"
+        assert provenance.ACTIONMESH_OUTPUT_LIMIT in record["license"]["conditions"]
+        assert "Pixal3D code and flow weights are MIT licensed." in record["license"]["conditions"]
+        assert record["license"].get("verified") is not False
+        assert record["input"]["sha256"] == provenance.sha256_file(run_dir / "input" / "source.glb")
+        assert record["input"]["path"].startswith("finish/") and record["video"]["path"].startswith("videos/uploads/")
+        assert record["video"]["seconds"] == 2.0 and record["video"]["frames"] == 25 and record["video"]["fps"] == 12.0
+        assert record["rig"]["tool"] == "ActionMesh V2" and record["rig"]["kind"] == "copied-video" and record["rig"]["joints"] == 9
+        assert record["making"]["seed"] == 5 and record["making"]["code_commit"] == ENGINE.code_commit
+        assert [p["part"] for p in record["parts"]][:3] == [p.label for p in ENGINE.parts]
+        assert record["parts"][-1]["part"] == "background remover" and record["tool"] == "studio: Copy a video"
+        assert record["source_record"]["output"]["classification"] == "commercial-clear"
+        assert ("motion" in record) is has_move
+        assert str(tmp_path) not in json.dumps(record)                      # files are named from the output folder
+    motion = json.loads(moving.with_suffix(".provenance.json").read_text())["motion"]
+    assert motion["preset"] == "kangaroo-hop" and motion["seconds"] == 2.0 and motion["frames"] == 25
+    told = api.status_payload(job)
+    assert told["status"] == "done" and told["made"]["path"] == done["path"] and told["use_limit"] == api.USE_LIMIT
+    assert "library chatter" in told["log_tail"] and '"event"' not in told["log_tail"]
+    started = api.started_payload(job)
+    assert started["estimate"].startswith("About ") and started["use_limit"] == api.USE_LIMIT and started["frames"] == 25
+
+
+def test_the_library_lists_it_as_a_new_animated_version_of_the_same_asset(tmp_path, monkeypatch):
+    import assets_api
+
+    output, _, job = run(tmp_path, monkeypatch, raw={"seconds": 2})
+    assets = assets_api.list_assets(output)
+    assert len(assets) == 1
+    asset = assets[0]
+    assert asset["stage"] == "animated" and asset["finished"].endswith("knight_20k.glb")
+    assert asset["rigged"].endswith("knight_20k_rigged.glb")
+    assert asset["clips"] == [{"name": "kangaroo-hop", "file": job.made["path"]}]
+    assert asset["fits_moves"] is False                                      # ready-made moves are not offered on it
+
+
+def test_a_model_with_no_record_is_still_research_only_and_says_its_own_part_is_unchecked(tmp_path, monkeypatch):
+    output, _, job = run(tmp_path, monkeypatch, record=False, raw={"seconds": 2})
+    record = json.loads((output / job.made["path"]).with_suffix(".provenance.json").read_text())
+    assert record["classification"] == "research-only" and record["license"]["verified"] is False
+    assert record["license"]["name"].endswith("+ the model: licence not checked") and record["input"]["source"] == "uploaded"
+
+
+def test_saving_the_copy_as_another_file_type_keeps_it_research_only(tmp_path, monkeypatch):
+    import tool_jobs
+
+    output, _, job = run(tmp_path, monkeypatch, raw={"seconds": 2})
+    saved = output / "exports" / "knight.fbx"
+    saved.parent.mkdir(parents=True)
+    saved.write_bytes(b"fbx")
+    record = json.loads(tool_jobs.carry_provenance(output, output / job.made["path"], saved, "export").read_text())
+    assert record["output"]["classification"] == "research-only"
+    assert provenance.record_use_limit(record) == api.USE_LIMIT
+
+
+def test_a_video_the_engine_could_not_follow_ends_the_job_in_words_and_leaves_no_version(tmp_path, monkeypatch):
+    output, manager, job = run(tmp_path, monkeypatch, leaves_at=1.0, raw={"seconds": 2})
+    assert job.status == "error" and not manager.busy() and job.process is None
+    assert "leaves the picture 1." in job.events[-1]["message"]
+    assert not job.directory.exists()
+    history = [json.loads(line) for line in (output / ".activity.jsonl").read_text().splitlines()]
+    assert history[-1]["result"] == "error" and "leaves the picture" in history[-1]["note"]
+
+
+def test_a_run_the_engine_gave_up_on_ends_with_its_own_reason(tmp_path, monkeypatch):
+    _, manager, job = run(tmp_path, monkeypatch, "--fail", "It could not copy that video onto that model: boom",
+                          raw={"seconds": 2})
+    assert job.status == "error" and job.events[-1]["message"].endswith("boom") and not manager.busy()
+    assert "log_tail" in job.events[-1] and not job.directory.exists()
+
+
+def test_a_note_about_the_video_is_passed_on_and_recorded(tmp_path, monkeypatch):
+    output, _, job = run(tmp_path, monkeypatch, leaves_at=0.0, raw={"seconds": 2})
+    assert job.status == "done" and "cut off by the right" in job.events[-1]["note"]
+    record = json.loads((output / job.made["path"]).with_suffix(".provenance.json").read_text())
+    assert "cut off by the right" in record["making"]["notes"][0]
+
+
+def test_a_missing_engine_ends_the_job_pointing_at_setup_and_starts_nothing(tmp_path, monkeypatch):
+    _, manager, ask = studio_in(tmp_path)
+    engine = dataclasses.replace(ENGINE, environment=tmp_path / "none")
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    job = api.create_job(ask, engine, manager=manager)
+    api.run_job(job, manager, cut=bright_cut)
+    assert job.status == "error" and job.process is None and not manager.busy()
+    last = job.events[-1]
+    assert last["needs_setup"] is True and last["setup_id"] == "copy-video" and "5.35 GB" in last["message"]
+
+
+def test_one_at_a_time_and_a_copy_can_be_cancelled(tmp_path, monkeypatch):
+    copy_video_stand_in.install(monkeypatch, "--wait")
+    _, manager, ask = studio_in(tmp_path)
+    job = api.create_job({**ask, "seconds": 2}, manager=manager)
+    with pytest.raises(RuntimeError, match="already running"):
+        api.create_job(ask, manager=manager)
+    with pytest.raises(RuntimeError, match="already running"):
+        manager.create_rig("knight.glb", b"glb", None, "uploaded")
+    worker = threading.Thread(target=api.run_job, args=(job, manager))
+    worker.start()
+    for _ in range(1000):
+        if job.process is not None and any(e["phase"] == "loading" for e in job.events):
+            break
+        threading.Event().wait(0.01)
+    autorig_api.cancel_job(job)
+    worker.join(timeout=30)
+    assert job.status == "cancelled" and not manager.busy() and not job.directory.exists()
+    assert job.events[-1]["message"] == "Cancelled"

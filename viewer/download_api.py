@@ -75,6 +75,7 @@ COMMANDS: dict[str, list[str]] = {
     "upscaler": [sys.executable, str(REPO / "scripts" / "bootstrap_upscaler.py"), "--yes"],
     "autorig": [sys.executable, str(REPO / "scripts" / "bootstrap_autorig.py"), "--yes"],
     "move-maker": [sys.executable, str(REPO / "scripts" / "bootstrap_moves.py"), "--yes"],
+    "copy-video": [sys.executable, str(REPO / "scripts" / "bootstrap_actionmesh.py"), "--yes"],
     "front-back": [sys.executable, str(REPO / "scripts" / "bootstrap_front_back.py"), "--yes"],
     # NVIDIA-only: Tencent's own Hunyuan3D-2.1, built for CUDA. The catalogue marks it
     # unsupported everywhere else, so start() refuses before this runs on a Mac.
@@ -250,6 +251,19 @@ def also_fetches(backend_id: str) -> list[dict[str, str]]:
                                   "environment, no GPL package)",
                           "from": "https://pypi.org/project/torch/", "size": mover.PACKAGES_SIZE,
                           "licence": "BSD-3-Clause, Apache-2.0, MIT and alike"})
+    elif backend_id == "copy-video":
+        import bootstrap_actionmesh as copier
+
+        if copier.actionmesh_api.code_missing(copier.ENGINE):
+            extra.append({"what": "mlx-actionmesh-v2, the code that runs the model on a Mac (cloned at one "
+                                  "commit under vendor/, never copied into AssetFurnace)",
+                          "from": copier.ENGINE.code_repo, "size": copier.CODE_SIZE,
+                          "licence": "FAIR Noncommercial Research License (it is a port of Meta's code)"})
+        if not copier.ENGINE.python.exists():
+            extra.append({"what": "MLX and the other Python packages the code needs (in their own "
+                                  "environment, no GPL package)",
+                          "from": "https://pypi.org/project/mlx/", "size": copier.PACKAGES_SIZE,
+                          "licence": "MIT, BSD-3-Clause, Apache-2.0 and alike"})
     return extra
 
 

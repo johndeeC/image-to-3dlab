@@ -37,6 +37,8 @@ from image_to_3dlab import matte as _matte
 from image_to_3dlab import models_home as _models_home
 from image_to_3dlab import upscale as _upscale
 from image_to_3dlab.host import AMD, APPLE, NVIDIA
+from image_to_3dlab.provenance import ACTIONMESH_LICENSE_URL as COPY_VIDEO_LICENSE_URL
+from image_to_3dlab.provenance import ACTIONMESH_USE_LIMIT as COPY_VIDEO_USE_LIMIT
 
 # rembg's own BiRefNet-lite file, which every install before 0.5.5 has. It cuts out just as
 # well as the lean file (it only takes more memory), so an engine card counts it as
@@ -1106,6 +1108,38 @@ CATALOG: tuple[Backend, ...] = (
                       "McGill-NLP/LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised", 167_830_346,
                       HF_HUB_DIR / "models--McGill-NLP--LLM2Vec-Meta-Llama-3-8B-Instruct-mntp-supervised",
                       note="Teaches it to tell one description from another. MIT."),
+        ),
+    ),
+    Backend(
+        id="copy-video",
+        label="Copy a video (Meta ActionMesh V2)",
+        kind="tool",
+        best_for=("Makes a 3D model move the way the subject in a video moves: a hop, a dance, a wave. "
+                  "The model keeps its shape and its paint, and Save as takes the result."),
+        tradeoff=(f"{COPY_VIDEO_USE_LIMIT} That covers what it makes, not only running it, so every "
+                  "model it animates is recorded research-only. The model must be standing like the "
+                  "subject in the first frame, and it copies 1.5 to 10 seconds of video. It moves by "
+                  "many loose joints, not a skeleton, so ready-made moves cannot be played on it. Its "
+                  "author measured about 100 seconds for 4 seconds of video, and 11 GB of memory, on "
+                  "an M3 Max; we have not run it yet."),
+        license_name="FAIR Noncommercial Research License v1 (Meta)",
+        license_url=COPY_VIDEO_LICENSE_URL,
+        install="scripts/bootstrap_actionmesh.py",
+        runs_on=(APPLE,),
+        setup_minutes=10,
+        caveat=COPY_VIDEO_USE_LIMIT,
+        # its own environment and a clone of the port's code: neither enters this repository
+        build_probes=(venv_python(REPO / "vendor" / "actionmesh"),
+                      REPO / "vendor" / "actionmesh" / "mlx-actionmesh-v2" / "mlx_actionmesh_v2" / "pipeline.py"),
+        amd_blocked_reason="It runs on MLX, Apple's own library, so only on an Apple Silicon Mac.",
+        upstream=("Meta ActionMesh V2", "https://github.com/facebookresearch/ActionMeshV2"),
+        weights=(
+            WeightSet("ActionMesh V2 for MLX (motion model, video reader, shape reader)",
+                      "vanch007/ActionMeshV2-MLX-bf16", 5_346_497_184,
+                      HF_HUB_DIR / "models--vanch007--ActionMeshV2-MLX-bf16",
+                      note="Only what animating a model loads: the motion model (Meta's licence, 4.25 GB), "
+                           "DINOv2-large (Apache-2.0) and the TripoSG shape reader (MIT). The "
+                           "repository's other 3 GB are not fetched. Pinned to one revision."),
         ),
     ),
     Backend(
