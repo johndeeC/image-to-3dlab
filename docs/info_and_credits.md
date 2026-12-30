@@ -26,6 +26,12 @@ This lab builds on other people's models and ports. Thank you.
   Community License) reads the description for the Move maker, with
   [LLM2Vec](https://github.com/McGill-NLP/llm2vec) from McGill NLP (MIT). Built with Meta
   Llama 3.
+- [Meta ActionMesh V2](https://github.com/facebookresearch/ActionMeshV2) (FAIR Noncommercial
+  Research License) makes a model copy the movement in a video, running on
+  [vanch007/mlx-actionmesh-v2](https://github.com/vanch007/mlx-actionmesh-v2), a pure-MLX port
+  for Apple Silicon, with its weights converted by the same author. The download also holds
+  [DINOv2-large](https://huggingface.co/facebook/dinov2-large) (Meta, Apache-2.0) and the shape
+  reader from [TripoSG](https://huggingface.co/VAST-AI/TripoSG) (VAST-AI, MIT).
 - [Apple MLX](https://github.com/ml-explore/mlx), [rembg](https://github.com/danielgatis/rembg),
   [TinyCLIP](https://huggingface.co/wkcn/TinyCLIP-ViT-8M-16-Text-3M-YFCC15M) and
   [three.js](https://threejs.org), all MIT.
@@ -39,6 +45,15 @@ This lab builds on other people's models and ports. Thank you.
   shipped here.
 - A move made with the Move maker is recorded as commercial-conditional, because of Meta
   Llama 3's licence. See [moves](moves.md).
+- **Copy a video is for research and learning use only, never for money.** Meta's licence for
+  ActionMesh V2 covers what the model makes as well as running it, so a model it animates may
+  not be sold or used in a game you make money from. It is recorded research-only, and so is
+  anything made from it. See [copy a video](copy-video.md).
+- The port that runs ActionMesh V2 labels its code MIT. It is a port of Meta's code, whose
+  licence covers derivative works, so we treat it as Meta's licence too. That is why none of
+  it is in this repository: Setup clones it to `vendor/actionmesh/`, which git ignores, as it
+  does dgrauet's Hunyuan port. Its `imageio-ffmpeg` (a GPL ffmpeg) is left out, and BRIA RMBG,
+  which Meta's own code uses to cut out backgrounds, is never downloaded or loaded.
 - Every run writes a `.provenance.json` saying which licences apply to that asset.
   It travels with the file, so it does not say where the file sat on your machine: a file in
   the output folder is named from that folder (`exports/knight/knight.fbx`), any other by its

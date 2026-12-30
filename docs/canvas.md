@@ -15,6 +15,7 @@ Each run lands in the Library and the activity history like any other.
 |-----|-------|-------|-------------|
 | Picture | nothing: a description, or a picture you upload or pick from the Library | a picture | `picture` (skipped for one you gave) |
 | Your 3D model | nothing: a model picked from the Library, or a GLB you upload | a 3D model | none; it starts the run with that file |
+| Video | nothing: a video you upload (MP4, MOV or WEBM) | a picture: its first frame, cut out | `frame` (`/api/tool/frame`) |
 | Front + back | a picture | a front and back picture | `back`; only the Best detail engine uses the back |
 | Pick out parts | a picture | each part you name, redrawn on its own | `part`, once per name (`/api/image/part`) |
 | Four views | a picture | its left, back and right drawn too | `left`, `back`, `right` (the back-view job, per side) |
@@ -29,6 +30,7 @@ Each run lands in the Library and the activity history like any other.
 | Finish | a 3D model | a game-ready model | `finished`, with the box's choices |
 | Rig | a 3D model, a game-ready model, or props | a rigged model | `rigged` |
 | Move | a rigged model | a moving model | `animated`, with the box's move |
+| Copy a video | a 3D model or a game-ready model | a moving model | `copied` (`/api/copy-video`); research and learning use only |
 | Export | anything with a 3D model | nothing new: lists the files to take | none |
 
 **Drawn by.** A Picture box's menu names the engine it would pick ("Pick for me: Quick
@@ -245,6 +247,46 @@ box. The boxes after it run once for each part, so a 3D model box makes one mode
 drag one part's tile onto a box to carry on from that part alone (the line keeps the part
 by name, so Run all redraws it and still carries on from it). Names on a Split still work
 too, for a sheet drawn as nine parts.
+
+## Video and Copy a video
+
+Two boxes make a model move the way the subject in a video moves ([copy-video.md](copy-video.md)).
+**What they make is for research and learning use only, never for money**: Meta's licence
+does not let you sell it, or use it in a game you make money from. The check says so before
+anything runs, as its last line.
+
+- **Video** holds an uploaded video and the part of it to copy (**Start**, **Length**). What it
+  makes is a picture, the first frame of that part with its background cut out, so it feeds a
+  3D model box like any picture.
+- **Copy a video** takes a model or a game-ready model. It has a video field of its own; left
+  empty, it copies the Video box at the start of its own line, part and all.
+
+So this line works with nothing else to set:
+
+```
+Video → 3D model → Finish → Copy a video → Save as
+```
+
+The model is built from the video's first frame, so it stands as the video starts. That is
+the one thing a model you already have cannot promise: with **Your 3D model → Copy a video**,
+pick a video on the Copy box, and the model should be standing like its first frame.
+
+With no video on the box and no Video box on its line, the check says "Copy a video: there is
+no video to copy. Pick one on this box, or start its line with a Video box." Made again, the
+box gives another try (a new seed) unless you set **Seed**. The result is not a skeleton, so
+a Move box does not take it; Save as and Export do.
+
+For an agent, the line above is:
+
+```json
+[{"op": "add", "type": "video", "id": "v", "settings": {"file": "videos/uploads/hop__1a2b3c4d.mp4", "seconds": 4}},
+ {"op": "add", "type": "model", "after": "v", "settings": {"engine": "pixal3d"}},
+ {"op": "add", "type": "finish", "after": "n2"},
+ {"op": "add", "type": "copyvideo", "after": "n3"},
+ {"op": "add", "type": "saveas", "after": "n4", "settings": {"format": "fbx_unreal"}}]
+```
+
+`add_video` gives the `file`. `edit_canvas` answers each box's own id; the ones above are examples.
 
 ## Agents
 
