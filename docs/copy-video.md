@@ -211,10 +211,11 @@ Not tried: a real filmed video with a busy background, or a subject that turns r
 **Picking one of two people**, checked on 2026-12-30 on five 6-second parts of two fencers
 (73 frames each), both people each time: the pick was followed to the last frame in all ten.
 Against outlines drawn by hand on four of the videos, the cut-out agreed 93 to 98% on average,
-and 81% on the worst single frame (one fencer lying on the floor). What is left to see by eye:
+and 81% on the worst single frame (most of the gap is the hand-drawn edge being looser). What is left to see by eye:
 the other fencer's blade across the picked one's back for a few frames, and a stub of their
 own sword at the hand. Then through the engine: two of those parts copied onto a game
 character came out as close to the video as with outlines cut by hand (within 1 cm of it, on a
-body 180 cm tall). Someone walking in later was checked on three of the
+body 180 cm tall). A whole run from the video alone worked too: head, body and legs followed, but
+the hands rested on the thighs in the first frame and stretched as they left. Someone walking in later was checked on three of the
 films, changed so the second fencer appears part-way: the first was followed to the end each
 time, with at most 0.5% of the other left in. Not tried: two people dressed alike on film.
