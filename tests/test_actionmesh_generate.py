@@ -18,9 +18,10 @@ sys.path[:0] = [str(REPO), str(REPO / "viewer"), str(REPO / "scripts")]
 
 import actionmesh_api as api
 import actionmesh_generate as runner
-from glb_fixtures import copied_video_glb, plain_model_glb
+from glb_fixtures import copied_video_glb, plain_model_glb, with_buttons
 from PIL import Image
 
+from image_to_3dlab import video_copy_glb
 from image_to_3dlab.glb_turn import parse_glb
 
 ENGINE = api.ACTIONMESH
@@ -228,6 +229,18 @@ def test_a_run_goes_through_the_port_s_own_calls_and_reports_each_pass(tmp_path,
     done = lines[-1]
     assert done["file"] == str(tmp_path / "out" / "animated.glb") and done["joints"] == 9 and done["frames"] == 16
     assert parse_glb((tmp_path / "out" / "animated.glb").read_bytes())[0]["extensionsRequired"] == ["EXT_texture_webp"]
+
+
+def test_loose_parts_are_tied_on_before_the_file_is_handed_over(tmp_path, capsys, look_alike):
+    look_alike()
+    truth = copied_video_glb(tmp_path / "result.glb", joints=8, frames=16, rings=9, around=8)
+    truth["path"].write_bytes(with_buttons(truth, [truth["vertices"][40] + [.01, 0, 0]]))
+    code, lines = run(tmp_path, capsys)
+    assert code == 0 and [line["event"] for line in lines][-3:] == ["saving", "held", "done"]
+    assert next(line for line in lines if line["event"] == "held")["parts"] == 1
+    made = (tmp_path / "out" / "animated.glb").read_bytes()
+    assert video_copy_glb.hold_loose_parts(made) == (made, 0)
+    assert parse_glb(made)[0]["extensionsRequired"] == ["EXT_texture_webp"]
 
 
 def test_code_that_works_differently_from_what_we_tested_stops_before_the_run(tmp_path, capsys, look_alike):

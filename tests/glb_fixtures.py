@@ -274,3 +274,58 @@ def plain_model_glb(*, required: tuple[str, ...] = (), node: dict | None = None,
         document["extensionsRequired"] = list(required)
         document["extensionsUsed"] = list(required)
     return build_glb(document, points.tobytes())
+
+
+def with_buttons(truth: dict, places, *, seam: bool = False, path=None) -> bytes:
+    """`copied_video_glb`'s file with a small separate square at each of `places`.
+
+    With no `path` they hang on joint 0, the top node, which never moves: what the engine writes
+    for a part too small to get a joint. With one ([frames, 3], how far it goes from where it
+    rests) they get one new joint of their own that goes that way. `seam` makes each square of
+    two triangles that share no points, as a paint seam does."""
+    import numpy as np
+
+    from image_to_3dlab import video_copy_glb as vg
+    from image_to_3dlab.glb_turn import build_glb, parse_glb
+
+    document, binary = parse_glb(truth["path"].read_bytes())
+    buffer, primitive, skin = bytearray(binary), document["meshes"][0]["primitives"][0], document["skins"][0]
+    square = np.array([[0, 0, 0], [0, .02, 0], [0, 0, .02], [0, .02, .02]], "<f4")
+    corners = np.array([0, 1, 2, 2, 1, 3], "<u4")
+    if seam:
+        square, corners = square[corners], np.arange(6, dtype="<u4")
+    points = np.concatenate([square + np.array(place, "<f4") for place in places]).astype("<f4")
+    had = document["accessors"][primitive["attributes"]["POSITION"]]["count"]
+    faces = np.concatenate([corners + had + number * len(square) for number in range(len(places))]).astype("<u4")
+
+    def view(values) -> int:
+        buffer.extend(b"\0" * (-len(buffer) % 4))
+        document["bufferViews"].append({"buffer": 0, "byteOffset": len(buffer), "byteLength": values.nbytes})
+        buffer.extend(values.tobytes())
+        return len(document["bufferViews"]) - 1
+
+    def longer(index: int, extra) -> None:
+        old = np.array(vg._rows(document, bytearray(binary), index))
+        both = np.concatenate([old, np.asarray(extra).reshape(-1, old.shape[1]).astype(old.dtype)])
+        document["accessors"][index].update(bufferView=view(both), byteOffset=0, count=len(both))
+
+    joint = 0
+    if path is not None:
+        joint, move = len(skin["joints"]), document["animations"][0]
+        document["nodes"].append({"name": "its_own"})
+        node = len(document["nodes"]) - 1
+        document["nodes"][skin["joints"][0]]["children"].append(node)
+        skin["joints"].append(node)
+        longer(skin["inverseBindMatrices"], np.eye(4))
+        keys = np.asarray(path, "<f4")
+        document["accessors"].append({"bufferView": view(keys), "componentType": 5126, "count": len(keys), "type": "VEC3"})
+        move["samplers"].append({"input": move["samplers"][0]["input"], "output": len(document["accessors"]) - 1})
+        move["channels"].append({"sampler": len(move["samplers"]) - 1, "target": {"node": node, "path": "translation"}})
+    more = {"POSITION": points, "JOINTS_0": np.tile([joint, 0, 0, 0], (len(points), 1)),
+            "WEIGHTS_0": np.tile([1.0, 0, 0, 0], (len(points), 1))}
+    for name, extra in more.items():
+        longer(primitive["attributes"][name], extra)
+    longer(primitive["indices"], faces)
+    primitive["attributes"] = {name: primitive["attributes"][name] for name in more}      # no paint needed here
+    document["buffers"][0]["byteLength"] = len(buffer)
+    return build_glb(document, bytes(buffer))

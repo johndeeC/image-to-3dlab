@@ -251,9 +251,12 @@ def main(argv: list[str] | None = None, load: Callable[[actionmesh_api.CopyEngin
     try:
         made = copier.copy(args.frames, model, args.out, args.fps,
                            stretches=actionmesh_api.windows(len(frames), engine.window))
+        held, parts = video_copy_glb.hold_loose_parts(made.read_bytes())
+        made.write_bytes(video_copy_glb.with_required(held, taken))
         if taken:
-            made.write_bytes(video_copy_glb.with_required(made.read_bytes(), taken))
             model.unlink(missing_ok=True)
+        if parts:
+            say("held", parts=parts)
         facts = video_copy_glb.move_facts(made.read_bytes())
     except (CopyProblem, ValueError, OSError) as exc:
         say("problem", error=f"It could not copy that video onto that model: {exc}")

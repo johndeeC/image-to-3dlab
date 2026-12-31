@@ -71,6 +71,12 @@ A new rigged version of the asset, in `output/animate/<name>__rig__<time>/`:
 - `<name>_rigged.glb`: the same model with its new skin, standing still.
 - A `.provenance.json` beside each, and `input/first-frame.png`, the first frame cut out.
 
+**Small separate parts stay on.** The engine guides a model by points spread over its surface. A
+button or a buckle too small to get one used to hang in the air while the model walked off, or
+slide away from what it sat on. The runner now ties each to the nearest point of the rest
+(`video_copy_glb.hold_loose_parts`), in about a tenth of a second. Bigger parts, and ones that
+never touched, are left alone. A move made before 2026-12-30 needs copying again to get this.
+
 **It is not a normal skeleton.** The model moves by up to 1,024 loose joints spread over its
 surface, four to a vertex, with no named bones. Ready-made moves cannot be played on it, and
 the Animate step says so. **Save as** takes it: FBX, FBX for Unreal and USDZ all keep the

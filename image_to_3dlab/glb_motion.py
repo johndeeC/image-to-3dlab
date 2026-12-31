@@ -93,14 +93,9 @@ def _world(document: dict, local: dict[int, np.ndarray], wanted: list[int], coun
     return {i: of(i) for i in wanted}
 
 
-def joint_tracks(document: dict, binary: bytes, *, fps: int = SAMPLE_FPS, animation: int = 0) -> dict[str, Any]:
-    """The first skin's joints through the file's move, sampled `fps` times a second.
-
-    Returns `names`, `parents` ({joint: parent joint or None}), `rest` ((joints, 3), the pose
-    the file stands in with no move playing), `times` (seconds from the move's start),
-    `positions` ((moments, joints, 3), world space) and `seconds` (how long the move is).
-    Raises LookupError when the file has no skeleton or no move.
-    """
+def _play(document: dict, binary: bytes, fps: float, animation: int) -> tuple[list[int], dict[int, np.ndarray], np.ndarray, float]:
+    """The first skin's joints (as node numbers), each one's world transform at every moment
+    ((moments, 4, 4)), those moments, and how long the move is. LookupError: no skeleton or no move."""
     nodes = document.get("nodes") or []
     skins = document.get("skins") or []
     if not skins or not skins[0].get("joints"):
@@ -128,7 +123,26 @@ def joint_tracks(document: dict, binary: bytes, *, fps: int = SAMPLE_FPS, animat
                                                sampler.get("interpolation", "LINEAR"), path == "rotation")
     joints = list(skins[0]["joints"])
     playing = {i: _locals(nodes[i], channels, count) for i, channels in moved.items()}
-    world = _world(document, playing, joints, count)
+    return joints, _world(document, playing, joints, count), times, seconds
+
+
+def joint_transforms(document: dict, binary: bytes, *, fps: float = SAMPLE_FPS) -> np.ndarray:
+    """Every joint of the first skin through the file's first move, whole: (moments, joints, 4, 4),
+    world space, in the skin's own order. `joint_tracks` is the same with places only."""
+    joints, world, _times, _seconds = _play(document, binary, fps, 0)
+    return np.stack([world[i] for i in joints], axis=1)
+
+
+def joint_tracks(document: dict, binary: bytes, *, fps: int = SAMPLE_FPS, animation: int = 0) -> dict[str, Any]:
+    """The first skin's joints through the file's move, sampled `fps` times a second.
+
+    Returns `names`, `parents` ({joint: parent joint or None}), `rest` ((joints, 3), the pose
+    the file stands in with no move playing), `times` (seconds from the move's start),
+    `positions` ((moments, joints, 3), world space) and `seconds` (how long the move is).
+    Raises LookupError when the file has no skeleton or no move.
+    """
+    joints, world, times, seconds = _play(document, binary, fps, animation)
+    nodes = document["nodes"]
     still = _world(document, {}, joints, 1)
 
     names = [nodes[i].get("name") or f"joint{i}" for i in joints]
