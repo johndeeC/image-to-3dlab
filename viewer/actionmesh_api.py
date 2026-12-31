@@ -725,6 +725,7 @@ def create_job(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None
         job.output, job.video_path, job.video_facts, job.frames_dir, job.work_dir = output, video, facts, frames, work
         job.rigged = directory / f"{stem}_rigged.glb"
         job.taken, job.notes, job.made = taken, [], None
+        job.alone = len(seen["people"]) == 1        # one person at the start: somebody may still walk in later
         job.model_sha, job.video_sha = hashlib.sha256(data).hexdigest(), _sha(video)
         job.source_record = autorig_api.source_record_for(model)
         return manager._claim(job)
@@ -742,19 +743,46 @@ class Cancelled(RuntimeError):
     """The job was stopped while the frames were being read."""
 
 
+def follow_one(job: Any, frames: list[Any]) -> Any:
+    """The one person to copy, followed through the part (`video_people.Followed`), or None when
+    the whole subject is copied. Before the background remover, so a person who cannot be
+    followed is refused in seconds.
+
+    That is the person who was picked. With nobody picked because only one was there at the
+    start, somebody may still walk in: then it is the one who was there first, and the note says
+    so. If those two cannot be told apart, both stay in, as they always did, and the note warns."""
+    fps, picked = job.engine.fps, job.request.get("person")
+    if not picked and not job.alone:
+        return None
+    job.emit({"phase": "frames", "overall_pct": 1,
+              "message": "Following the person you picked" if picked else "Looking for anyone else in the video"})
+    found = find_people(frames)
+    if picked:
+        if found is None:
+            raise video_frames.VideoProblem(video_people.no_finder_words())
+        return video_people.follow(frames, found, picked, fps)
+    joined = video_people.joined_at(found or [], fps)
+    if joined is None:
+        return None
+    came = f"Someone else comes into the picture {joined / fps:.1f} s into the part."
+    try:
+        followed = video_people.follow(frames, found, 1, fps)
+    except video_frames.VideoProblem:
+        job.notes.append(f"{came} The two could not be told apart, so both were left in and the copy may go wrong "
+                         "from there. Pick a part with one person in it.")
+        return None
+    job.request["person"] = 1
+    job.notes.append(f"{came} Only the person who was there from the start is copied.")
+    return followed
+
+
 def prepare_frames(job: Any, cut: Any = None) -> str | None:
     """Stage one, here in the studio: the part of the video as cut-out pictures in the job's own
     folder, checked. Returns the remover's name. VideoProblem says what is wrong with the video."""
     engine, part = job.engine, job.part
     job.emit({"phase": "frames", "overall_pct": 1, "message": "Reading the video"})
     frames = video_frames.read_frames(job.video_path, part["start"], part["seconds"], engine.fps)
-    followed = None
-    if job.request.get("person"):       # before the remover: a person who cannot be followed is refused in seconds
-        job.emit({"phase": "frames", "overall_pct": 1, "message": "Following the person you picked"})
-        found = find_people(frames)
-        if found is None:
-            raise video_frames.VideoProblem(video_people.no_finder_words())
-        followed = video_people.follow(frames, found, job.request["person"], engine.fps)
+    followed = follow_one(job, frames)
     remover = None
     if cut is None:
         cut, remover = studio_cutter()

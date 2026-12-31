@@ -64,6 +64,8 @@ standing frozen beside them, without a word. Now it asks.
 - **Only that person reaches the engine.** They are followed frame by frame and everyone else
   is cut away, with the same clean edge as before. For "From a video" the model is built from
   that person alone too.
+- **Someone who walks in later** is cut away too: only the person who was there from the start
+  is copied, and the result says so. If the two cannot be told apart both stay in, and it warns.
 - **What they hold is left out**: a sword, a stick, a racket. A thin thing is the first to
   flicker in and out, so it goes in every frame alike. A short stub at the hand can stay.
 - **Crossing and touching** is bridged for up to half a second, from where each person was

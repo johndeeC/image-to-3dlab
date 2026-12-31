@@ -47,6 +47,7 @@ MOST = 4                      # Vision finds at most this many people in a pictu
 MIN_SHARE = 0.003             # a person covers at least this much of the picture...
 MIN_OF_LARGEST = 0.10         # ...and this much of what the biggest person covers: far-off people are left out
 SPELL = 0.5                   # seconds the person may be lost, or stuck to someone else, before it is refused
+STAYS = 0.25                  # seconds somebody new must be there to count as having walked in
 REACH = 0.008                 # how far past the person's shape the remover's edge may run, as a share of the longer side
 THUMB = 112                   # the longer side of a person's small picture, in pixels
 TOUCHING = 0.35               # a shape that covers this much of two people at once is both of them, merged
@@ -178,6 +179,20 @@ def people_in(masks: list[Any]) -> list[Any]:
     floor = max(MIN_SHARE * shapes[0].size, MIN_OF_LARGEST * max(sizes))
     kept = [shape for shape, size in zip(shapes, sizes) if size >= floor]
     return sorted(kept, key=lambda shape: float(np.nonzero(shape.any(axis=0))[0].mean()))
+
+
+def joined_at(found: list[list[Any]], fps: float) -> int | None:
+    """The first frame where somebody new walks in on a person who started alone, or None when
+    nobody does. They must stay `STAYS` seconds: for a frame or two the finder now and then takes
+    one person for two. None too when the first frame shows nobody, or already more than one."""
+    if not found or len(people_in(found[0])) != 1:
+        return None
+    need, run = max(2, round(STAYS * float(fps))), 0
+    for number, masks in enumerate(found):
+        run = run + 1 if len(people_in(masks)) > 1 else 0
+        if run == need:
+            return number - need + 1
+    return None
 
 
 def box_of(shape: Any) -> tuple[int, int, int, int]:

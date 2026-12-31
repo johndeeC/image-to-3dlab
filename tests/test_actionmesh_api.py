@@ -494,6 +494,47 @@ def test_a_copy_with_nobody_picked_names_no_people_finder_in_its_record(tmp_path
     assert "person" not in record["video"] and all(part["part"] != "people finder" for part in record["parts"])
 
 
+@pytest.fixture
+def walks_in(tmp_path, monkeypatch):
+    """A copy with nobody picked, of a part where the one on the right is only found from 0.5 s on."""
+    copy_video_stand_in.install(monkeypatch)
+
+    def from_half_a_second(frames):
+        found = colour_finder(frames)
+        return [[m for m in one if number >= 6 or not (m > 0.5)[:, 200:].any()] for number, one in enumerate(found)]
+    monkeypatch.setattr(api, "find_people", from_half_a_second)
+    kept = {}
+    real = api.video_frames.save_frames
+    monkeypatch.setattr(api.video_frames, "save_frames", lambda frames, folder: kept.update(frames=frames) or real(frames, folder))
+    _, manager, ask = studio_in(tmp_path, two=True)
+
+    def go():
+        job = api.create_job({**ask, "seconds": 2}, manager=manager)
+        assert job.request["person"] is None
+        api.run_job(job, manager)
+        assert job.status == "done", job.events[-1]
+        return job, kept["frames"][-1]
+    return go
+
+
+def test_when_someone_walks_in_later_only_the_one_who_was_there_first_is_copied(walks_in):
+    job, last = walks_in()
+    assert last.getpixel((245, 120))[3] == 0 and any(last.getpixel((x, 120))[3] == 255 for x in range(160))
+    note = "Someone else comes into the picture 0.5 s into the part. Only the person who was there from the start is copied."
+    assert job.notes == [note] and job.events[-1]["note"] == note
+    record = json.loads(job.rigged.with_suffix(".provenance.json").read_text())
+    assert record["video"]["person"]["number"] == 1 and record["parts"][-1]["part"] == "people finder"
+
+
+def test_when_the_one_who_walks_in_cannot_be_told_apart_both_stay_and_it_says_so(walks_in, monkeypatch):
+    def cannot(*_):
+        raise video_frames.VideoProblem("too close")
+    monkeypatch.setattr(api.video_people, "follow", cannot)
+    job, last = walks_in()
+    assert last.getpixel((245, 120))[3] == 255
+    assert "could not be told apart, so both were left in" in job.notes[0] and job.request["person"] is None
+
+
 def test_a_person_who_cannot_be_followed_is_refused_before_the_background_remover_runs(tmp_path, monkeypatch):
     copy_video_stand_in.install(monkeypatch)
     calls = []

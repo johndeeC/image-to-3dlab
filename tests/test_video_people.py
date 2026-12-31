@@ -216,6 +216,16 @@ def test_someone_new_walking_in_is_never_taken_for_the_person():
 
 # ----------------------------------------------------------------------------- the cut-out
 
+def test_somebody_walking_in_later_counts_once_they_stay_a_moment():
+    one, two = shape((240, 320), (40, 200, 50, 100)), shape((240, 320), (40, 200, 220, 270))
+    alone, both = [one.astype(np.float32)], [two.astype(np.float32), one.astype(np.float32)]
+    assert vp.joined_at([alone] * 8 + [both] * 6, 12) == 8
+    assert vp.joined_at([alone] * 4 + [both] * 2 + [alone] * 4, 12) is None               # two frames: the finder's slip
+    assert vp.joined_at([alone] * 9, 12) is None and vp.joined_at([], 12) is None
+    assert vp.joined_at([both] * 9, 12) is None                                           # that is a pick, asked for earlier
+    assert vp.joined_at([[]] + [both] * 9, 12) is None                                    # it started with nobody
+
+
 def test_the_cut_out_shows_only_the_person_and_keeps_the_remover_s_edge():
     frame = two_people_frame()
     mine, theirs = vp.people_in(colour_finder([frame])[0])
