@@ -36,6 +36,8 @@ for directory in ("viewer", "scripts"):
 
 # The suite never counts or sends usage from a real install (tests of it pass their own env).
 os.environ["I3D_NO_USAGE"] = "1"
+# ...and never starts the Mac's people finder (image_to_3dlab/video_people.py): tests of it stand in for it.
+os.environ["I3D_NO_PEOPLE_FINDER"] = "1"
 
 
 import pytest
