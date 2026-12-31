@@ -76,6 +76,7 @@ ROOTS = ("picture", "asset", "video")
 GIVEN = ("picture", "asset")   # roots that hand on the very file they were given; a Video hands on a picture it makes
 # Copy a video (viewer/actionmesh_api.py keeps the limits; a test checks these agree with them)
 VIDEO_START, VIDEO_SECONDS, MAX_SEED = (0.0, 3600.0), (1.5, 10.0), 2**31 - 1
+VIDEO_PERSON = (1, 4)     # which person to copy, from the left, when the video shows more than one
 # Boxes whose results all carry on, each its own run below: a Split's props, a Pick out parts' parts.
 # The key each one's result lands under in the runs below it.
 FANS = {"split": "finished", "parts": "picture"}
@@ -94,9 +95,9 @@ SETTINGS: dict[str, dict[str, tuple]] = {
                 "count": ("int", 1, 4), "shape": ("choice", *SHAPES)},
     "asset": {"file": ("path",), "goal": ("choice", "character", "prop")},
     "video": {"file": ("path",), "start": ("float", *VIDEO_START), "seconds": ("float", *VIDEO_SECONDS),
-              "goal": ("choice", "character", "prop")},
+              "person": ("int", *VIDEO_PERSON), "goal": ("choice", "character", "prop")},
     "copyvideo": {"file": ("path",), "start": ("float", *VIDEO_START), "seconds": ("float", *VIDEO_SECONDS),
-                  "seed": ("int", 0, MAX_SEED)},
+                  "person": ("int", *VIDEO_PERSON), "seed": ("int", 0, MAX_SEED)},
     "back": {"picture_engine": ("text",)},
     "parts": {"names": ("text",), "picture_engine": ("text",)},
     "repaint": {"file": ("path",)},
@@ -595,7 +596,7 @@ class _Planner:
                 stage.first_move = s["move"]
                 stage.move_settings = {k: s[k] for k in ("speed", "in_place") if k in s}
             elif kind == "video":
-                stage.video_settings = {"video": s["file"], **({"start": s["start"]} if "start" in s else {})}
+                stage.video_settings = {"video": s["file"], **{k: s[k] for k in ("start", "person") if k in s}}
             elif kind == "copyvideo":
                 stage.copy_settings = copy_settings(s, root["settings"] if root["type"] == "video" else {})
             nexts = self.step_children(at)
@@ -776,9 +777,10 @@ def plan_redo(raw: Any, node_id: str, file: str, note: str | None, results: dict
 def copy_settings(box: dict[str, Any], video_box: dict[str, Any]) -> dict[str, Any]:
     """What a Copy a video box copies: its own video and the part it names, or, with no video
     of its own, the Video box's at the head of its line, part and all (the model was built from
-    that part's first frame, so that is the part it stands like). The seed is the box's own."""
+    that part's first frame, so that is the part it stands like), and the person picked there.
+    The seed is the box's own."""
     source = box if box.get("file") else video_box
-    out = {"video": source["file"], **{k: source[k] for k in ("start", "seconds") if k in source}}
+    out = {"video": source["file"], **{k: source[k] for k in ("start", "seconds", "person") if k in source}}
     if "seed" in box:
         out["seed"] = box["seed"]
     return out
@@ -1335,6 +1337,9 @@ def box_types() -> dict[str, Any]:
                        "no `file` of its own it copies the video box at the head of its line, part and all. The model "
                        "must be standing like the first frame. " + COPY_VIDEO_USE_LIMIT + " That covers what it "
                        "makes: tell the user before running it."),
+                      ("When a video shows two or more people, a video or copyvideo box needs `person`: 1 is the one "
+                       "on the left, counting to the right, in the first frame of the part. Without it the check and "
+                       "the run are refused, saying who is there. Ask the user who; never pick for them."),
                       "A Picture with count 2-4 makes options; the boxes below wait until one is picked.",
                       "A box after a split runs once for each prop.",
                       ("Save as format fbx_unreal is FBX for Unreal. Sized and turned for Unreal Engine, so moves play "

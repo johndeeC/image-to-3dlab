@@ -28,7 +28,7 @@ import copy_video_stand_in
 import generate_api
 import tool_jobs
 from glb_fixtures import plain_model_glb
-from video_fixtures import blob_video
+from video_fixtures import blob_video, colour_finder, two_people_video
 
 from image_to_3dlab import provenance
 from image_to_3dlab.blender import find_blender
@@ -317,3 +317,58 @@ def test_the_canvas_saves_the_copy_as_fbx_and_the_file_stays_research_only(studi
     record = json.loads(saved.with_suffix(".provenance.json").read_text())
     assert record["output"]["classification"] == "research-only" and provenance.record_use_limit(record) == LIMIT
     assert record["operation"] == "export" and record["input"]["path"].endswith("knight_20k_kangaroo-hop.glb")
+
+
+# ----------------------------------------------------------------------------- more than one person
+
+def two_people(studio, tmp_path):
+    status, kept = upload(studio, name="Two fighters.mp4", data=two_people_video(tmp_path / "two.mp4").read_bytes())
+    assert status == 200, kept
+    return kept
+
+
+def test_the_check_lists_the_people_and_a_start_with_nobody_picked_is_refused_in_words(studio, tmp_path, monkeypatch):
+    monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
+    kept = two_people(studio, tmp_path)
+    status, told = call(studio, "POST", "/api/copy-video/check", {"video": kept["video"]})
+    assert status == 200 and [one["where"] for one in told["people"]] == ["on the left", "on the right"]
+    assert told["choose_person"].startswith("There are 2 people in the picture")
+    body = {"model": MODEL, "video": kept["video"], "seconds": 2}
+    status, told = call(studio, "POST", "/api/copy-video", body)
+    assert status == 422 and told["error"].endswith("Pick which one to copy: it can only follow one.")
+    assert not studio.manager.busy()
+    status, started = call(studio, "POST", "/api/copy-video", {**body, "person": 1})
+    assert status == 202 and started["person"] == 1
+    assert wait(studio, started["status_url"])["person"] == 1
+
+
+def test_a_canvas_with_two_people_and_nobody_picked_is_refused_before_anything_runs(studio, tmp_path, monkeypatch):
+    monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
+    kept = two_people(studio, tmp_path)
+    boxes = [{"id": "a1", "type": "asset", "x": 0, "y": 0, "settings": {"file": MODEL}},
+             {"id": "c1", "type": "copyvideo", "x": 200, "y": 0, "settings": {"file": kept["video"], "seconds": 2}}]
+    graph = {"name": "Fight", "nodes": boxes, "edges": [{"from": "a1", "to": "c1"}]}
+    status, told = call(studio, "POST", "/api/graphs/check", graph)
+    assert status == 422 and told["error"] == (
+        "There are 2 people in the picture: 1 on the left, 2 on the right. Pick which one to copy: it can only follow one. "
+        "Set Who to copy on the Video or Copy a video box.")
+    _, saved = call(studio, "POST", "/api/graphs", graph)
+    status, told = call(studio, "POST", f"/api/graphs/{saved['id']}/run", {})
+    assert status == 422 and "Pick which one to copy" in told["error"] and not studio.manager.busy()
+    boxes[1]["settings"]["person"] = 2
+    status, told = call(studio, "POST", "/api/graphs/check", graph)
+    assert status == 200, told
+    run = run_canvas(studio, graph)
+    assert run["status"] == "done", run
+    record = json.loads((studio.output / run["results"]["c1"][0]["file"]).with_suffix(".provenance.json").read_text())
+    assert record["video"]["person"]["number"] == 2
+
+
+def test_the_first_frame_tool_takes_the_person(studio, tmp_path, monkeypatch):
+    monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
+    kept = two_people(studio, tmp_path)
+    status, job = call(studio, "POST", "/api/tool/frame", {"video": kept["video"]})
+    assert status == 202, job
+    assert "Pick which one to copy" in wait(studio, f"/api/tool/{job['job_id']}/status")["error"]
+    status, job = call(studio, "POST", "/api/tool/frame", {"video": kept["video"], "person": 2})
+    assert wait(studio, f"/api/tool/{job['job_id']}/status")["status"] == "done"

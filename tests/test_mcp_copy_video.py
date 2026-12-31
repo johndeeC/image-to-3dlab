@@ -10,7 +10,7 @@ from test_viewer_copy_video_endpoints import (  # noqa: F401  (the fixture)
     MODEL,
     studio,
 )
-from video_fixtures import blob_video
+from video_fixtures import blob_video, colour_finder, two_people_video
 
 from image_to_3dlab import mcp_server as ms
 
@@ -121,3 +121,31 @@ def test_the_tools_are_registered_and_their_words_say_the_limit():
     said = " ".join(tools["copy_video"].description.split())
     assert "Without confirm" in said and "downloads nothing" in said and "standing like" in said
     assert "Copy a video" in ms.INSTRUCTIONS and "never for money" in " ".join(ms.INSTRUCTIONS.split())
+    assert "ask the user which one, and pass `person`" in " ".join(ms.INSTRUCTIONS.split())
+    for name in ("add_video", "copy_video"):
+        words = " ".join(tools[name].description.split())
+        assert "two or more people" in words and "never pick for them" in words and "person" in tools[name].model_dump()["input_schema"]["properties"]
+
+
+def test_an_agent_is_told_who_is_in_the_video_and_must_ask_the_user(agent, tmp_path, monkeypatch):
+    import actionmesh_api
+
+    monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
+    video = two_people_video(tmp_path / "Two fighters.mp4")
+    out = ms.add_video(agent, video_path=str(video))
+    assert out["people"] == [{"number": 1, "where": "on the left", "box": out["people"][0]["box"]},
+                             {"number": 2, "where": "on the right", "box": out["people"][1]["box"]}]
+    assert "picture" not in out["people"][0] and out["person"] is None
+    assert out["ask_user"].startswith("There are 2 people in the picture: 1 on the left, 2 on the right.")
+    assert "ask which one to copy; never pick for them" in out["ask_user"]
+    asked = ms.copy_video(agent, asset_id=knight(agent), video=out["video"], seconds=2)
+    assert "ask_user" in asked and "job_id" not in asked
+    with pytest.raises(ms.StudioError, match="Pick which one to copy"):            # a yes without a pick starts nothing
+        ms.copy_video(agent, asset_id=knight(agent), video=out["video"], seconds=2, confirm=True)
+    picked = ms.copy_video(agent, asset_id=knight(agent), video=out["video"], seconds=2, person=2)
+    assert picked["person"] == 2 and "ask_user" not in picked
+    started = ms.copy_video(agent, asset_id=knight(agent), video=out["video"], seconds=2, person=2, confirm=True)
+    done = ms.copy_video_status(agent, job_id=started["job_id"], wait_seconds=50, sleep=lambda s: __import__("time").sleep(0.05))
+    assert done["status"] == "done"
+    alone = ms.add_video(agent, video_path=str(blob_video(tmp_path / "hop.mp4", seconds=3)))
+    assert "people" not in alone and "ask_user" not in alone                       # one subject: nothing new to say

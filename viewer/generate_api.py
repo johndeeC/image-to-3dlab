@@ -2912,7 +2912,9 @@ class Handler(SimpleHTTPRequestHandler):
             elif parts == ["api", "graphs", "check"]:
                 graph = body.get("graph", body) if isinstance(body, dict) else body
                 node, mode = (body.get("node"), body.get("mode", "all")) if "graph" in body else (None, "all")
-                self._send_json(200, {"plan": graph_api.describe_plan(self._graphs().plan(graph, node, mode))})
+                plan = self._graphs().plan(graph, node, mode)
+                self._canvas_people(plan)
+                self._send_json(200, {"plan": graph_api.describe_plan(plan)})
             elif parts[3] == "delete":
                 graph_api.delete_graph(OUTPUT_ROOT, parts[2])
                 self._send_json(200, {"id": parts[2], "deleted": True})
@@ -2932,6 +2934,7 @@ class Handler(SimpleHTTPRequestHandler):
                     if any(set(s.steps) & activity_api.NEEDS_BLENDER for s in plan.stages) and find_blender() is None:
                         self._send_json(409, {"error": blender_missing_help(), "needs_blender": True})
                         return
+                    self._canvas_people(plan)
                 run = self._graphs().start(graph, node=node, mode=mode, again=body.get("again") is True,
                                            redo_try=redo_try, note=note,
                                            client=usage_api.source_of(self.headers.get(usage_api.CLIENT_HEADER)))
@@ -3404,7 +3407,8 @@ class Handler(SimpleHTTPRequestHandler):
             blender = find_blender() if kind not in ("cutout", "mirror", "frame") else None
             work = {
                 # the first frame of a video, cut out: what a Video box hands on (viewer/actionmesh_api.py)
-                "frame": lambda: actionmesh_api.frame_work(OUTPUT_ROOT, str(body.get("video", "")), body.get("start", 0)),
+                "frame": lambda: actionmesh_api.frame_work(OUTPUT_ROOT, str(body.get("video", "")), body.get("start", 0),
+                                                            person=body.get("person")),
                 "cutout": lambda: tool_jobs.cutout_work(OUTPUT_ROOT, str(body.get("picture", ""))),
                 "mirror": lambda: tool_jobs.mirror_work(OUTPUT_ROOT, str(body.get("picture", ""))),
                 "remesh": lambda: tool_jobs.remesh_work(OUTPUT_ROOT, str(body.get("model", "")),
@@ -4840,11 +4844,27 @@ class Handler(SimpleHTTPRequestHandler):
             "status_url": f"/api/animate/{job.id}/status",
         })
 
+    @staticmethod
+    def _canvas_people(plan) -> None:
+        """Refuse a canvas run (ValueError) whose video shows two or more people with nobody
+        picked, saying who is there: asked now, not after the picture and the 3D model."""
+        asked = set()
+        for stage in plan.stages:
+            for settings in (stage.video_settings, stage.copy_settings):
+                key = (settings.get("video"), settings.get("start", 0), settings.get("person"))
+                if key[0] and key not in asked:
+                    asked.add(key)
+                    try:
+                        actionmesh_api.need_person(OUTPUT_ROOT, *key)
+                    except actionmesh_api.video_frames.VideoProblem as problem:
+                        raise ValueError(f"{problem} Set Who to copy on the Video or Copy a video box.") from None
+
     def _copy_video(self, action: str) -> None:
         """Copy a video (viewer/actionmesh_api.py). `upload`: a video in field `file`, kept once it
-        passes every check. `check`: {video, model?, start?, seconds?} answers the part that would
-        be copied, how long it should take and the licence words, and starts nothing. `start`:
-        {model, video, start?, seconds?, seed?} copies it. It is an Animate job: status, events
+        passes every check. `check`: {video, model?, start?, seconds?, person?} answers the part that
+        would be copied, how long it should take, who is in its first frame (`people`) and the
+        licence words, and starts nothing. `start`: {model, video, start?, seconds?, seed?, person?}
+        copies it; with two or more people in the picture and no `person` it is refused in words. It is an Animate job: status, events
         and cancel are the Animate ones (`/api/animate/<id>/...`). Never downloads: with the
         engine missing it answers 503 and points at Setup."""
         if action == "upload":

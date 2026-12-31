@@ -50,8 +50,11 @@ def test_agents_are_told_the_boxes_and_the_limit():
     told = ga.box_types()
     assert told["types"]["video"]["makes"] == "picture" and told["types"]["copyvideo"]["takes"] == ["model", "finished"]
     assert told["types"]["copyvideo"]["settings"] == {"file": "path", "start": {"float": [0.0, 3600.0]},
-                                                      "seconds": {"float": [1.5, 10.0]}, "seed": {"int": [0, 2**31 - 1]}}
+                                                      "seconds": {"float": [1.5, 10.0]}, "person": {"int": [1, 4]},
+                                                      "seed": {"int": [0, 2**31 - 1]}}
+    assert told["types"]["video"]["settings"]["person"] == {"int": [1, 4]}
     notes = " ".join(told["notes"])
+    assert "two or more people" in notes and "Ask the user who; never pick for them." in notes
     assert provenance.ACTIONMESH_USE_LIMIT in notes and "standing like the first frame" in notes
     assert "picture, asset or video box" in notes
 
@@ -90,6 +93,17 @@ def test_a_video_picked_on_the_copy_box_wins_with_its_own_part():
     both = json.loads(json.dumps(LINE))
     both["nodes"][3]["settings"] = {"file": "videos/uploads/other__00000000.mp4"}
     assert ga.plan_graph(both, RECIPES).stages[0].copy_settings == {"video": "videos/uploads/other__00000000.mp4"}
+
+
+def test_the_person_picked_on_the_video_box_goes_to_the_first_frame_and_to_the_copy():
+    line = json.loads(json.dumps(LINE))
+    line["nodes"][0]["settings"]["person"] = 2
+    stage = ga.plan_graph(line, RECIPES).stages[0]
+    assert stage.video_settings["person"] == 2 and stage.copy_settings["person"] == 2
+    assert ga.VIDEO_PERSON == (1, actionmesh_api.video_people.MOST)
+    assert ga.clean_settings("video", {"file": VIDEO, "person": 9}) == {"file": VIDEO}          # nobody is number 9
+    own = graph([node("a1", "asset", file="finish/k/knight.glb"), node("c1", "copyvideo", file=VIDEO, person=1)], [("a1", "c1")])
+    assert ga.plan_graph(own, RECIPES).stages[0].copy_settings == {"video": VIDEO, "person": 1}
 
 
 def test_the_check_says_clearly_when_there_is_no_video_to_be_found():
@@ -244,8 +258,10 @@ def test_the_page_says_the_limit_in_the_same_words_and_names_the_box_by_what_it_
 @needs_node
 def test_the_fields_are_few_plain_and_say_how_the_model_should_stand():
     fields = _js("canvas-settings.js", "console.log(JSON.stringify({ video: m.FIELDS.video, copy: m.FIELDS.copyvideo }))")
-    assert [f[0] for f in fields["video"]] == ["file", "start", "seconds", "goal"]
-    assert [f[0] for f in fields["copy"]] == ["file", "start", "seconds", "seed"]
+    assert [f[0] for f in fields["video"]] == ["file", "start", "seconds", "person", "goal"]
+    assert [f[0] for f in fields["copy"]] == ["file", "start", "seconds", "person", "seed"]
+    who = fields["video"][3]
+    assert who[1] == "Who to copy" and who[4] == [1, 4] and who[5] is True and "1 is the one on the left" in who[2]
     by_key = {f[0]: f for f in fields["copy"]}
     assert "Leave empty to copy the Video box at the start of this line" in by_key["file"][2]
     assert "standing like its first frame" in by_key["file"][2]

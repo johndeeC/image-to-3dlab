@@ -18,7 +18,14 @@ import actionmesh_api as api
 import autorig_api
 import copy_video_stand_in
 from glb_fixtures import copied_video_glb, plain_model_glb
-from video_fixtures import blob_video, bright_cut
+from video_fixtures import (
+    ORANGE,
+    PALE,
+    blob_video,
+    bright_cut,
+    colour_finder,
+    two_people_video,
+)
 
 from image_to_3dlab import provenance, video_frames
 from image_to_3dlab.glb_turn import parse_glb
@@ -38,7 +45,8 @@ def studio_in(tmp_path, *, model=None, seconds=3.0, record=True, **video):
             "license": {"name": "MIT (Pixal3D)", "conditions": ["Pixal3D code and flow weights are MIT licensed."]},
             "output": {"classification": "commercial-clear"}}))
     (output / api.VIDEO_FOLDER).mkdir(parents=True)
-    blob_video(output / api.VIDEO_FOLDER / "Kangaroo hop__1a2b3c4d.mp4", seconds=seconds, **video)
+    (two_people_video if video.pop("two", False) else blob_video)(
+        output / api.VIDEO_FOLDER / "Kangaroo hop__1a2b3c4d.mp4", seconds=seconds, **video)
     manager = autorig_api.AnimateJobManager(output / "animate", activity_root=output)
     ask = {"model": "finish/knight__finish__20261230-100000/knight_20k.glb",
            "video": f"{api.VIDEO_FOLDER}/Kangaroo hop__1a2b3c4d.mp4"}
@@ -397,3 +405,136 @@ def test_one_at_a_time_and_a_copy_can_be_cancelled(tmp_path, monkeypatch):
     worker.join(timeout=30)
     assert job.status == "cancelled" and not manager.busy() and not job.directory.exists()
     assert job.events[-1]["message"] == "Cancelled"
+
+
+# ----------------------------------------------------------------------------- more than one person
+
+def colour_at(picture, x, y):
+    return picture.convert("RGBA").getpixel((x, y))
+
+
+def test_the_person_is_a_whole_number_from_one_and_is_left_out_when_not_asked_for():
+    ask = {"model": "a.glb", "video": "v.mp4"}
+    assert api.clean_request(ask)["person"] is None and api.clean_request({**ask, "person": "2"})["person"] == 2
+    for bad in (0, 5, -1):
+        with pytest.raises(ValueError, match="the person is a number from 1 to 4, counting from the left"):
+            api.clean_request({**ask, "person": bad})
+    with pytest.raises(ValueError, match="the person must be a whole number"):
+        api.clean_request({**ask, "person": 1.5})
+
+
+def test_the_check_says_who_is_in_the_first_frame_and_asks_for_a_pick(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "find_people", colour_finder)
+    output, _, ask = studio_in(tmp_path, two=True)
+    told = api.plan(output, ask)
+    assert [(one["number"], one["where"]) for one in told["people"]] == [(1, "on the left"), (2, "on the right")]
+    assert all(one["picture"].startswith("data:image/jpeg;base64,") and len(one["box"]) == 4 for one in told["people"])
+    assert told["person"] is None and told["choose_person"] == (
+        "There are 2 people in the picture: 1 on the left, 2 on the right. Pick which one to copy: it can only follow one.")
+    picked = api.plan(output, {**ask, "person": 2})
+    assert picked["person"] == 2 and picked["choose_person"] is None and len(picked["people"]) == 2
+    with pytest.raises(video_frames.VideoProblem, match="Person 3 was picked"):
+        api.plan(output, {**ask, "person": 3})
+    one, _, ask1 = studio_in(tmp_path / "one")                                  # one subject: nothing changes
+    alone = api.plan(one, ask1)
+    assert len(alone["people"]) == 1 and alone["person"] is None and alone["choose_person"] is None
+
+
+def test_without_the_people_finder_it_works_as_before_and_a_pick_is_refused_in_words(tmp_path):
+    output, manager, ask = studio_in(tmp_path, two=True)                        # the suite has the finder switched off
+    told = api.plan(output, ask)
+    assert told["people"] == [] and told["person"] is None and told["choose_person"] is None
+    with pytest.raises(video_frames.VideoProblem, match="needs the Mac's own people finder"):
+        api.plan(output, {**ask, "person": 1})
+    assert api.create_job(ask, manager=manager).request["person"] is None
+
+
+def test_starting_is_refused_until_someone_is_picked_and_nothing_is_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(api, "find_people", colour_finder)
+    output, manager, ask = studio_in(tmp_path, two=True)
+    with pytest.raises(video_frames.VideoProblem, match="There are 2 people in the picture: 1 on the left, 2 on the right"):
+        api.create_job(ask, manager=manager)
+    assert not manager.busy() and not (output / "animate").exists()
+    with pytest.raises(video_frames.VideoProblem, match="1 on the left"):
+        api.need_person(output, ask["video"])
+    assert api.need_person(output, ask["video"], 0, 2) == 2
+
+
+def test_a_copy_of_one_person_hands_the_engine_only_that_person_and_records_who(tmp_path, monkeypatch):
+    copy_video_stand_in.install(monkeypatch)
+    monkeypatch.setattr(api, "find_people", colour_finder)
+    _, manager, ask = studio_in(tmp_path, two=True)
+    job = api.create_job({**ask, "seconds": 2, "person": 2}, manager=manager)
+    kept = {}
+    real = api.video_frames.save_frames
+    monkeypatch.setattr(api.video_frames, "save_frames", lambda frames, folder: kept.update(frames=frames) or real(frames, folder))
+    api.run_job(job, manager)
+    assert job.status == "done", job.events[-1]
+    assert "Following the person you picked" in [event.get("message") for event in job.events]
+    assert len(kept["frames"]) == 25
+    for frame in (kept["frames"][0], kept["frames"][12], kept["frames"][-1]):
+        solid = [x for x in range(frame.width) if frame.getpixel((x, 120))[3] > 127]
+        assert 40 <= len(solid) <= 56 and min(solid) > 200                      # the one on the right, and nobody else
+        assert colour_at(frame, solid[len(solid) // 2], 120)[:3] != PALE
+    from PIL import Image
+    with Image.open(job.directory / "input" / "first-frame.png") as first:
+        assert first.getpixel((245, 120))[3] == 255 and first.getpixel((75, 120))[3] == 0
+    record = json.loads(job.rigged.with_suffix(".provenance.json").read_text())
+    assert record["video"]["person"] == {"number": 2, "counted": "from the left, in the first frame of the part",
+                                         "found_with": api.video_people.FINDER}
+    finder = record["parts"][-1]
+    assert finder["part"] == "people finder" and "Apple Vision" in finder["model"] and "nothing is sent" in finder["licence"]
+    assert api.status_payload(job)["person"] == 2 and api.started_payload(job)["person"] == 2
+    assert ORANGE != PALE
+
+
+def test_a_copy_with_nobody_picked_names_no_people_finder_in_its_record(tmp_path, monkeypatch):
+    _, _, job = run(tmp_path, monkeypatch, raw={"seconds": 2})
+    record = json.loads(job.rigged.with_suffix(".provenance.json").read_text())
+    assert "person" not in record["video"] and all(part["part"] != "people finder" for part in record["parts"])
+
+
+def test_a_person_who_cannot_be_followed_is_refused_before_the_background_remover_runs(tmp_path, monkeypatch):
+    copy_video_stand_in.install(monkeypatch)
+    calls = []
+
+    def loses_them(frames):
+        found = colour_finder(frames)
+        if len(frames) > 1:                                                     # the whole part: the pale one is gone after 0.5 s
+            found = [one if number < 6 else [m for m in one if (m > 0.5)[:, 200:].any()] for number, one in enumerate(found)]
+        return found
+    monkeypatch.setattr(api, "find_people", loses_them)
+    monkeypatch.setattr(api, "studio_cutter", lambda: (lambda picture: calls.append(1) or bright_cut(picture), "stand-in"))
+    _, manager, ask = studio_in(tmp_path, two=True)
+    job = api.create_job({**ask, "seconds": 2, "person": 1}, manager=manager)
+    api.run_job(job, manager)
+    assert job.status == "error" and not calls
+    assert job.events[-1]["message"].startswith("The person you picked could not be found from 0.5 s into the part.")
+
+
+def test_the_first_frame_shows_only_the_person_picked(tmp_path, monkeypatch):
+    import tool_jobs
+    from PIL import Image
+
+    monkeypatch.setattr(api, "find_people", colour_finder)
+    output, _, ask = studio_in(tmp_path, two=True)
+    with pytest.raises(video_frames.VideoProblem, match="Pick which one to copy"):
+        api.frame_work(output, ask["video"], 0, cut=bright_cut)(tool_jobs.ToolJob("frame"))
+    made = api.frame_work(output, ask["video"], 0, cut=bright_cut, person=1)(tool_jobs.ToolJob("frame"))
+    with Image.open(output / made["picture"]) as picture:
+        assert picture.getpixel((75, 120))[3] == 255 and picture.getpixel((245, 120))[3] == 0
+    with pytest.raises(ValueError, match="the person is a number from 1 to 4"):
+        api.frame_work(output, ask["video"], 0, person=7)
+
+
+def test_a_big_first_frame_is_looked_at_at_the_size_the_copy_reads(tmp_path, monkeypatch):
+    from PIL import Image
+
+    seen = []
+    monkeypatch.setattr(api, "find_people", lambda frames: seen.append(frames[0].size) or colour_finder(frames))
+    big = Image.new("RGB", (2048, 1536))
+    big.paste(Image.new("RGB", (300, 900), PALE), (300, 300))
+    big.paste(Image.new("RGB", (300, 900), ORANGE), (1400, 300))
+    told = api.people_at(tmp_path / "unused.mp4", 0.0, 2, frame=big)
+    assert seen == [(1024, 768)] and told["person"] == 2
+    assert [shape.shape for shape in told["shapes"]] == [(1536, 2048)] * 2 and told["shapes"][1][700, 1500]

@@ -53,7 +53,7 @@ if str(REPO) not in sys.path:
 
 import moves_api
 
-from image_to_3dlab import host, video_copy_glb, video_frames
+from image_to_3dlab import host, video_copy_glb, video_frames, video_people
 from image_to_3dlab.host import venv_python
 from image_to_3dlab.provenance import (
     ACTIONMESH_USE_LIMIT,
@@ -328,8 +328,12 @@ def clean_request(raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
         seed = secrets.randbelow(engine.max_seed + 1)
     elif not 0 <= seed <= engine.max_seed:
         raise ValueError(f"the seed must be between 0 and {engine.max_seed}")
+    person = _number(raw, "person", int, "the person")
+    if person is not None and not 1 <= person <= video_people.MOST:
+        raise ValueError(f"the person is a number from 1 to {video_people.MOST}, counting from the left of the picture")
     return {"kind": "copy-video", "engine": engine.id, "model": model, "video": video,
             "start": round(start, 2), "seconds": None if seconds is None else round(seconds, 1), "seed": seed,
+            "person": person,
             "name": " ".join(str(raw.get("name") or "").split())[:60]}
 
 
@@ -395,6 +399,55 @@ def keep_video_upload(output: Path, name: Any, data: bytes) -> dict[str, Any]:
     return {"video": relative, **facts}
 
 
+def find_people(frames: list[Any]) -> list[list[Any]] | None:
+    """Who is in each picture (`video_people.find_people`). Here by name so a test can stand in
+    for the Mac's people finder."""
+    return video_people.find_people(frames)
+
+
+def people_at(video: Path, start: float, person: int | None = None, *, longest: int = video_frames.LONGEST_SIDE,
+              frame: Any = None) -> dict[str, Any]:
+    """Who is in the first frame of the part, and who is to be copied: {frame, shapes (left to
+    right), people (what the form shows), person (the checked pick, or None when there is
+    nothing to choose), choose (the words asking for a pick, when one is needed and missing)}.
+    Without the people finder there is nobody to tell apart: people is empty, and a pick is
+    refused in words. A pick that names nobody is refused too (`VideoProblem`)."""
+    if frame is None:
+        frame = video_frames.read_frames(video, start, 0.0, ACTIONMESH.fps, longest=longest)[0]
+    # always looked at at the size the copy reads, so the form, the first frame and the copy count the same people
+    small = video_frames.smaller(frame.size)
+    found = find_people([frame if small == frame.size else frame.resize(small)])
+    if found is not None and small != frame.size:
+        from PIL import Image
+
+        found = [[Image.fromarray(mask).resize(frame.size, Image.BILINEAR) for mask in found[0]]]
+    if found is None:
+        if person is not None:
+            raise video_frames.VideoProblem(video_people.no_finder_words())
+        return {"frame": frame, "shapes": [], "people": [], "person": None, "choose": None}
+    shapes = video_people.people_in(found[0])
+    people = video_people.describe(frame, shapes)
+    choose = None
+    try:
+        person = video_people.pick(people, person)
+    except video_frames.VideoProblem as problem:
+        if person is not None:
+            raise
+        choose = str(problem)
+    return {"frame": frame, "shapes": shapes, "people": people, "person": person, "choose": choose}
+
+
+def need_person(output: Path, video: str, start: Any = 0, person: Any = None) -> int | None:
+    """Refuse (`VideoProblem`) a video with two or more people in it and nobody picked, saying
+    who is there. A second or so, so it is asked before the slow steps of a run. Returns the pick."""
+    source = resolve(output, video, video_frames.VIDEO_SUFFIXES, "a video")
+    asked = clean_request({"model": "not-yet.glb", "video": video, "start": start, "person": person})
+    seen = people_at(source, asked["start"], asked["person"])
+    if seen["choose"]:
+        raise video_frames.VideoProblem(seen["choose"])
+    return seen["person"]
+
+
 def plan(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
     """Everything that can be known before the run, for the form and for agents: the video's
     facts, the part that will be copied, how long it should take, and the licence words. Reads
@@ -406,7 +459,9 @@ def plan(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, A
         video_copy_glb.check_model(resolve(output, request["model"], MODEL_SUFFIXES, "a 3D model").read_bytes())
     facts = video_frames.probe(video)
     part = fit_part(request, facts, engine)
+    seen = people_at(video, request["start"], request["person"])
     return {"video": {"path": request["video"], **facts}, **part, "fps": engine.fps,
+            "people": seen["people"], "person": seen["person"], "choose_person": seen["choose"],
             "use_limit": USE_LIMIT, "model_hint": MODEL_HINT}
 
 
@@ -431,9 +486,10 @@ def licence_block(engine: CopyEngine = ACTIONMESH, source: dict[str, Any] | None
     return block
 
 
-def parts_used(engine: CopyEngine = ACTIONMESH, remover: str | None = None) -> list[dict[str, Any]]:
+def parts_used(engine: CopyEngine = ACTIONMESH, remover: str | None = None, people: bool = False) -> list[dict[str, Any]]:
     """Everything a copy ran through, each with its own licence: the three models in the
-    download, the port's code, Meta's code it ports, and the background remover."""
+    download, the port's code, Meta's code it ports, the background remover, and the Mac's
+    people finder when one person was picked out of several."""
     used = [{"part": part.label, "does": part.does, "model": part.repo, "revision": part.revision,
              "licence": part.licence, "licence_url": part.licence_url,
              "classification": part.classification} for part in engine.parts]
@@ -446,6 +502,10 @@ def parts_used(engine: CopyEngine = ACTIONMESH, remover: str | None = None) -> l
     if remover:
         used.append({"part": "background remover", "does": "Clears the background of each frame.",
                      "model": f"rembg/{remover}", "licence": MATTE_LICENSES.get(remover, "see the remover's card"),
+                     "classification": "commercial-clear"})
+    if people:
+        used.append({"part": "people finder", "does": "Finds the people in each frame, so one can be followed.",
+                     "model": video_people.FINDER, "licence": "Part of macOS. Runs on this Mac; nothing is sent anywhere.",
                      "classification": "commercial-clear"})
     return used
 
@@ -472,9 +532,12 @@ def copy_record(job: Any, facts: dict[str, Any], *, moving: bool, remover: str |
                    "revision": engine.revision, "code": engine.code_repo, "code_commit": engine.code_commit,
                    "seed": request["seed"], "steps": engine.steps, "windows": windows(part["frames"], engine.window),
                    "notes": list(job.notes)},
-        "parts": parts_used(engine, remover),
+        "parts": parts_used(engine, remover, people=bool(request.get("person"))),
         "source_record": job.source_record,
     }
+    if request.get("person"):
+        record["video"]["person"] = {"number": request["person"], "counted": "from the left, in the first frame of the part",
+                                     "found_with": video_people.FINDER}
     if moving:
         record["motion"] = {"preset": job.clip, "label": job.clip.replace("-", " "), "made_with": ENGINE_NAME,
                             "license": {"name": engine.licence.license_name, "url": engine.licence.license_url,
@@ -526,23 +589,30 @@ def studio_cutter() -> tuple[Any, str]:
     return (lambda picture: matte.cut_out(picture, session)[0]), getattr(session, "model_name", matte.matte_model())
 
 
-def frame_work(output: Path, video: str, start: Any = 0, cut: Any = None):
+def frame_work(output: Path, video: str, start: Any = 0, cut: Any = None, person: Any = None):
     """The tool job behind a Video box and "From a video": the first frame of the part, its
     background cleared, as a picture in output/images/. A 3D engine builds from it, so the model
-    starts standing as the video does."""
+    starts standing as the video does. With more than one person in it, `person` (from 1, left
+    to right) says who: the picture shows only them, and with nobody picked it is refused."""
     import tool_jobs
 
     source = resolve(output, video, video_frames.VIDEO_SUFFIXES, "a video")
     begin = _number({"start": start}, "start", float, "the start") or 0.0
     if not 0.0 <= begin <= 3600.0:
         raise ValueError("the start is how many seconds into the video to begin, 0 or more")
+    who = clean_request({"model": "not-yet.glb", "video": video, "person": person})["person"]
 
     def work(job: Any) -> dict[str, Any]:
         job.emit("Reading the first frame", 20)
         frame = video_frames.read_frames(source, begin, 0.0, ACTIONMESH.fps, longest=FRAME_SIDE)[0]
+        seen = people_at(source, begin, who, frame=frame)
+        if seen["choose"]:
+            raise video_frames.VideoProblem(seen["choose"])
         job.emit("Cutting out the background", 50)
         cutter = cut or studio_cutter()[0]
         cleared = video_frames.cut_frames([frame], cutter)
+        if seen["person"]:
+            cleared = [video_people.cut_one(cleared[0], seen["shapes"], seen["person"])]
         video_frames.check_subject(cleared, ACTIONMESH.fps)
         target = tool_jobs.made_path(output, "images", tool_jobs.stem_of(source), "frame", ".png")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -622,6 +692,10 @@ def create_job(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None
     video_copy_glb.check_model(data)
     facts = video_frames.probe(video)
     part = fit_part(request, facts, engine)
+    seen = people_at(video, request["start"], request["person"])
+    if seen["choose"]:
+        raise video_frames.VideoProblem(seen["choose"])
+    request["person"] = seen["person"]
     with manager.lock:
         if manager.busy():
             raise RuntimeError("an Animate job is already running")
@@ -661,7 +735,7 @@ def status_payload(job: Any) -> dict[str, Any]:
     return {"status": job.status, "kind": job.kind, "log_tail": "\n".join(job.log_lines)[-4000:],
             "last_event": job.events[-1] if job.events else None,
             "model": job.request["model"], "video": job.request["video"], "seed": job.request["seed"],
-            **job.part, "made": job.made, "use_limit": USE_LIMIT}
+            "person": job.request.get("person"), **job.part, "made": job.made, "use_limit": USE_LIMIT}
 
 
 class Cancelled(RuntimeError):
@@ -674,6 +748,13 @@ def prepare_frames(job: Any, cut: Any = None) -> str | None:
     engine, part = job.engine, job.part
     job.emit({"phase": "frames", "overall_pct": 1, "message": "Reading the video"})
     frames = video_frames.read_frames(job.video_path, part["start"], part["seconds"], engine.fps)
+    followed = None
+    if job.request.get("person"):       # before the remover: a person who cannot be followed is refused in seconds
+        job.emit({"phase": "frames", "overall_pct": 1, "message": "Following the person you picked"})
+        found = find_people(frames)
+        if found is None:
+            raise video_frames.VideoProblem(video_people.no_finder_words())
+        followed = video_people.follow(frames, found, job.request["person"], engine.fps)
     remover = None
     if cut is None:
         cut, remover = studio_cutter()
@@ -685,6 +766,8 @@ def prepare_frames(job: Any, cut: Any = None) -> str | None:
                   "message": f"Cutting out frame {done} of {total}"})
 
     cleared = video_frames.cut_frames(frames, cut, tell)
+    if followed is not None:
+        cleared = video_people.cut_people(cleared, followed)
     job.notes += video_frames.check_subject(cleared, engine.fps)
     for note in job.notes:
         job.append_log(note)
@@ -810,6 +893,7 @@ def start(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None, out
 def started_payload(job: Any) -> dict[str, Any]:
     """What the caller is told when a copy starts: where to follow it, the part, the estimate
     and the licence words, before a minute of work is done."""
-    return {"job_id": job.id, "kind": job.kind, "engine": job.engine.id, "seed": job.request["seed"], **job.part,
+    return {"job_id": job.id, "kind": job.kind, "engine": job.engine.id, "seed": job.request["seed"],
+            "person": job.request.get("person"), **job.part,
             "use_limit": USE_LIMIT, "events_url": f"/api/animate/{job.id}/events",
             "status_url": f"/api/animate/{job.id}/status"}

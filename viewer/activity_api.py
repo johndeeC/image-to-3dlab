@@ -51,8 +51,8 @@ STEP_MADE = {"picture": "picture", "back": "back", "model": "model", "finished":
              "fix": "picture", "frame": "picture", "copied": "animated"}
 # The Finish choices a plan may carry (the same ones the Steps panel's Finish sends).
 MOVE_KEYS = ("speed", "arm_spread", "in_place")
-VIDEO_KEYS = ("video", "start")                  # what a plan may tell the first-frame job
-COPY_KEYS = ("video", "start", "seconds", "seed")   # ...and Copy a video (viewer/actionmesh_api.py checks them)
+VIDEO_KEYS = ("video", "start", "person")        # what a plan may tell the first-frame job
+COPY_KEYS = ("video", "start", "seconds", "seed", "person")   # ...and Copy a video (viewer/actionmesh_api.py checks them)
 SPLIT_KEYS = ("names",)       # what a plan may tell the props job (props_api.normalise_names checks them)
 RIG_KEYS = ("bone_names",)   # what a plan may tell the rig job (autorig_api checks the value)
 # Every Detail choice the studio and agents offer must be able to pass (mcp_server.FINISH_DETAILS):
