@@ -32,6 +32,8 @@ On the canvas it is two boxes, **Video** and **Copy a video**: see [canvas](canv
   name. It should show all of one subject, the whole way through, clear of what is behind it.
 - **Which part**: **Start** and **Length** in seconds. Length is 1.5 to 10 seconds; left
   blank it is 4, or what the video has. Outside that is refused, never trimmed to fit.
+- **Who should it copy?** Shown only when the first frame of the part has two or more people
+  in it: a small picture of each, numbered from the left. Pick one. See below.
 - **Seed**, under Advanced: the same seed gives the same result. Blank is a new try each time.
 
 The part is read at 12 frames a second whatever the video's own rate, and the move is saved at
@@ -47,6 +49,31 @@ A video it cannot follow is refused in seconds, in words, before the long part:
 | Nothing to follow in a frame | "No subject was found 1.3 s into the part." |
 | The subject walks out | "The subject leaves the picture 2.1 s into the part (at the right)." |
 | The model already moves | "That model already has a skeleton or a move. Pick it as it was before Rig." |
+| Two people, nobody picked | "There are 2 people in the picture: 1 on the left, 2 on the right. Pick which one to copy: it can only follow one." |
+| The picked person goes missing | "The person you picked could not be found from 2.4 s into the part. Pick a part where they stay in view, or pick someone else." |
+| The picked person is stuck to someone | "The person you picked is too close to someone else to tell them apart, from 1.8 s into the part for over 0.5 s. Pick a part where they stand apart more, or pick someone else." |
+
+## More than one person
+
+It can only follow one. With two people in the picture it used to copy one and leave the other
+standing frozen beside them, without a word. Now it asks.
+
+- **Who is there** is read from the first frame of the part, counted from the left: 1, 2, up to
+  4. Someone far off in the background is not counted. Change Start and it looks again, and
+  your pick is cleared, since people can swap sides.
+- **Only that person reaches the engine.** They are followed frame by frame and everyone else
+  is cut away, with the same clean edge as before. For "From a video" the model is built from
+  that person alone too.
+- **What they hold is left out**: a sword, a stick, a racket. A thin thing is the first to
+  flicker in and out, so it goes in every frame alike. A short stub at the hand can stay.
+- **Crossing and touching** is bridged for up to half a second, from where each person was
+  before and after. Longer than that is refused with the time, as above. Two people in the
+  same clothes are split by position alone, which is rougher.
+- **It is the Mac's own people finder** (Apple Vision, macOS 14 or newer). Nothing is
+  downloaded and nothing leaves the machine. The record beside the result says who was picked
+  and that this was used. Where it is missing, Copy a video works as it did before: it does
+  not ask, and takes the whole subject.
+- With one person, or a video of an animal or a thing, nothing changes.
 
 ## How long it takes
 
@@ -157,6 +184,10 @@ video)` says what would run and what the licence allows, and starts nothing; `co
 starts it, once you have said yes. `copy_video_status` follows it. On a canvas the boxes are
 `video` and `copyvideo`. No tool downloads the engine: `install_backend("copy-video")` asks first.
 
+With two or more people in the video, `add_video` and `copy_video` answer `people` (a number
+and where each stands) and `ask_user`. The agent asks you which one, then passes `person`. It
+never picks for you, and nothing starts without it.
+
 ## How well it follows
 
 Checked by eye on 2026-12-30, on four runs beside their videos:
@@ -174,3 +205,10 @@ So a good model you already have gives the best result. From a video alone, pick
 every limb stands clear, as in an A-pose; seen from the side, limbs often overlap.
 
 Not tried: a real filmed video with a busy background, or a subject that turns right round.
+
+**Picking one of two people**, checked on 2026-12-30 on five 6-second parts of two fencers
+(73 frames each), both people each time: the pick was followed to the last frame in all ten.
+Against outlines drawn by hand on four of the videos, the cut-out agreed 93 to 98% on average,
+and 81% on the worst single frame (one fencer lying on the floor). What is left to see by eye:
+the other fencer's blade across the picked one's back for a few frames, and a stub of their
+own sword at the hand. Not tried through the engine yet, and not on two people dressed alike.

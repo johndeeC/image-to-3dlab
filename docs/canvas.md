@@ -272,6 +272,10 @@ The model is built from the video's first frame, so it stands as the video start
 the one thing a model you already have cannot promise: with **Your 3D model → Copy a video**,
 pick a video on the Copy box, and the model should be standing like its first frame.
 
+If the video shows two or more people, set **Who to copy** (under More settings) on the Video
+box, or on the Copy box when the video is picked there: 1 is the one on the left. Left empty,
+the check refuses and says who is there, before anything runs.
+
 With no video on the box and no Video box on its line, the check says "Copy a video: there is
 no video to copy. Pick one on this box, or start its line with a Video box." Made again, the
 box gives another try (a new seed) unless you set **Seed**. The result is not a skeleton, so
