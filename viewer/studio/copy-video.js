@@ -26,14 +26,44 @@ export function videoFileProblem(file, tool) {
 /** A number box's value: '' stays unset, anything else is sent for the server to judge. */
 const number = (raw) => (raw === '' || raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw));
 
-/** The part of the video asked for: {video, start?, seconds?, seed?}. Blank boxes are left out,
- *  so the server picks the usual length and a fresh seed. */
-export function partRequest({ video, start, seconds, seed }) {
+/** The part of the video asked for: {video, start?, seconds?, seed?, person?}. Blank boxes are
+ *  left out, so the server picks the usual length and a fresh seed. `person` is who to copy when
+ *  the video shows more than one: 1 is the one on the left. */
+export function partRequest({ video, start, seconds, seed, person }) {
   const body = { video };
   if (number(start) != null) body.start = number(start);
   if (number(seconds) != null) body.seconds = number(seconds);
   if (number(seed) != null) body.seed = Math.trunc(number(seed));
+  if (number(person) != null) body.person = Math.trunc(number(person));
   return body;
+}
+
+/** The pick that still makes sense after the server has looked again: the same person, when
+ *  the part starts where it did and shows as many people; otherwise nobody. */
+export function keptPerson(picked, before, plan) {
+  const people = plan?.people || [];
+  if (people.length < 2 || !picked || picked > people.length) return null;
+  if (!before || Number(before.start) !== Number(plan.start) || (before.people || []).length !== people.length) return null;
+  return picked;
+}
+
+/** What is still missing before it can start, in words, or '' when nothing is. */
+export function personProblem(plan, picked) {
+  const people = plan?.people || [];
+  if (people.length < 2 || picked) return '';
+  return `There are ${people.length} people in the video. Pick who it should copy.`;
+}
+
+/** "Who should it copy?": one real radio button for each person in the first frame of the part,
+ *  each with their small picture. '' with one person or none: nothing to choose. */
+export function peopleHtml(people, picked, group = 'cv-person') {
+  if (!people || people.length < 2) return '';
+  return `<fieldset class="who-pick"><legend>Who should it copy?</legend>
+      <div class="who-row">${people.map((one) => `<label class="who-one">
+        <input type="radio" class="vh" name="${esc(group)}" value="${esc(one.number)}"${Number(picked) === one.number ? ' checked' : ''}>
+        <img src="${esc(one.picture)}" alt="">
+        <span>${esc(one.number)}, ${esc(one.where)}</span></label>`).join('')}</div>
+      <small class="hint">It follows one person. What they hold in a hand is left out.</small></fieldset>`;
 }
 
 /** What "Copy a video" on a model you have sends. */
@@ -48,12 +78,12 @@ export function copyVideoModel(asset) {
 
 /** The plan "From a video" hands the studio's run: Create's own kind of plan, so it shows and
  *  resumes like any other run. */
-export function fromVideoPlan({ video, name, start, seconds, seed, engine, want = 'character' }) {
-  const part = partRequest({ video, start, seconds, seed });
+export function fromVideoPlan({ video, name, start, seconds, seed, person, engine, want = 'character' }) {
+  const part = partRequest({ video, start, seconds, seed, person });
   return {
     have: 'video', want, steps: [...FROM_VIDEO_STEPS], engine,
     description: name || 'From a video',
-    videoSettings: { video, ...(part.start != null ? { start: part.start } : {}) },
+    videoSettings: { video, ...(part.start != null ? { start: part.start } : {}), ...(part.person != null ? { person: part.person } : {}) },
     copySettings: part,
     // never stood upright: the model must stay in the pose the video starts in
     finishSettings: want === 'character' ? { height_m: 1.8 } : {},
@@ -91,6 +121,7 @@ function partFields(tool) {
       <label class="field"><span>Length (s)</span><input type="number" data-cv="seconds" min="${esc(l.min_seconds)}" max="${esc(l.max_seconds)}" step="0.1" placeholder="${esc(l.default_seconds)}"></label>
     </div>
     <small class="hint">Which part to copy: ${esc(l.min_seconds)} to ${esc(l.max_seconds)} seconds.</small>
+    <div data-cv="who"></div>
     <details class="adv"><summary>Advanced</summary>
       <label class="field"><span>Seed</span><input type="number" data-cv="seed" min="0" max="${esc(l.max_seed)}" step="1" placeholder="A new try each time">
         <small class="hint">The same seed gives the same result.</small></label></details>
@@ -149,6 +180,8 @@ export function fromVideoHtml(tool, engines = []) {
 
 // ------------------------------------------------------------------ the page (DOM from here on)
 
+let forms = 0;   // each form's radio buttons are a group of their own
+
 async function postJson(fetchImpl, url, body) {
   const response = await fetchImpl(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
   const payload = await response.json().catch(() => ({}));
@@ -162,21 +195,33 @@ async function postJson(fetchImpl, url, body) {
 export function wirePart(root, tool, { model = null, more = '', fetchImpl = fetch } = {}) {
   const at = (key) => root.querySelector(`[data-cv="${key}"]`);
   const say = (text) => { at('say').textContent = text; };
-  let kept = null, checked = null, turn = 0;
-  const asked = () => ({ video: kept?.video, start: at('start').value, seconds: at('seconds').value, seed: at('seed').value });
+  let kept = null, checked = null, turn = 0, person = null, seen = null;
+  const group = `cv-person-${++forms}`;
+  const asked = () => ({ video: kept?.video, start: at('start').value, seconds: at('seconds').value, seed: at('seed').value, person });
+  const told = () => say([partWords(checked) + more, personProblem(checked, person)].filter(Boolean).join(' '));
+  /** Draw who is in the part's first frame. A click, or the arrow keys, picks one. */
+  const showPeople = () => {
+    const who = at('who');
+    who.innerHTML = peopleHtml(checked?.people, person, group);
+    for (const radio of who.querySelectorAll('input')) radio.onchange = () => { person = Number(radio.value); told(); };
+  };
   const check = async () => {
     checked = null;
     if (!kept) return;
     const mine = ++turn;
     try {
-      const plan = await postJson(fetchImpl, '/api/copy-video/check', model ? copyVideoRequest(asked(), model) : partRequest(asked()));
+      // looked at without the pick: the answer says who is there, and the pick is kept only if it still fits
+      const plan = await postJson(fetchImpl, '/api/copy-video/check', model ? copyVideoRequest({ ...asked(), person: null }, model) : partRequest({ ...asked(), person: null }));
       if (mine !== turn) return;   // a newer look is on its way
-      checked = plan;
-      say(partWords(plan) + more);
-    } catch (error) { if (mine === turn) say(error.message); }
+      person = keptPerson(person, seen, plan);
+      checked = seen = plan;
+      showPeople();
+      told();
+    } catch (error) { if (mine === turn) { person = null; showPeople(); say(error.message); } }
   };
   at('file').onchange = async () => {
-    kept = checked = null;
+    kept = checked = seen = person = null;
+    showPeople();
     const file = at('file').files?.[0];
     at('picked').textContent = file?.name || 'Drop a video here, or click to choose';
     const problem = videoFileProblem(file, tool);
@@ -206,7 +251,9 @@ export function wirePart(root, tool, { model = null, more = '', fetchImpl = fetc
     name: () => at('file').files?.[0]?.name?.replace(/\.[^.]+$/, '') || '',
     ready: () => {
       if (!kept) { say(videoFileProblem(at('file').files?.[0], tool) || 'Still looking at the video…'); return null; }
-      return checked ? asked() : null;   // not checked: the line already says why
+      if (!checked) return null;         // not checked: the line already says why
+      if (personProblem(checked, person)) { told(); at('who').querySelector('input')?.focus(); return null; }
+      return asked();
     },
   };
 }

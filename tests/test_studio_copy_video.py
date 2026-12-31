@@ -127,6 +127,9 @@ def test_from_a_video_is_a_plan_the_studio_s_own_run_takes(monkeypatch):
     assert out["plan"]["copySettings"] == {"video": "videos/uploads/hop.mp4", "start": 0.5}
     assert _run("console.log(JSON.stringify(m.fromVideoPlan({ video: 'v.mp4', want: 'prop' }).finishSettings))") == {}   # never tilted out of its pose
     assert out["plan"]["engine"] == "pixal3d" and out["plan"]["finishSettings"] == {"height_m": 1.8}
+    who = _run("""const plan = m.fromVideoPlan({ video: 'v.mp4', start: '1', person: 2, engine: 'pixal3d' });
+      console.log(JSON.stringify([plan.videoSettings, plan.copySettings]))""")
+    assert who == [{"video": "v.mp4", "start": 1, "person": 2}, {"video": "v.mp4", "start": 1, "person": 2}]   # the model and the move: the same person
     words = words_of(out["html"])
     assert words.startswith("Create Start from a video Builds the 3D model from the first frame of the part you pick, so it "
                             "starts in the right pose, then makes it copy the video. Start where arms, legs and tail are "
@@ -175,7 +178,8 @@ def test_picking_a_video_sends_it_checks_it_and_says_what_is_wrong_before_anythi
     told = tool(monkeypatch)
     out = _run("""
       const el = (extra = {}) => ({ value: '', textContent: '', hidden: false, disabled: false, files: [], ...extra });
-      const parts = { file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({ hidden: true }), picked: el(), drop: el() };
+      const parts = { file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({ hidden: true }), picked: el(), drop: el(),
+        who: el({ querySelectorAll: () => [], querySelector: () => null }) };
       const form = { querySelector: (sel) => parts[sel.match(/data-cv="(\\w+)"/)[1]] };
       const card = { querySelector: (sel) => (sel.includes('"form"') ? form : null) };
       const sent = [];
@@ -251,3 +255,97 @@ def test_starting_from_a_video_waits_its_turn_and_can_go_back(monkeypatch):
       console.log(JSON.stringify({ back, added: added.length, held, free, picture: handle.canUseLibraryPicture() }))""", tool(monkeypatch))
     assert out == {"back": 1, "added": 1, "picture": False, "free": [False, True],
                    "held": [True, False, "“Knight” is being made. One thing at a time: you can start this when it is done."]}
+
+
+# ----------------------------------------------------------------------------- more than one person
+
+PEOPLE = [{"number": 1, "where": "on the left", "box": [0.1, 0.1, 0.3, 0.9], "picture": "data:image/jpeg;base64,AAAA"},
+          {"number": 2, "where": "on the right", "box": [0.6, 0.1, 0.8, 0.9], "picture": "data:image/jpeg;base64,BBBB"}]
+
+
+@needs_node
+def test_who_should_it_copy_is_real_radio_buttons_with_a_picture_each():
+    out = _run(f"""const people = {json.dumps(PEOPLE)};
+      console.log(JSON.stringify({{ two: m.peopleHtml(people, 2, 'g1'), one: m.peopleHtml(people.slice(0, 1), null), none: m.peopleHtml([], null),
+        missing: m.peopleHtml(undefined, null) }}))""")
+    assert out["one"] == "" and out["none"] == "" and out["missing"] == ""               # nothing to choose: nothing shown
+    html = out["two"]
+    assert words_of(html) == ("Who should it copy? 1, on the left 2, on the right "
+                              "It follows one person. What they hold in a hand is left out.")
+    assert html.count('type="radio"') == 2 and html.count('name="g1"') == 2 and "<fieldset" in html and "<legend>" in html
+    assert 'value="2" checked' in html and 'value="1" checked' not in html
+    assert html.count("<label") == 2 and 'src="data:image/jpeg;base64,AAAA"' in html and html.count('alt=""') == 2
+    css = (STUDIO / "studio.css").read_text(encoding="utf-8")
+    block = css[css.index(".who-pick {"):css.index(".extra {")]
+    assert ".who-one:has(:focus-visible) { outline: 2px solid var(--focus)" in block     # the keyboard's place is seen
+    assert ".who-one:has(:checked)" in block and "flex-wrap: wrap" in block               # the pick is seen; it wraps on a phone
+    assert not re.search(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", block)                          # the studio's own colours only
+
+
+@needs_node
+def test_a_pick_is_kept_only_while_it_still_makes_sense():
+    out = _run(f"""const people = {json.dumps(PEOPLE)};
+      const before = {{ start: 0, people }};
+      console.log(JSON.stringify([
+        m.keptPerson(2, before, {{ start: 0, people }}),               // only the length changed
+        m.keptPerson(2, before, {{ start: 1.5, people }}),             // another first frame: they may have changed sides
+        m.keptPerson(2, before, {{ start: 0, people: people.slice(0, 1) }}),
+        m.keptPerson(2, null, {{ start: 0, people }}),
+        m.keptPerson(null, before, {{ start: 0, people }}),
+        m.personProblem({{ people }}, null), m.personProblem({{ people }}, 1), m.personProblem({{ people: people.slice(0, 1) }}, null),
+        m.personProblem(null, null),
+        m.partRequest({{ video: 'v.mp4', person: 2 }}), m.partRequest({{ video: 'v.mp4', person: null }}),
+        m.copyVideoRequest({{ video: 'v.mp4', person: '1' }}, 'm.glb')]))""")
+    assert out[:5] == [2, None, None, None, None]
+    assert out[5:9] == ["There are 2 people in the video. Pick who it should copy.", "", "", ""]
+    assert out[9:] == [{"video": "v.mp4", "person": 2}, {"video": "v.mp4"}, {"model": "m.glb", "video": "v.mp4", "person": 1}]
+
+
+@needs_node
+def test_with_two_people_the_button_says_what_is_missing_then_sends_the_pick(monkeypatch):
+    told = tool(monkeypatch)
+    out = _run(f"""const people = {json.dumps(PEOPLE)};
+      const el = (extra = {{}}) => ({{ value: '', textContent: '', hidden: false, disabled: false, files: [], ...extra }});
+      let radios = [];
+      const who = el({{ innerHTML: '', focused: 0,
+        querySelectorAll: () => (radios = [...who.innerHTML.matchAll(/type="radio"[^>]*value="(\\d)"/g)].map((hit) => ({{ value: hit[1] }}))),
+        querySelector: () => ({{ focus: () => {{ who.focused += 1; }} }}) }});
+      const parts = {{ file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({{ hidden: true }}), picked: el(), drop: el(), who }};
+      const form = {{ querySelector: (sel) => parts[sel.match(/data-cv="(\\w+)"/)[1]] }};
+      const card = {{ querySelector: (sel) => (sel.includes('"form"') ? form : null) }};
+      const sent = [];
+      let shown = people;
+      const fetchImpl = async (url, init) => {{
+        sent.push([url, init.body instanceof FormData ? 'file' : JSON.parse(init.body || 'null')]);
+        if (url.endsWith('/upload')) return {{ ok: true, json: async () => ({{ video: 'videos/uploads/two__1.mp4', seconds: 8 }}) }};
+        if (url.endsWith('/check')) return {{ ok: true, json: async () => ({{ start: Number(parts.start.value) || 0, seconds: 4, video: {{ seconds: 8 }}, estimate: 'About 1 minute.', people: shown }}) }};
+        return {{ ok: true, json: async () => ({{ job_id: 'j', status_url: '/api/animate/j/status' }}) }};
+      }};
+      const follow = () => ({{ done: Promise.resolve({{ status: 'done', made: {{ clip: 'two' }} }}) }});
+      m.wireCopyVideo(card, FINISHED, {{ copyVideo: T, onDone: async () => {{}} }}, {{ fetchImpl, follow }});
+      const said = [];
+      parts.file.files = [{{ name: 'two.mp4', size: 4 }}];
+      await parts.file.onchange(); said.push(parts.say.textContent);
+      const drawn = who.innerHTML;
+      await parts.go.onclick(); said.push(parts.say.textContent);          // nobody picked: it says so and starts nothing
+      const startedEarly = sent.some(([url]) => url.endsWith('/api/copy-video'));
+      radios[1].onchange(); said.push(parts.say.textContent);              // picked the one on the right
+      parts.seconds.value = '6'; await parts.start.onchange();             // only the length changed: the pick stays
+      const kept = who.innerHTML.includes('value="2" checked');
+      parts.start.value = '2'; await parts.start.onchange(); said.push(parts.say.textContent);   // another first frame: asked again
+      const cleared = !who.innerHTML.includes('checked');
+      radios[0].onchange();
+      shown = people.slice(0, 1); parts.start.value = '3'; await parts.start.onchange();         // one person left: no question
+      const gone = who.innerHTML;
+      shown = people; parts.start.value = '0'; await parts.start.onchange();
+      radios[1].onchange(); await parts.go.onclick();
+      console.log(JSON.stringify({{ said, drawn, startedEarly, kept, cleared, gone, focused: who.focused, sent }}))""", told)
+    need = "There are 2 people in the video. Pick who it should copy."
+    assert out["said"] == [f"Copies 4 s of a 8 s video. About 1 minute. {need}", f"Copies 4 s of a 8 s video. About 1 minute. {need}",
+                           "Copies 4 s of a 8 s video. About 1 minute.", f"Copies 4 s from 2 s of a 8 s video. About 1 minute. {need}"]
+    assert "Who should it copy?" in out["drawn"] and out["drawn"].count('type="radio"') == 2
+    assert out["startedEarly"] is False and out["focused"] == 1          # the keyboard is put on the choice
+    assert out["kept"] is True and out["cleared"] is True and out["gone"] == ""
+    checks = [body for url, body in out["sent"] if url.endswith("/check")]
+    assert all("person" not in body for body in checks)                  # it looks afresh each time; the pick goes with the start
+    assert out["sent"][-1] == ["/api/copy-video", {"model": "finish/k/k_20k.glb", "video": "videos/uploads/two__1.mp4", "start": 0, "seconds": 6, "person": 2}]
