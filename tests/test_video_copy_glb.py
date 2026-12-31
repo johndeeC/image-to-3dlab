@@ -1,11 +1,16 @@
 """image_to_3dlab/video_copy_glb.py: which models the engine can animate, said in words, and the
-two small edits made to the file around the run."""
+small edits made to the file around the run."""
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
-from glb_fixtures import copied_video_glb, plain_model_glb, with_buttons
+from glb_fixtures import (
+    copied_video_glb,
+    plain_model_glb,
+    with_buttons,
+    with_inner_skin,
+)
 
 from image_to_3dlab import video_copy_glb as vg
 from image_to_3dlab.glb_turn import build_glb, parse_glb
@@ -133,3 +138,67 @@ def test_when_nothing_moves_there_is_nothing_to_tie_a_part_to(tube):
         channel["target"]["node"] = len(document["nodes"]) - 1        # the move turns something else
     frozen = build_glb(document, binary)
     assert vg.hold_loose_parts(frozen) == (frozen, 0)
+
+
+# ----------------------------------------------------------------------------- hollow models
+
+@pytest.fixture
+def pipe(tmp_path):
+    """A bending tube fine enough to be a wall: 41 rings of 32."""
+    return copied_video_glb(tmp_path / "pipe.glb", joints=48, frames=8, rings=41, around=32)
+
+
+def between_the_skins(data: bytes, count: int) -> np.ndarray:
+    """How far each inner point gets from the outer point it lies against, beyond the wall's own 12 mm, at its worst."""
+    model = vg._Skinned(data)
+    return model.apart(np.arange(count, 2 * count), np.arange(count))
+
+
+@pytest.mark.parametrize("joined", [True, False], ids=["open at the ends", "sealed"])
+def test_the_inside_of_a_hollow_model_goes_with_its_outside(pipe, joined):
+    """The figure with four hands: the engine moved the arms and left their inner skin behind."""
+    count = len(pipe["vertices"])
+    made = with_inner_skin(pipe, around=32, joined=joined)
+    assert between_the_skins(made, count).max() > 0.5                 # half a metre behind
+    fixed, share = vg.hold_inner_skin(made)
+    assert between_the_skins(fixed, count).max() < 0.03 and 0.4 < share <= 0.5
+    before, after = skin_of(made), skin_of(fixed)
+    assert np.array_equal(before[0], after[0])                        # the shape is not touched
+    assert np.array_equal(before[1][:count], after[1][:count]) and np.array_equal(before[2][:count], after[2][:count])   # nor what you see
+    assert vg.hold_inner_skin(fixed) == (fixed, 0.0)                  # and once is enough
+
+
+def test_an_inner_skin_that_keeps_up_is_left_as_the_engine_made_it(pipe):
+    still = with_inner_skin(pipe, around=32)
+    document, binary = parse_glb(still)
+    document["nodes"].append({"name": "elsewhere"})
+    for channel in document["animations"][0]["channels"]:
+        channel["target"]["node"] = len(document["nodes"]) - 1        # nothing moves, so nothing comes apart
+    together = build_glb(document, binary)
+    assert vg.hold_inner_skin(together) == (together, 0.0)
+
+
+def test_a_model_that_is_not_hollow_is_handed_back_as_it_was(pipe, tube):
+    solid = pipe["path"].read_bytes()
+    thick = with_inner_skin(pipe, around=32, wall=0.05)               # too far apart to be one wall: a body in a loose coat
+    for data in (solid, thick, vg.standing_still(solid), plain_model_glb(), with_buttons(tube[0], [tube[1]])):
+        assert vg.hold_inner_skin(data) == (data, 0.0)
+
+
+def test_only_what_lies_through_the_material_is_the_far_side_of_a_wall():
+    """Two slabs a hair apart: each side's partner is the other face of its own slab, never the slab next to it."""
+    left, right = np.array([[0.0, 0, 0], [0.01, 0, 0]]), np.array([[0.012, 0, 0], [0.022, 0, 0]])
+    points = np.concatenate([left, right])
+    facing = np.array([[-1.0, 0, 0], [1, 0, 0], [-1, 0, 0], [1, 0, 0]])
+    one_part, none_buried = np.zeros(4, dtype=int), np.array([False])
+    find = lambda part_of, buried: vg._far_side(points, facing, part_of, buried, np.arange(4), 0.011).tolist()
+    assert find(one_part, none_buried) == [1, 0, 3, 2]
+    assert find(np.array([0, 1, 2, 3]), np.zeros(4, dtype=bool)) == [-1, -1, -1, -1]         # four loose sheets are nobody's wall
+    assert find(np.array([0, 1, 2, 3]), np.array([True, False, False, False])) == [1, -1, -1, -1]
+
+
+def test_what_can_be_seen_from_outside_tells_the_skins_apart(pipe):
+    model = vg._Skinned(with_inner_skin(pipe, around=32, joined=False))
+    seen = vg._seen(model.points, model.faces, vg._facing(model.points, model.faces), model.size)
+    count = len(pipe["vertices"])
+    assert seen[:count].min() > 0.75 and np.median(seen[count:]) == 0 and seen[count:].max() < 0.5

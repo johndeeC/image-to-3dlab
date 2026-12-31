@@ -18,7 +18,12 @@ sys.path[:0] = [str(REPO), str(REPO / "viewer"), str(REPO / "scripts")]
 
 import actionmesh_api as api
 import actionmesh_generate as runner
-from glb_fixtures import copied_video_glb, plain_model_glb, with_buttons
+from glb_fixtures import (
+    copied_video_glb,
+    plain_model_glb,
+    with_buttons,
+    with_inner_skin,
+)
 from PIL import Image
 
 from image_to_3dlab import video_copy_glb
@@ -241,6 +246,17 @@ def test_loose_parts_are_tied_on_before_the_file_is_handed_over(tmp_path, capsys
     made = (tmp_path / "out" / "animated.glb").read_bytes()
     assert video_copy_glb.hold_loose_parts(made) == (made, 0)
     assert parse_glb(made)[0]["extensionsRequired"] == ["EXT_texture_webp"]
+
+
+def test_the_inside_of_a_hollow_model_is_tied_before_the_file_is_handed_over(tmp_path, capsys, look_alike):
+    look_alike()
+    truth = copied_video_glb(tmp_path / "result.glb", joints=8, frames=16, rings=41, around=32)
+    truth["path"].write_bytes(with_inner_skin(truth, around=32))
+    code, lines = run(tmp_path, capsys)
+    held = next(line for line in lines if line["event"] == "held")
+    assert code == 0 and held["parts"] == 0 and 0.3 < held["inside"] <= 0.5
+    made = (tmp_path / "out" / "animated.glb").read_bytes()
+    assert video_copy_glb.hold_inner_skin(made) == (made, 0.0)
 
 
 def test_code_that_works_differently_from_what_we_tested_stops_before_the_run(tmp_path, capsys, look_alike):

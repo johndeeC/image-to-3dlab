@@ -5,7 +5,7 @@ The engine (ActionMesh V2) adds a skin and a move to a GLB without touching its 
 pictures. It takes one mesh in one piece, with no skeleton or move of its own and nothing
 moved by a setting in the file. `model_problem` says so in words, before the long run.
 
-Three edits. None of them touches the shape or the picture bytes:
+Four edits. None of them touches the shape or the picture bytes:
 
 * Our own models store their pictures as WebP and say a reader must understand that
   (`EXT_texture_webp` under `extensionsRequired`). The engine never reads the pictures, but it
@@ -14,6 +14,10 @@ Three edits. None of them touches the shape or the picture bytes:
 * `hold_loose_parts` fixes the skin of small separate parts (a button, a buckle). The engine
   guides a model by points spread over its surface. A part too small to get one stays hanging
   in the air while the model walks away. Each one is tied to the nearest point of the rest.
+* `hold_inner_skin` fixes hollow models. A 3D engine often builds a body as a thin shell, with a second
+  skin inside facing the hollow. The engine here does not know the two belong together: the arms
+  moved, their inner skin stayed behind, and the figure had four hands. The inner side of a wall
+  that comes apart is tied to its outer side.
 * `standing_still` is the animated file without its move: the model with its new skin, at rest.
 
 No model code here, and nothing from the engine's own source.
@@ -47,6 +51,13 @@ WIDTHS = {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 # frozen, or slid 0.03 to 0.04 away.
 FROZEN, TOUCHING, DRIFTED = 1e-6, 0.01, 0.015
 FEW_JOINTS = 3          # of about 1,000 on a model: a buckle or a button, not a hand or a ball
+# What is inside (`hold_inner_skin`): seen this much less than the other side of its wall, or, where a point
+# has no wall of its own, seen from less than half the sides it faces. Not simply "never seen": light gets in at a cuff.
+WALL, VIEWS, INSIDE, LESS = 0.012, 48, 0.5, 0.1        # the thickest wall, against the model's longest side; how many sides
+# A hollow model: this share of all its points is the inside of a wall. It was 0.45 to 0.49 on figures a
+# 3D engine built as shells, 0.18 on a character in layered clothes (better left alone), 0.02 or less on solid ones.
+HOLLOW = 1 / 3
+BESIDE = 0.03           # along the surface: how far an inside point with no wall of its own looks for one that has
 
 
 def _moved(node: dict[str, Any]) -> bool:
@@ -150,6 +161,59 @@ def _parts(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return connected_components(joined, directed=False)[1][place]
 
 
+class _Skinned:
+    """The animated model opened up: its points, faces and skin, looking into a copy of the file's
+    bytes (writing to `joints` or `weights` changes `saved()`), and where its joints carry them."""
+
+    def __init__(self, data: bytes):
+        self.document, binary = parse_glb(data)
+        self.buffer = buffer = bytearray(binary)
+        document = self.document
+        primitive = document["meshes"][0]["primitives"][0]
+        names = primitive["attributes"]
+        self.joints, self.weights = _rows(document, buffer, names["JOINTS_0"]), _rows(document, buffer, names["WEIGHTS_0"])
+        self.points = np.array(_rows(document, buffer, names["POSITION"]), dtype=np.float64)
+        corners = (_rows(document, buffer, primitive["indices"]).reshape(-1) if "indices" in primitive
+                   else np.arange(len(self.points) // 3 * 3))
+        self.faces = corners.astype(np.int64).reshape(-1, 3)
+        self.size = float(np.ptp(self.points, axis=0).max())
+        # where each joint takes a point resting on the model, moment by moment
+        bind = _rows(document, buffer, document["skins"][0]["inverseBindMatrices"])
+        self.carry = joint_transforms(document, binary, fps=move_facts(data)["fps"] or 1) \
+            @ bind.astype(np.float64).reshape(-1, 4, 4).transpose(0, 2, 1)
+
+    def share(self, which: Any = slice(None)) -> np.ndarray:
+        """How much each of a point's joints pulls it, adding up to 1."""
+        weights = self.weights[which].astype(np.float64)
+        return weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
+
+    def played(self, which: np.ndarray) -> np.ndarray:
+        """Where these points are at every moment: (moments, points, 3)."""
+        at = np.concatenate([self.points[which], np.ones((len(which), 1))], axis=1)
+        return np.einsum("nk,tnkij,nj->tni", self.share(which), self.carry[:, self.joints[which], :3], at)
+
+    def apart(self, one: np.ndarray, other: np.ndarray) -> np.ndarray:
+        """How much further apart than at rest each pair of points gets, at its worst."""
+        out = np.zeros(len(one))
+        for begin in range(0, len(one), 4000):            # a few at a time: a long move on a big model is a lot of numbers
+            a, b = one[begin:begin + 4000], other[begin:begin + 4000]
+            gap = np.linalg.norm(self.played(a) - self.played(b), axis=-1).max(axis=0)
+            out[begin:begin + 4000] = gap - np.linalg.norm(self.points[a] - self.points[b], axis=1)
+        return out
+
+    def follow(self, which: np.ndarray, holder: Any) -> None:
+        """Give these points the joints of another, whole."""
+        self.joints[which], self.weights[which] = self.joints[holder].copy(), self.weights[holder].copy()
+
+    def saved(self) -> bytes:
+        return build_glb(self.document, bytes(self.buffer))
+
+
+def _moves(data: bytes) -> bool:
+    document, _ = parse_glb(data)
+    return bool(document.get("skins") and document.get("animations"))
+
+
 def hold_loose_parts(data: bytes) -> tuple[bytes, int]:
     """The animated model with its stray parts tied to the nearest point of the rest, and how
     many that was. The same bytes when there were none.
@@ -160,38 +224,21 @@ def hold_loose_parts(data: bytes) -> tuple[bytes, int]:
     that was never touching, may well move by itself: those are left as the engine made them."""
     from scipy.spatial import cKDTree
 
-    document, binary = parse_glb(data)
-    if not document.get("skins") or not document.get("animations"):
+    if not _moves(data):
         return data, 0
-    buffer = bytearray(binary)
-    primitive = document["meshes"][0]["primitives"][0]
-    names = primitive["attributes"]
-    joints, weights = _rows(document, buffer, names["JOINTS_0"]), _rows(document, buffer, names["WEIGHTS_0"])
-    points = np.array(_rows(document, buffer, names["POSITION"]), dtype=np.float64)
-    corners = (_rows(document, buffer, primitive["indices"]).reshape(-1) if "indices" in primitive
-               else np.arange(len(points) // 3 * 3))
-    part_of = _parts(points, corners.astype(np.int64).reshape(-1, 3))
-    size = float(np.ptp(points, axis=0).max())
-    share = weights / np.maximum(weights.sum(axis=1, keepdims=True), 1e-9)
-
-    # where each joint takes a point resting on the model, moment by moment
-    bind = _rows(document, buffer, document["skins"][0]["inverseBindMatrices"])
-    carry = joint_transforms(document, binary, fps=move_facts(data)["fps"] or 1) \
-        @ bind.astype(np.float64).reshape(-1, 4, 4).transpose(0, 2, 1)
+    model = _Skinned(data)
+    points, size, carry, share = model.points, model.size, model.carry, model.share()
+    part_of = _parts(points, model.faces)
     reach = np.array([1.0, 1.0, 1.0, size])             # a turn counts as it is, a shift against the model's size
     still = (np.ptp(carry[:, :, :3], axis=0) <= FROZEN * reach).all(axis=(1, 2))
 
     count = int(part_of.max()) + 1
-    frozen = np.bincount(part_of, (share * still[joints]).sum(axis=1) <= 0.5, count) == 0
-    used = np.unique((part_of[:, None] * len(still) + joints)[share > 0.01])
+    frozen = np.bincount(part_of, (share * still[model.joints]).sum(axis=1) <= 0.5, count) == 0
+    used = np.unique((part_of[:, None] * len(still) + model.joints)[share > 0.01])
     small = np.bincount(used // len(still), minlength=count) <= FEW_JOINTS
     solid = np.flatnonzero(~(frozen | small)[part_of])
     if not len(solid) or len(solid) == len(points):
         return data, 0
-
-    def played(which: np.ndarray) -> np.ndarray:
-        at = np.concatenate([points[which], np.ones((len(which), 1))], axis=1)
-        return np.einsum("nk,tnkij,nj->tni", share[which], carry[:, joints[which], :3], at)
 
     tree, tied = cKDTree(points[solid]), []
     for part in np.flatnonzero(frozen | small):
@@ -201,13 +248,158 @@ def hold_loose_parts(data: bytes) -> tuple[bytes, int]:
             if gap.min() > TOUCHING * size:
                 continue
             close = np.argsort(gap)[:max(1, len(gap) // 4)]          # the side that touches
-            apart = np.linalg.norm(played(mine[close]) - played(solid[nearest[close]]), axis=-1)
+            apart = np.linalg.norm(model.played(mine[close]) - model.played(solid[nearest[close]]), axis=-1)
             if (np.median(apart, axis=1) - np.median(gap[close])).max() <= DRIFTED * size:
                 continue
         tied.append((mine, solid[nearest[gap.argmin()]]))
     for mine, holder in tied:
-        joints[mine], weights[mine] = joints[holder].copy(), weights[holder].copy()
-    return (build_glb(document, bytes(buffer)), len(tied)) if tied else (data, 0)
+        model.follow(mine, holder)
+    return (model.saved(), len(tied)) if tied else (data, 0)
+
+
+def _facing(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
+    """Which way the surface faces at each point. Points in the same place share one answer."""
+    places, place = np.unique(points, axis=0, return_inverse=True)
+    corners = place.reshape(-1)[faces]
+    across = np.cross(places[corners[:, 1]] - places[corners[:, 0]], places[corners[:, 2]] - places[corners[:, 0]])
+    total = np.stack([np.bincount(corners.reshape(-1), np.repeat(across[:, axis], 3), len(places)) for axis in range(3)], axis=1)
+    return (total / np.maximum(np.linalg.norm(total, axis=1, keepdims=True), 1e-12))[place.reshape(-1)]
+
+
+def _spread(points: np.ndarray, faces: np.ndarray, step: float) -> np.ndarray:
+    """Points all over the surface, none further than about `step` from the next."""
+    corners = points[faces]
+    longest = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).max(axis=1)
+    cuts, out = np.maximum(1, np.ceil(longest / step)).astype(int), [points]
+    for cut in np.unique(cuts[cuts > 1]):
+        one, two = (grid.reshape(-1) for grid in np.meshgrid(np.arange(cut + 1), np.arange(cut + 1), indexing="ij"))
+        inside = one + two <= cut
+        mix = np.stack([one, two, cut - one - two], axis=1)[inside] / cut
+        out.append(np.einsum("kj,njd->nkd", mix, corners[cuts == cut]).reshape(-1, 3))
+    return np.concatenate(out)
+
+
+def _seen(points: np.ndarray, faces: np.ndarray, facing: np.ndarray, size: float, grid: int = 400) -> np.ndarray:
+    """How much of each point can be seen from outside, 0 to 1: of the sides it faces, the share
+    from which nothing stands in front of it. Looked at from `VIEWS` sides, evenly round the model."""
+    pixel, middle = size * 1.75 / grid, points.mean(axis=0)
+    surface = _spread(points, faces, pixel)
+    number = np.arange(VIEWS) + 0.5
+    up, turn = 1 - 2 * number / VIEWS, np.pi * (1 + 5 ** 0.5) * number
+    sides = np.stack([np.sqrt(1 - up * up) * np.cos(turn), np.sqrt(1 - up * up) * np.sin(turn), up], axis=1)
+    faced, free = np.zeros(len(points)), np.zeros(len(points))
+    for side in sides:
+        right = np.cross(side, (0.0, 1.0, 0.0) if abs(side[1]) < 0.9 else (1.0, 0.0, 0.0))
+        right /= np.linalg.norm(right)
+        above = np.cross(side, right)
+
+        def cell(of: np.ndarray, right: np.ndarray = right, above: np.ndarray = above) -> np.ndarray:
+            across, down = (np.floor((of - middle) @ way / pixel).astype(np.int64) + grid for way in (right, above))
+            return across * 2 * grid + down
+        front = np.full(4 * grid * grid, -np.inf)
+        np.maximum.at(front, cell(surface), surface @ side)
+        turned = facing @ side > 0.4                      # seen edge-on, a point and its neighbour blur together
+        faced += turned
+        free += turned & (points @ side >= front[cell(points)] - WALL / 2 * size)
+    return free / np.maximum(faced, 1)
+
+
+def _surface(points: np.ndarray, faces: np.ndarray) -> tuple[np.ndarray, Any]:
+    """The surface as places joined by edges: which place each point is in, and how long each edge is."""
+    from scipy.sparse import coo_matrix
+
+    places, place = np.unique(points, axis=0, return_inverse=True)
+    place = place.reshape(-1)
+    ends = np.unique(np.sort(place[np.concatenate([faces[:, :2], faces[:, 1:], faces[:, [2, 0]]])], axis=1), axis=0)
+    ends = ends[ends[:, 0] != ends[:, 1]]
+    long = np.linalg.norm(places[ends[:, 0]] - places[ends[:, 1]], axis=1)
+    edges = coo_matrix((long, (ends[:, 0], ends[:, 1])), shape=(len(places), len(places))).tocsr()
+    return place, edges + edges.T
+
+
+def _around(surface: tuple[np.ndarray, Any], value: np.ndarray, rounds: int = 8) -> np.ndarray:
+    """`value` evened out along the surface: each round, every point takes the average of itself and its neighbours."""
+    from scipy.sparse import identity
+
+    place, edges = surface
+    near = (edges > 0).astype(np.float64) + identity(edges.shape[0])
+    share, total = np.bincount(place, value) / np.bincount(place), np.asarray(near.sum(axis=1)).reshape(-1)
+    for _ in range(rounds):
+        share = near @ share / total
+    return share[place]
+
+
+def _beside(surface: tuple[np.ndarray, Any], which: np.ndarray, of: np.ndarray, reach: float) -> np.ndarray:
+    """For each point in `which`, the nearest point in `of` along the surface, or -1 when that is further than `reach`."""
+    from scipy.sparse.csgraph import dijkstra
+
+    place, edges = surface
+    stands = np.full(edges.shape[0], -1)
+    stands[place[of]] = of
+    _, _, source = dijkstra(edges, directed=False, indices=np.unique(place[of]), min_only=True, limit=reach,
+                            return_predecessors=True)
+    found = source[place[which]]
+    return np.where(found >= 0, stands[np.maximum(found, 0)], -1)
+
+
+def _far_side(points: np.ndarray, facing: np.ndarray, part_of: np.ndarray, buried: np.ndarray, which: np.ndarray,
+              wall: float) -> np.ndarray:
+    """For each point in `which`, the nearest point on the other side of its own wall, or -1. Not simply
+    the nearest: it is looked for through the material, and must face away and be of the same part,
+    unless its own part is `buried` whole inside the model (a hollow with no way in)."""
+    from scipy.spatial import cKDTree
+
+    tree, here, out = cKDTree(points), points[which], []
+    for depth in (0.25, 0.5, 0.75, 1.0):
+        out.append(tree.query(here - facing[which] * wall * depth, k=min(8, len(points)))[1].reshape(len(which), min(8, len(points))))
+    other = np.concatenate(out, axis=1)
+    between = points[other] - here[:, None]
+    gap = np.linalg.norm(between, axis=2)
+    kin = (part_of[other] == part_of[which][:, None]) | buried[part_of[which]][:, None]
+    good = kin & (gap <= wall) & (np.einsum("nkd,nd->nk", between, facing[which]) <= 0) \
+        & (np.einsum("nkd,nd->nk", facing[other], facing[which]) < -0.3)
+    nearest = np.where(good, gap, np.inf).argmin(axis=1)
+    return np.where(good.any(axis=1), other[np.arange(len(which)), nearest], -1)
+
+
+def hold_inner_skin(data: bytes) -> tuple[bytes, float]:
+    """The animated model with the inside of its walls tied to the outside, and what share of its
+    points that was. The same bytes when the model is not hollow, or nothing came apart.
+
+    A wall is two points of one part close together, facing away from each other, with the material
+    between them (an arm that only touches the body has air there, and is left alone). When one side
+    is inside the model and the other is not, and the move pulls them apart, the inside one takes
+    the joints of the outside one."""
+    if not _moves(data):
+        return data, 0.0
+    model = _Skinned(data)
+    points, size = model.points, model.size
+    facing = _facing(points, model.faces)
+    seen = _seen(points, model.faces, facing, size)
+    part_of, surface = _parts(points, model.faces), _surface(points, model.faces)
+    buried = np.bincount(part_of, seen >= INSIDE) == 0
+    every = np.arange(len(points))
+    holder = _far_side(points, facing, part_of, buried, every, WALL * size)
+    # which side is which: how well a point is seen, and what lies round it. A fist held to the chest hides the
+    # chest's outside too, but not what is beside it; at a cuff the two sides meet, but are seen differently
+    clear = seen + _around(surface, seen)
+    pairs = (holder >= 0) & (clear[holder] > clear + LESS)
+    if pairs.sum() < HOLLOW * len(points):
+        return data, 0.0
+    rest, mine, holder = every[~pairs & (seen < INSIDE)], every[pairs], holder[pairs]
+    torn = model.apart(mine, holder) > DRIFTED * size
+    if not torn.any():
+        return data, 0.0
+    tied = np.zeros(len(points), dtype=bool)
+    tied[mine[torn]] = True
+    model.follow(mine[torn], holder[torn])
+    # the few inside points with no wall of their own (the middle of a fist) go with one beside them that was tied
+    beside = _beside(surface, rest, np.concatenate([np.flatnonzero(seen >= INSIDE), mine[seen[mine] < INSIDE]]), BESIDE * size)
+    lost = (beside >= 0) & tied[beside]
+    rest, beside = rest[lost], beside[lost]
+    late = model.apart(rest, beside) > DRIFTED * size
+    model.follow(rest[late], beside[late])
+    return model.saved(), float(torn.sum() + late.sum()) / len(points)
 
 
 def standing_still(data: bytes) -> bytes:

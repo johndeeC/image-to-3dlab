@@ -268,6 +268,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a backup first.
 
 ### Fixed
+- **Copy a video** no longer leaves a second pair of hands behind. Models built from a picture are often
+  hollow, with a second skin inside. That inner skin could stay where it was while the arms moved. It now
+  goes with the outside. A move made earlier on such a model needs copying again.
 - **Copy a video**: buttons, buckles and other small separate parts of a model no longer stay
   hanging in the air while the rest of it moves.
 - **Save as USDZ now keeps the move.** It used to save a rigged, moving model as one still

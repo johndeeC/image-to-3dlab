@@ -133,6 +133,13 @@ slide away from what it sat on. The runner now ties each to the nearest point of
 (`video_copy_glb.hold_loose_parts`), in about a tenth of a second. Bigger parts, and ones that
 never touched, are left alone. A move made before 2026-12-30 needs copying again to get this.
 
+**The inside of a hollow model stays with its outside.** Models built from a picture are often thin
+shells: a second skin sits just inside the first, facing the hollow. The engine does not know the two
+belong together. It moved the arms and left their inner skin behind, so a figure could end up with
+four hands. The runner now ties the inner side of a wall to its outer side wherever the move pulls them
+apart (`video_copy_glb.hold_inner_skin`), in about a second. Solid models and characters in layers
+of clothes are left alone. A move made on a hollow model before 2027 needs copying again to get this.
+
 **It is not a normal skeleton.** The model moves by up to 1,024 loose joints spread over its
 surface, four to a vertex, with no named bones. Ready-made moves cannot be played on it, and
 the Animate step says so. **Save as** takes it: FBX, FBX for Unreal and USDZ all keep the

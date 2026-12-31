@@ -276,13 +276,10 @@ def plain_model_glb(*, required: tuple[str, ...] = (), node: dict | None = None,
     return build_glb(document, points.tobytes())
 
 
-def with_buttons(truth: dict, places, *, seam: bool = False, path=None) -> bytes:
-    """`copied_video_glb`'s file with a small separate square at each of `places`.
-
-    With no `path` they hang on joint 0, the top node, which never moves: what the engine writes
-    for a part too small to get a joint. With one ([frames, 3], how far it goes from where it
-    rests) they get one new joint of their own that goes that way. `seam` makes each square of
-    two triangles that share no points, as a paint seam does."""
+def _with_more(truth: dict, points, faces, path=None) -> bytes:
+    """`copied_video_glb`'s file with more points and faces in its one mesh (`faces` count from the
+    file's own first point). They hang on joint 0, the top node, which never moves; with a `path`
+    ([frames, 3], how far they go from where they rest) on one new joint that goes that way."""
     import numpy as np
 
     from image_to_3dlab import video_copy_glb as vg
@@ -290,14 +287,6 @@ def with_buttons(truth: dict, places, *, seam: bool = False, path=None) -> bytes
 
     document, binary = parse_glb(truth["path"].read_bytes())
     buffer, primitive, skin = bytearray(binary), document["meshes"][0]["primitives"][0], document["skins"][0]
-    square = np.array([[0, 0, 0], [0, .02, 0], [0, 0, .02], [0, .02, .02]], "<f4")
-    corners = np.array([0, 1, 2, 2, 1, 3], "<u4")
-    if seam:
-        square, corners = square[corners], np.arange(6, dtype="<u4")
-    points = np.concatenate([square + np.array(place, "<f4") for place in places]).astype("<f4")
-    had = document["accessors"][primitive["attributes"]["POSITION"]]["count"]
-    faces = np.concatenate([corners + had + number * len(square) for number in range(len(places))]).astype("<u4")
-
     def view(values) -> int:
         buffer.extend(b"\0" * (-len(buffer) % 4))
         document["bufferViews"].append({"buffer": 0, "byteOffset": len(buffer), "byteLength": values.nbytes})
@@ -329,3 +318,46 @@ def with_buttons(truth: dict, places, *, seam: bool = False, path=None) -> bytes
     primitive["attributes"] = {name: primitive["attributes"][name] for name in more}      # no paint needed here
     document["buffers"][0]["byteLength"] = len(buffer)
     return build_glb(document, bytes(buffer))
+
+
+def with_buttons(truth: dict, places, *, seam: bool = False, path=None) -> bytes:
+    """`copied_video_glb`'s file with a small separate square at each of `places`.
+
+    With no `path` they hang on joint 0, which never moves: what the engine writes for a part too
+    small to get a joint. With one they get a joint of their own that goes that way (`_with_more`).
+    `seam` makes each square of two triangles that share no points, as a paint seam does."""
+    import numpy as np
+
+    square = np.array([[0, 0, 0], [0, .02, 0], [0, 0, .02], [0, .02, .02]], "<f4")
+    corners = np.array([0, 1, 2, 2, 1, 3], "<u4")
+    if seam:
+        square, corners = square[corners], np.arange(6, dtype="<u4")
+    points = np.concatenate([square + np.array(place, "<f4") for place in places]).astype("<f4")
+    faces = np.concatenate([corners + len(truth["vertices"]) + number * len(square) for number in range(len(places))]).astype("<u4")
+    return _with_more(truth, points, faces, path)
+
+
+def with_inner_skin(truth: dict, *, around: int, wall: float = 0.012, joined: bool = True, path=None) -> bytes:
+    """`copied_video_glb`'s tube as a 3D engine builds one: hollow, with a second skin `wall` inside
+    the first that faces the hollow and stays behind when the tube moves (or goes along `path`).
+    `around` is the one the tube was made with. `joined`: the two meet in a rim at both open ends.
+    Otherwise each is closed with a lid of its own: a sealed hollow, two separate parts."""
+    import numpy as np
+
+    outer = np.asarray(truth["vertices"], dtype=np.float64)
+    count, ring = len(outer), around + 1
+    wide = np.linalg.norm(outer[:, [0, 2]], axis=1, keepdims=True)
+    inner = outer.copy()
+    inner[:, [0, 2]] *= (wide - wall) / wide
+    rows = count // ring
+    a = (np.arange(rows - 1)[:, None] * ring + np.arange(around)[None, :]).reshape(-1)
+    faces = [np.stack([a, a + 1, a + ring, a + 1, a + ring + 1, a + ring], axis=-1).reshape(-1) + count]     # the tube's own, turned round
+    if joined:
+        low, high = np.arange(around), np.arange(around) + (rows - 1) * ring
+        faces += [np.stack([low, low + 1, low + count, low + 1, low + 1 + count, low + count], axis=-1).reshape(-1),
+                  np.stack([high, high + count, high + 1, high + 1, high + count, high + 1 + count], axis=-1).reshape(-1)]
+    else:
+        fan, top = np.arange(1, around - 1), (rows - 1) * ring
+        below, above = np.stack([0 * fan, fan, fan + 1], axis=-1), np.stack([0 * fan, fan + 1, fan], axis=-1) + top
+        faces += [below.reshape(-1), above.reshape(-1), below[:, ::-1].reshape(-1) + count, above[:, ::-1].reshape(-1) + count]
+    return _with_more(truth, inner.astype("<f4"), np.concatenate(faces).astype("<u4"), path)
