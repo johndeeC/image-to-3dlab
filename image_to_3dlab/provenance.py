@@ -999,8 +999,10 @@ def write_derived_sidecar(
     source_record: dict[str, Any] | None = None,
     component_records: Sequence[dict[str, Any]] = (),
     output_root: str | os.PathLike[str] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
-    """Keep the full licence ancestry while recording this derived file's identity."""
+    """Keep the full licence ancestry while recording this derived file's identity. `extra` is
+    whatever else is worth knowing about how it was made; it never replaces what is recorded here."""
     import copy
 
     source_record = source_record if source_record is not None else read_model_record(source)
@@ -1037,4 +1039,5 @@ def write_derived_sidecar(
         "components": [copy.deepcopy(c) for r in records for c in r.get("components", [])],
         "source_record": source_record, "component_records": list(component_records),
     }
+    record = {**(extra or {}), **record}
     return write_provenance(output.with_suffix(".provenance.json"), record, atomic=True, output_root=output_root)

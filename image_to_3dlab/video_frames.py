@@ -196,36 +196,39 @@ def subject_facts(frame: Any) -> dict[str, Any]:
     return {"cover": float(solid.mean()), "touching": touching, "size": (width, height)}
 
 
-def check_subject(frames: list[Any], fps: float) -> list[str]:
+def into_the_part(seconds: float) -> str:
+    """A moment as the messages say it, counted from where the part starts."""
+    return f"{seconds:.1f} s into the part" if seconds > -0.05 else f"{-seconds:.1f} s before the part"
+
+
+def check_subject(frames: list[Any], fps: float, *, pose: int = 0, before: int = 0) -> list[str]:
     """Refuse (VideoProblem) frames the engine cannot follow: no subject found, the subject
-    fills the picture, or it leaves the picture part-way through. Returns notes worth telling:
-    a subject already cut off by an edge in the first frame is copied as it is, and said."""
+    fills the picture, or it leaves the picture part-way through. `pose` is the frame the 3D model
+    stands like, and `before` how many frames come ahead of the part's own first one. Returns notes
+    worth telling: a subject already cut off by an edge in the pose frame is copied as it is, and said."""
     if not frames:
         raise VideoProblem("No pictures were read from that video.")
     if len({frame.size for frame in frames}) > 1:
         raise VideoProblem("The pictures in that video are not all the same size. Save it again as MP4 "
                            "and pick it again.")
-    first: dict[str, Any] | None = None
+    stands = subject_facts(frames[pose])
     for number, frame in enumerate(frames):
         facts = subject_facts(frame)
-        at = f"{number / float(fps):.1f} s into the part"
+        at = into_the_part((number - before) / float(fps))
         if facts["cover"] < MIN_COVER:
             raise VideoProblem(f"No subject was found {at}. Use a video where one thing stands out clearly "
                                "from what is behind it, all the way through.")
         if facts["cover"] > MAX_COVER:
             raise VideoProblem(f"The subject fills the whole picture {at}, so there is no edge to follow. "
                                "Use a video that shows all of it with some room around.")
-        if first is None:
-            first = facts
-            continue
-        left = [edge for edge in facts["touching"] if edge not in first["touching"]]
+        left = [edge for edge in facts["touching"] if edge not in stands["touching"]]
         if left:
             raise VideoProblem(f"The subject leaves the picture {at} (at the {left[0]}). Pick a part where "
                                "all of it stays in view.")
-    assert first is not None
-    if first["touching"]:
-        edges = " and ".join(first["touching"])
-        return [(f"The subject is cut off by the {edges} of the picture from the start. "
+    if stands["touching"]:
+        edges = " and ".join(stands["touching"])
+        when = "from the start" if pose == before else into_the_part((pose - before) / float(fps))
+        return [(f"The subject is cut off by the {edges} of the picture {when}. "
                  "It is copied as it is; the model may not line up there.")]
     return []
 

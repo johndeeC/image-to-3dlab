@@ -108,7 +108,7 @@ USED = {"api/chains", "api/chains/*/cancel", "api/setup/*/download", "api/reveal
         "api/sound", "api/sound/*/keep", "api/sound/*/cancel", "api/sounds/*/set", "api/footsteps",
         "api/sound/layers/split", "api/sound/layers/add", "api/sound/layers/save",
         "api/animate/moves/import", "api/moves", "api/animate/*/cancel",
-        "api/copy-video", "api/copy-video/check", "api/copy-video/better-start", "api/copy-video/upload",
+        "api/copy-video", "api/copy-video/check", "api/copy-video/clear-moment", "api/copy-video/upload",
         "api/voice", "api/voice/join", "api/music"}
 
 
@@ -1069,21 +1069,22 @@ def _people_told(part: dict[str, Any]) -> dict[str, Any]:
     return told
 
 
-BETTER_START = ("This matters only when the 3D model is built from this video (a canvas `video` box), not when copying onto "
-                "a model the user has. Tell the user, and ask before changing the start; never change it for them. Then "
-                "pass better_start's start, and its seconds and person when they are given.")
+CLEAR_MOMENT = ("This matters only when the 3D model is built from this video (a canvas `video` box), not when copying onto "
+                "a model the user has. Tell the user, and ask before using it; never set it for them. Then put that "
+                "`pose_at` on the `video` box: the model is built from that moment and the whole part is still copied.")
 
 
 def _hands_told(studio: Studio, ask: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
     """When a hand lies over the body in the first frame: what that does, and a better moment to
-    start. Looked for only once it is known who is copied."""
+    build the model from. Looked for only once it is known who is copied."""
     if part.get("choose_person") or (part.get("person") or 1) not in (part.get("hands_over_body") or []):
         return {}
-    told = studio.post_json("api/copy-video/better-start", ask)
+    told = studio.post_json("api/copy-video/clear-moment", ask)
     if not told.get("words"):
         return {}
-    better = {key: value for key, value in (told.get("better") or {}).items() if value is not None}
-    return {"hands": f"{told['words']} {BETTER_START if better else ''}".strip(), **({"better_start": better} if better else {})}
+    if told.get("pose_at") is None:
+        return {"hands": told["words"]}
+    return {"hands": f"{told['words']} {CLEAR_MOMENT}", "clear_moment": {"pose_at": told["pose_at"]}}
 
 
 def _send_video(studio: Studio, video_path: str | None) -> dict[str, Any]:
@@ -1113,7 +1114,8 @@ def add_video(studio: Studio, *, video_path: str, start: float | None = None,
 
 def copy_video(studio: Studio, *, asset_id: str, video: str | None = None, video_path: str | None = None,
                start: float | None = None, seconds: float | None = None, seed: int | None = None,
-               person: int | None = None, use: str = "finished", confirm: bool = False) -> dict[str, Any]:
+               person: int | None = None, pose_at: float | None = None, use: str = "finished",
+               confirm: bool = False) -> dict[str, Any]:
     """Make an asset's 3D model move the way the subject in a video moves. Without `confirm` it
     says what would run, how long it should take and what the licence allows, and starts nothing.
     Never downloads the engine."""
@@ -1128,13 +1130,15 @@ def copy_video(studio: Studio, *, asset_id: str, video: str | None = None, video
     if not video:
         raise StudioError("Give video_path (a video on this machine) or video (what add_video answered).")
     body: dict[str, Any] = {"model": model, "video": video}
-    for key, value in (("start", start), ("seconds", seconds), ("seed", seed), ("person", person)):
+    for key, value in (("start", start), ("seconds", seconds), ("seed", seed), ("person", person), ("pose_at", pose_at)):
         if value is not None:
             body[key] = value
     part = studio.post_json("api/copy-video/check", body)
     told = {"model": f"output/{model}", "video": video, "start": part["start"], "seconds": part["seconds"],
             "frames": part["frames"], "estimate": part["estimate"], **_people_told(part),
-            "tell_user": COPY_VIDEO_NOTE, "model_must": part.get("model_hint")}
+            "tell_user": COPY_VIDEO_NOTE, "model_must": part.get("model_hint"),
+            **({"pose_at": part["pose_at"]} if part.get("pose_at") is not None else {}),
+            **({"pose": part["pose_words"]} if part.get("pose_words") else {})}
     if not confirm:
         return told | {"to_start": "Nothing has run. Tell the user the estimate and what the licence allows, check "
                                    "the model stands like the video's first frame, and call again with confirm=true "
@@ -2138,7 +2142,8 @@ def build_server(studio: Studio | None = None):
         shows two or more people the answer lists them (`people`: number, where, box) and `ask_user`: put that
         question to the user and never pick for them; their answer is `person` (1 is the one on the left),
         here, on copy_video and on a canvas box. When a hand lies over the body in that frame it says so in `hands`,
-        with a better moment in `better_start` if there is one: ask the user, never change the start for them. Found by the Mac's own people finder; nothing leaves the machine. The answer's `video` goes to
+        with a better moment to build a 3D model from in `clear_moment` if there is one: ask the user, never set it
+        for them. Found by the Mac's own people finder; nothing leaves the machine. The answer's `video` goes to
         copy_video, or into a canvas `video` box. Research and learning use only, never for money: Meta's licence
         does not let the user sell what Copy a video makes, or use it in a game they make money from. Tell them."""
         return safe(lambda: add_video(studio, video_path=video_path, start=start, seconds=seconds, person=person))
@@ -2146,7 +2151,8 @@ def build_server(studio: Studio | None = None):
     @server.tool(name="copy_video", structured_output=False)
     def tool_copy_video(asset_id: str, video: str | None = None, video_path: str | None = None,
                         start: float | None = None, seconds: float | None = None, seed: int | None = None,
-                        person: int | None = None, use: str = "finished", confirm: bool = False):
+                        person: int | None = None, pose_at: float | None = None, use: str = "finished",
+                        confirm: bool = False):
         """Copy a video: make an asset's 3D model move the way the subject in a video moves (Meta ActionMesh V2,
         on this Mac). asset_id: an asset with a finished or raw 3D model and no rig; the model must be standing like
         the subject in the first frame of the part copied. video: what add_video answered, or video_path: a video
@@ -2154,6 +2160,8 @@ def build_server(studio: Studio | None = None):
         person: needed when the video shows two or more people, since it follows only one: the answer lists who
         is there (`people`) and what to ask (`ask_user`); ask the user, never pick for them, then pass their
         choice (1 is the one on the left). Only that person is copied; what they hold in a hand is left out.
+        pose_at: only when the model stands like another moment than the start of the part: that second of the
+        video. The whole part is still copied. A model built here from this same video knows it by itself.
         Without confirm it answers the part, the estimate and what the licence allows, and starts nothing.
         Research and learning use only, never for money. Meta's licence does not let you sell this, or use it in a
         game you make money from; that covers the moving model and everything made from it. Tell the user, and call
@@ -2163,7 +2171,8 @@ def build_server(studio: Studio | None = None):
         be played on the result. To build the model from the video's own first frame instead, use a canvas:
         video -> model -> finish -> copyvideo (box_types)."""
         return safe(lambda: copy_video(studio, asset_id=asset_id, video=video, video_path=video_path, start=start,
-                                       seconds=seconds, seed=seed, person=person, use=use, confirm=confirm))
+                                       seconds=seconds, seed=seed, person=person, pose_at=pose_at, use=use,
+                                       confirm=confirm))
 
     @server.tool(name="copy_video_status", structured_output=False)
     def tool_copy_video_status(job_id: str, wait_seconds: int = 0, cancel: bool = False):

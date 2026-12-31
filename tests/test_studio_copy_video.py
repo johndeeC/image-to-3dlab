@@ -56,6 +56,7 @@ def test_the_form_on_a_model_reads_in_plain_words_and_says_the_limit_before_the_
     assert words_of(html) == (
         "Copy a video Makes a 3D model move the way the subject in a video moves. "
         "The model should be standing like the subject in the first frame of the part you pick. "
+        "One made here from the same video is fine as it is. "
         "Drop a video here, or click to choose MP4, MOV, WEBM, up to 200 MB. Show all of one subject, the whole way through. "
         "Start (s) Length (s) Which part to copy: 1.5 to 10 seconds. "
         "Advanced Seed The same seed gives the same result. "
@@ -132,10 +133,11 @@ def test_from_a_video_is_a_plan_the_studio_s_own_run_takes(monkeypatch):
     assert who == [{"video": "v.mp4", "start": 1, "person": 2}, {"video": "v.mp4", "start": 1, "person": 2}]   # the model and the move: the same person
     words = words_of(out["html"])
     assert words.startswith("Create Start from a video Builds the 3D model from the first frame of the part you pick, so it "
-                            "starts in the right pose, then makes it copy the video. Start where arms, legs and tail are "
-                            "clear of each other: parts that touch in that frame are built joined, and stretch when they part.")
+                            "starts in the right pose, then makes it copy the video. Arms, legs and tail should be "
+                            "clear of each other there: parts that touch are built joined, and stretch when they part. "
+                            "If a hand touches the body, you are offered a better moment to build from.")
     assert "What is it? Kind A character A prop 3D engine Best detail" in words     # the engine by the name Create uses
-    assert "Builds the model from the first frame." in words
+    assert "Builds the model from one frame of the video." in words
     assert words.endswith(f"{LIMIT} Back Make it")                                  # the limit sits beside the button
     assert "No 3D engine is installed yet." in words_of(out["none"]) and 'data-cv="go"' not in out["none"]
 
@@ -149,7 +151,7 @@ def test_the_plan_form_and_the_step_names_carry_it():
     assert json.loads(out["video"]) == {"video": "v.mp4", "start": 1}
     assert json.loads(out["copy"]) == {"video": "v.mp4", "start": 1, "seed": 3} and out["plain"] is None
     labels = _run("console.log(JSON.stringify(m.STEP_LABELS))", module="plan.js")
-    assert labels["frame"] == "First frame" and labels["copied"] == "Copy a video"
+    assert labels["frame"] == "Video frame" and labels["copied"] == "Copy a video"
     # the server's keys are the ones the form sends
     import activity_api
     assert set(json.loads(out["copy"])) <= set(activity_api.COPY_KEYS) and set(json.loads(out["video"])) <= set(activity_api.VIDEO_KEYS)
@@ -178,7 +180,7 @@ def test_picking_a_video_sends_it_checks_it_and_says_what_is_wrong_before_anythi
     told = tool(monkeypatch)
     out = _run("""
       const el = (extra = {}) => ({ value: '', textContent: '', hidden: false, disabled: false, files: [], ...extra });
-      const parts = { file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({ hidden: true }), picked: el(), drop: el(), better: el(),
+      const parts = { file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({ hidden: true }), picked: el(), drop: el(), clear: el(),
         who: el({ querySelectorAll: () => [], querySelector: () => null }) };
       const form = { querySelector: (sel) => parts[sel.match(/data-cv="(\\w+)"/)[1]] };
       const card = { querySelector: (sel) => (sel.includes('"form"') ? form : null) };
@@ -310,7 +312,7 @@ def test_with_two_people_the_button_says_what_is_missing_then_sends_the_pick(mon
       const who = el({{ innerHTML: '', focused: 0,
         querySelectorAll: () => (radios = [...who.innerHTML.matchAll(/type="radio"[^>]*value="(\\d)"/g)].map((hit) => ({{ value: hit[1] }}))),
         querySelector: () => ({{ focus: () => {{ who.focused += 1; }} }}) }});
-      const parts = {{ file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({{ hidden: true }}), picked: el(), drop: el(), better: el(), who }};
+      const parts = {{ file: el(), start: el(), seconds: el(), seed: el(), say: el(), go: el(), cancel: el({{ hidden: true }}), picked: el(), drop: el(), clear: el(), who }};
       const form = {{ querySelector: (sel) => parts[sel.match(/data-cv="(\\w+)"/)[1]] }};
       const card = {{ querySelector: (sel) => (sel.includes('"form"') ? form : null) }};
       const sent = [];
@@ -351,74 +353,103 @@ def test_with_two_people_the_button_says_what_is_missing_then_sends_the_pick(mon
     assert out["sent"][-1] == ["/api/copy-video", {"model": "finish/k/k_20k.glb", "video": "videos/uploads/two__1.mp4", "start": 0, "seconds": 6, "person": 2}]
 
 
-# ----------------------------------------------------------------------------- a better start
+# ----------------------------------------------------------------------------- a clear moment
 
-BETTER = {"start": 0, "hands_over_body": True, "better": {"start": 2.1, "seconds": 3.9, "person": 2},
-          "words": "A hand overlaps the body at the start, so it may stretch when it moves away. Both hands are clear at 2.1 s."}
+CLEAR = {"start": 0, "hands_over_body": True, "pose_at": 2.1,
+         "words": "A hand overlaps the body at the start, so it may stretch when it moves away. Both hands are clear at 2.1 s."}
 
 
 @needs_node
-def test_a_better_start_is_one_line_and_one_button_and_only_words_when_there_is_none():
-    out = _run(f"""const told = {json.dumps(BETTER)}, people = {json.dumps(PEOPLE)};
-      console.log(JSON.stringify({{ offer: m.betterStartHtml(told), plain: m.betterStartHtml({{ ...told, better: {{ start: 2.1, seconds: null, person: null }} }}),
-        none: m.betterStartHtml({{ ...told, better: null }}), clear: m.betterStartHtml({{ words: null, better: null }}), looking: m.betterStartHtml(null),
-        odd: m.betterStartHtml({{ words: '<img src=x>', better: null }}),
-        wants: [m.wantsBetterStart({{ people, hands_over_body: [2] }}, null), m.wantsBetterStart({{ people, hands_over_body: [2] }}, 1),
-          m.wantsBetterStart({{ people, hands_over_body: [2] }}, 2), m.wantsBetterStart({{ people: people.slice(0, 1), hands_over_body: [1] }}, null),
-          m.wantsBetterStart({{ people: [] }}, null), m.wantsBetterStart(null, null)] }}))""")
-    assert words_of(out["offer"]) == BETTER["words"] + " Start at 2.1 s, 3.9 s long"
-    assert out["offer"].count('<button type="button"') == 1 and "Start at 2.1 s<" in out["plain"]
-    assert "<button" not in out["none"] and words_of(out["none"]) == BETTER["words"] and out["clear"] == ""
-    assert words_of(out["looking"]) == "A hand overlaps the body at the start. Looking for a better moment…"
+def test_a_clear_moment_is_one_line_and_one_button_and_only_words_when_there_is_none():
+    out = _run(f"""const told = {json.dumps(CLEAR)}, people = {json.dumps(PEOPLE)};
+      console.log(JSON.stringify({{ offer: m.clearMomentHtml(told), taken: m.takenMomentHtml(2.1),
+        none: m.clearMomentHtml({{ ...told, pose_at: null }}), clear: m.clearMomentHtml({{ words: null, pose_at: null }}), looking: m.clearMomentHtml(null),
+        odd: m.clearMomentHtml({{ words: '<img src=x>', pose_at: null }}),
+        wants: [m.wantsClearMoment({{ people, hands_over_body: [2] }}, null), m.wantsClearMoment({{ people, hands_over_body: [2] }}, 1),
+          m.wantsClearMoment({{ people, hands_over_body: [2] }}, 2), m.wantsClearMoment({{ people: people.slice(0, 1), hands_over_body: [1] }}, null),
+          m.wantsClearMoment({{ people: [] }}, null), m.wantsClearMoment(null, null)] }}))""")
+    assert words_of(out["offer"]) == CLEAR["words"] + " Build the model from 2.1 s"
+    assert out["offer"].count('<button type="button"') == 1
+    assert words_of(out["taken"]) == ("The 3D model will be built from 2.1 s. The whole part is still copied, from its start. "
+                                      "Build it from the start instead")
+    assert "<button" not in out["none"] and words_of(out["none"]) == CLEAR["words"] and out["clear"] == ""
+    assert words_of(out["looking"]) == "A hand overlaps the body at the start. Looking for a better moment to build from…"
     assert "<img" not in out["odd"]
     assert out["wants"] == [False, False, True, True, False, False]
 
 
 @needs_node
-def test_taking_the_better_start_sets_the_part_and_keeps_the_same_person_and_never_blocks(monkeypatch):
-    out = _run(f"""const people = {json.dumps(PEOPLE)}, told = {json.dumps(BETTER)};
+def test_taking_the_moment_leaves_the_part_alone_can_be_undone_and_never_blocks(monkeypatch):
+    out = _run(f"""const people = {json.dumps(PEOPLE)}, told = {json.dumps(CLEAR)};
       const el = (extra = {{}}) => ({{ value: '', textContent: '', innerHTML: '', files: [], focus() {{}}, ...extra }});
-      let radios = [], take = null;
+      let radios = [], buttons = {{}}, focused = 0;
       const who = el({{ querySelectorAll: () => (radios = [...who.innerHTML.matchAll(/type="radio"[^>]*value="(\\d)"/g)].map((hit) => ({{ value: hit[1] }}))),
         querySelector: () => null }});
-      const better = el({{ querySelector: () => (take = better.innerHTML.includes('data-cv="take"') ? {{}} : null) }});
-      const parts = {{ file: el(), start: el(), seconds: el(), seed: el(), say: el(), picked: el(), drop: el(), better, who }};
+      const clear = el({{ querySelector: (sel) => {{
+        if (sel === 'button') return {{ focus() {{ focused += 1; }} }};
+        const key = sel.match(/data-cv="(\\w+)"/)[1];
+        return clear.innerHTML.includes(`data-cv="${{key}}"`) ? (buttons[key] = {{}}) : null;
+      }} }});
+      const parts = {{ file: el(), start: el(), seconds: el(), seed: el(), say: el(), picked: el(), drop: el(), clear, who }};
       const root = {{ querySelector: (sel) => parts[sel.match(/data-cv="(\\w+)"/)[1]] }};
       const sent = []; let hold = null, broken = false;
       const fetchImpl = async (url, init) => {{
-        sent.push([url, init.body instanceof FormData ? 'file' : JSON.parse(init.body || 'null')]);
+        const body = init.body instanceof FormData ? 'file' : JSON.parse(init.body || 'null');
+        sent.push([url, body]);
         if (url.endsWith('/upload')) return {{ ok: true, json: async () => ({{ video: 'v.mp4', seconds: 6 }}) }};
-        if (url.endsWith('/better-start')) {{
+        if (url.endsWith('/clear-moment')) {{
           if (hold) await hold;
           return {{ ok: !broken, status: 500, statusText: 'x', json: async () => told }};
         }}
         const start = Number(parts.start.value) || 0;
-        return {{ ok: true, json: async () => ({{ start, seconds: 4, video: {{ seconds: 6 }}, estimate: 'E.', people, hands_over_body: start ? [] : [1] }}) }};
+        return {{ ok: true, json: async () => ({{ start, seconds: 4, video: {{ seconds: 6 }}, estimate: body.pose_at ? 'LONGER.' : 'E.', people, hands_over_body: start ? [] : [1] }}) }};
       }};
       const settle = () => new Promise((done) => setTimeout(done, 5));
-      const looks = () => sent.filter(([url]) => url.endsWith('/better-start')).length;
+      const looks = () => sent.filter(([url]) => url.endsWith('/clear-moment')).length;
       const part = m.wirePart(root, T, {{ fetchImpl }});
       parts.file.files = [{{ name: 'two.mp4', size: 4 }}];
-      await parts.file.onchange(); await settle(); const unpicked = [looks(), better.innerHTML];     // nobody picked yet: nothing to look for
-      radios[1].onchange(); await settle(); const other = [looks(), better.innerHTML];                // the other one's hands are clear
-      radios[0].onchange(); const during = [better.innerHTML, part.ready()]; await settle();          // looking: it can start all the same
-      const offered = better.innerHTML, free = part.ready();
-      await take.onclick(); await settle();
-      const taken = {{ start: parts.start.value, seconds: parts.seconds.value, ready: part.ready(), box: better.innerHTML, drawn: who.innerHTML.includes('value="2" checked') }};
+      await parts.file.onchange(); await settle(); const unpicked = [looks(), clear.innerHTML];     // nobody picked yet: nothing to look for
+      radios[1].onchange(); await settle(); const other = [looks(), clear.innerHTML];                // the other one's hands are clear
+      radios[0].onchange(); const during = [clear.innerHTML, part.ready()]; await settle();          // looking: it can start all the same
+      const offered = [clear.innerHTML, part.ready(), parts.say.textContent];
+      await buttons.take.onclick(); await settle();
+      const taken = [clear.innerHTML, part.ready(), parts.say.textContent, focused];
+      await buttons.untake.onclick(); await settle();
+      const undone = [clear.innerHTML, part.ready(), parts.say.textContent];
+      // picking the other person, or another part, drops what was taken: it was for this one
+      await buttons.take.onclick(); await settle(); radios[1].onchange(); await settle(); const swapped = [clear.innerHTML, part.ready()];
+      radios[0].onchange(); await settle(); await buttons.take.onclick(); parts.start.value = '3'; await parts.start.onchange(); radios[0].onchange(); await settle();
+      const moved = [clear.innerHTML, part.ready()];
       // an answer that comes back after the part has changed is dropped
-      parts.start.value = ''; await parts.start.onchange();
+      parts.start.value = ''; await parts.start.onchange(); await settle();
       let release; hold = new Promise((go) => {{ release = go; }});
       radios[0].onchange(); parts.start.value = '3'; await parts.start.onchange(); release(); await settle(); hold = null;
-      const late = better.innerHTML;
+      const late = clear.innerHTML;
       // a look that fails says nothing and stops nothing
       broken = true; parts.start.value = ''; await parts.start.onchange(); radios[0].onchange(); await settle();
-      const failed = [better.innerHTML, part.ready()];
-      console.log(JSON.stringify({{ unpicked, other, during, offered, free, taken, late, failed, asked: sent.find(([url]) => url.endsWith('/better-start'))[1] }}))""", tool(monkeypatch))
+      const failed = [clear.innerHTML, part.ready()];
+      console.log(JSON.stringify({{ unpicked, other, during, offered, taken, undone, swapped, moved, late, failed,
+        asked: sent.find(([url]) => url.endsWith('/clear-moment'))[1] }}))""", tool(monkeypatch))
     assert out["unpicked"] == [0, ""] and out["other"] == [0, ""]
     assert "Looking for a better moment" in out["during"][0] and out["during"][1]["person"] == 1
-    assert "Start at 2.1 s, 3.9 s long" in out["offered"] and out["free"]["person"] == 1 and out["free"]["start"] == ""
+    assert "Build the model from 2.1 s" in out["offered"][0] and out["offered"][1]["poseAt"] is None
     assert out["asked"] == {"video": "v.mp4", "person": 1}
-    taken = out["taken"]
-    assert taken["start"] == 2.1 and taken["seconds"] == 3.9 and taken["box"] == "" and taken["drawn"] is True
-    assert taken["ready"]["person"] == 2                              # the same one: they had swapped sides by then
+    html, ready, said, focused = out["taken"]
+    assert "will be built from 2.1 s" in html and focused == 1                # the keyboard stays where it was
+    assert ready["poseAt"] == 2.1 and ready["start"] == "" and ready["person"] == 1        # the part is as they set it
+    assert "LONGER." in said and "LONGER." not in out["offered"][2]                       # the estimate follows
+    assert "Build the model from 2.1 s" in out["undone"][0] and out["undone"][1]["poseAt"] is None and "LONGER." not in out["undone"][2]
+    assert out["swapped"][0] == "" and out["swapped"][1]["poseAt"] is None
+    assert out["moved"][0] == "" and out["moved"][1]["poseAt"] is None
     assert out["late"] == "" and out["failed"][0] == "" and out["failed"][1]["person"] == 1
+
+
+@needs_node
+def test_the_moment_goes_with_the_picture_and_the_copy_and_the_server_keeps_it():
+    import activity_api
+
+    out = _run("""const plan = m.fromVideoPlan({ video: 'v.mp4', start: '1', seconds: '3', person: 2, poseAt: 2.5, engine: 'pixal3d' });
+      console.log(JSON.stringify([plan.videoSettings, plan.copySettings]))""")
+    assert out == [{"video": "v.mp4", "start": 1, "person": 2, "pose_at": 2.5},
+                   {"video": "v.mp4", "start": 1, "seconds": 3, "person": 2, "pose_at": 2.5}]
+    assert set(out[0]) <= set(activity_api.VIDEO_KEYS) and set(out[1]) <= set(activity_api.COPY_KEYS)

@@ -61,6 +61,7 @@ from image_to_3dlab.provenance import (
     MATTE_LICENSES,
     RESEARCH_ONLY,
 )
+from image_to_3dlab.video_route import Route
 
 Part = moves_api.Part                  # one download: where from, what it does, its size and licence
 
@@ -68,10 +69,12 @@ RUNNER = REPO / "scripts" / "actionmesh_generate.py"
 NAME = "Copy a video"                  # what the studio, the canvas and agents call it
 ENGINE_NAME = "ActionMesh V2"          # named on Setup and in the docs, never on the button
 HINT = "Makes a 3D model move the way the subject in a video moves."
-MODEL_HINT = "The model should be standing like the subject in the first frame of the part you pick."
+MODEL_HINT = ("The model should be standing like the subject in the first frame of the part you pick. "
+              "One made here from the same video is fine as it is.")
 FROM_VIDEO_HINT = ("Builds the 3D model from the first frame of the part you pick, so it starts in the "
-                   "right pose, then makes it copy the video. Start where arms, legs and tail are clear of "
-                   "each other: parts that touch in that frame are built joined, and stretch when they part.")
+                   "right pose, then makes it copy the video. Arms, legs and tail should be clear of each other "
+                   "there: parts that touch are built joined, and stretch when they part. If a hand touches "
+                   "the body, you are offered a better moment to build from.")
 NOT_A_SKELETON = ("It moves by many loose joints, not a skeleton: ready-made moves cannot be played on it. "
                   "Save as takes it.")
 APPLE_ONLY = "Copy a video runs on Apple Silicon Macs only for now."
@@ -259,9 +262,16 @@ def windows(frames: int, window: int = ACTIONMESH.window) -> int:
     return 1 + max(0, math.ceil((int(frames) - window) / (window - 1)))
 
 
-def estimate_seconds(frames: int, engine: CopyEngine = ACTIONMESH, on: Timing = TIMINGS[0]) -> float:
-    """About how long a run of `frames` takes on one of the Macs it was measured on."""
-    return round(on.load + on.shape + on.cut * frames + on.step * engine.steps * windows(frames, engine.window), 1)
+def stretches(route: Route, engine: CopyEngine = ACTIONMESH) -> int:
+    """How many stretches the engine works through on this route, all runs together."""
+    return sum(windows(len(leg), engine.window) for leg in route.legs(engine.window))
+
+
+def estimate_seconds(route: Route | int, engine: CopyEngine = ACTIONMESH, on: Timing = TIMINGS[0]) -> float:
+    """About how long a copy takes on one of the Macs it was measured on: along `route`, or for that
+    many pictures from the first one on."""
+    route = route if isinstance(route, Route) else Route(route)
+    return round(on.load + on.shape + on.cut * route.pictures + on.step * engine.steps * stretches(route, engine), 1)
 
 
 def _about(seconds: float) -> str:
@@ -270,9 +280,9 @@ def _about(seconds: float) -> str:
             else f"about {int(round(seconds, -1)) or 10} seconds")
 
 
-def estimate_words(frames: int, engine: CopyEngine = ACTIONMESH) -> str:
+def estimate_words(route: Route | int, engine: CopyEngine = ACTIONMESH) -> str:
     """The estimate as a person reads it, before the run: whose Mac each figure is from."""
-    said = ", ".join(f"{_about(estimate_seconds(frames, engine, on))} on {on.mac}" for on in TIMINGS)
+    said = ", ".join(f"{_about(estimate_seconds(route, engine, on))} on {on.mac}" for on in TIMINGS)
     return f"{said[0].upper()}{said[1:]}. It uses about 11 GB of memory."
 
 
@@ -331,15 +341,19 @@ def clean_request(raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
     person = _number(raw, "person", int, "the person")
     if person is not None and not 1 <= person <= video_people.MOST:
         raise ValueError(f"the person is a number from 1 to {video_people.MOST}, counting from the left of the picture")
+    pose_at = _number(raw, "pose_at", float, "the moment the model is built from")
+    if pose_at is not None and not 0.0 <= pose_at <= 3600.0:
+        raise ValueError("the moment the model is built from is a time in the video in seconds, 0 or more")
     return {"kind": "copy-video", "engine": engine.id, "model": model, "video": video,
-            "start": round(start, 2), "seconds": None if seconds is None else round(seconds, 1), "seed": seed,
+            "start": round(start, 2), "pose_at": None if pose_at is None else round(pose_at, 2),
+            "seconds": None if seconds is None else round(seconds, 1), "seed": seed,
             "person": person,
             "name": " ".join(str(raw.get("name") or "").split())[:60]}
 
 
 def fit_part(request: dict[str, Any], video: dict[str, Any], engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
     """The part of the video that will be copied, now that the video's own length is known:
-    {start, seconds, frames, estimate_seconds, estimate}. With no length asked for it is the
+    {start, seconds, frames, pose_at, estimate_seconds, estimate}. With no length asked for it is the
     usual one, or what is left of a shorter video. A part that does not fit is refused
     (`VideoProblem`), saying how long the video is."""
     start, asked, total = request["start"], request["seconds"], float(video["seconds"])
@@ -356,9 +370,39 @@ def fit_part(request: dict[str, Any], video: dict[str, Any], engine: CopyEngine 
     frames = video_frames.frame_count(seconds, engine.fps)
     if frames < engine.min_frames:      # the limits above already keep this from happening; the engine's floor is said anyway
         raise video_frames.VideoProblem(f"That part is {frames} pictures long and the engine needs {engine.min_frames}.")
-    took = estimate_seconds(frames, engine)      # on the fastest Mac we timed
-    return {"start": start, "seconds": round(seconds, 1), "frames": frames,
-            "estimate_seconds": took, "estimate": estimate_words(frames, engine)}
+    pose_at = request.get("pose_at")
+    check_moment(pose_at, start, seconds, total)
+    _, route = reading(start, frames, pose_at, total, engine.fps)
+    took = estimate_seconds(route, engine)       # on the fastest Mac we timed
+    return {"start": start, "seconds": round(seconds, 1), "frames": frames, "pose_at": pose_at,
+            "estimate_seconds": took, "estimate": estimate_words(route, engine)}
+
+
+FAR = 5.0              # seconds the pose may lie outside the part: every picture up to it is read and copied too
+
+
+def check_moment(pose_at: float | None, start: float, seconds: float, total: float) -> None:
+    """Refuse (`VideoProblem`) a moment to build the model from that is not in the video, or too far from the part."""
+    if pose_at is None:
+        return
+    if pose_at > total:
+        raise video_frames.VideoProblem(f"The video is {total:.1f} s long, so the model cannot be built from {pose_at:g} s.")
+    if not start - FAR <= pose_at <= start + seconds + FAR:
+        raise video_frames.VideoProblem(
+            f"The model is built from {pose_at:g} s, too far from the part to copy ({start:g} to {start + seconds:g} s). "
+            f"Pick a moment inside the part, or within {FAR:g} s of it.")
+
+
+def reading(start: float, frames: int, pose_at: float | None, total: float, fps: float) -> tuple[float, Route]:
+    """Which pictures a copy reads: (the second of the video the first one is at, the way through
+    them). The part is `frames` pictures from `start`. With the model standing like another
+    moment, `pose_at`, the pictures run on to reach it, if it is not inside the part already."""
+    if pose_at is None:
+        return start, Route(frames)
+    pose = round((pose_at - start) * fps)
+    pose = min(max(pose, -int(start * fps + 1e-6)), int((total - start) * fps + 1e-6))       # never outside the video
+    low, high = min(0, pose), max(frames - 1, pose)
+    return start + low / fps, Route(high - low + 1, pose=pose - low, first=-low, last=frames - 1 - low)
 
 
 def clip_name(video: str, name: str = "") -> str:
@@ -448,6 +492,71 @@ def need_person(output: Path, video: str, start: Any = 0, person: Any = None) ->
     return seen["person"]
 
 
+def need_moment(output: Path, settings: dict[str, Any], *, copying: bool, engine: CopyEngine = ACTIONMESH) -> None:
+    """Refuse (`VideoProblem`) a `pose_at` that will not do, before the slow steps of a run. `copying`:
+    these are the settings of the copy itself, so the part is known."""
+    if settings.get("pose_at") is None:
+        return
+    source = resolve(output, str(settings.get("video", "")), video_frames.VIDEO_SUFFIXES, "a video")
+    request = clean_request({**settings, "model": "not-yet.glb"}, engine)
+    facts = video_frames.probe(source)
+    if copying:
+        fit_part(request, facts, engine)
+    else:
+        check_moment(request["pose_at"], request["start"], engine.max_seconds, float(facts["seconds"]))
+
+
+def _checksums(record: Any) -> set[str]:
+    """Every file checksum in a licence record, and in the records it carries."""
+    if isinstance(record, dict):
+        own = {record["sha256"]} if isinstance(record.get("sha256"), str) else set()
+        return own.union(*(_checksums(value) for value in record.values()))
+    return set().union(*(_checksums(value) for value in record)) if isinstance(record, list) else set()
+
+
+def built_at(output: Path, model: Path, video: Path) -> float | None:
+    """The second of this very video the model was built from, or None: it was built from something
+    else, or its records do not reach back that far. A model's record holds the checksum of its
+    picture, and the picture's record (`frame_work`) holds the video's and the moment."""
+    import json
+
+    import autorig_api
+
+    pictures = _checksums(autorig_api.source_record_for(model))
+    if not pictures:
+        return None
+    of_video = None
+    for beside in sorted((Path(output) / "images").glob("*__frame__*/*.provenance.json")):
+        try:
+            record = json.loads(beside.read_text(encoding="utf-8"))
+            if record["operation"] != FRAME_KIND or record["output"]["sha256"] not in pictures:
+                continue
+            of_video = of_video or _sha(video)
+            if record["video"]["sha256"] == of_video:
+                return float(record["video"]["at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            continue                         # a record from before this was kept, or not one of ours
+    return None
+
+
+def know_the_pose(output: Path, request: dict[str, Any], model: Path, video: Path, facts: dict[str, Any],
+                  engine: CopyEngine = ACTIONMESH) -> str | None:
+    """Fill in `pose_at` for a model that was built from this very video, when nobody said and the
+    part can be reached from there. Saying the start is saying so. Returns the words for it, or None
+    when there is nothing to say."""
+    if request["pose_at"] is not None:
+        return None
+    moment = built_at(output, model, video)
+    if moment is None or abs(moment - request["start"]) < 1 / engine.fps:        # not a picture apart: the start
+        return None
+    try:
+        fit_part({**request, "pose_at": moment}, facts, engine)
+    except video_frames.VideoProblem:
+        return None
+    request["pose_at"] = round(moment, 2)
+    return f"This model was built from this video at {moment:.1f} s, so the copy works back and on from there."
+
+
 def plan(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
     """Everything that can be known before the run, for the form and for agents: the video's
     facts, the part that will be copied, how long it should take, and the licence words. Reads
@@ -455,26 +564,29 @@ def plan(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, A
     has_model = isinstance(raw, dict) and bool(raw.get("model"))      # "From a video" has no model yet
     request = clean_request(raw if has_model or not isinstance(raw, dict) else {**raw, "model": "not-yet.glb"}, engine)
     video = resolve(output, request["video"], video_frames.VIDEO_SUFFIXES, "a video")
+    facts, known = video_frames.probe(video), None
     if has_model:
-        video_copy_glb.check_model(resolve(output, request["model"], MODEL_SUFFIXES, "a 3D model").read_bytes())
-    facts = video_frames.probe(video)
+        model = resolve(output, request["model"], MODEL_SUFFIXES, "a 3D model")
+        video_copy_glb.check_model(model.read_bytes())
+        known = know_the_pose(output, request, model, video, facts, engine)
     part = fit_part(request, facts, engine)
     seen = people_at(video, request["start"], request["person"])
     # only when the model will be built from the first frame: a model they already have keeps its own hands
-    overlap = [] if has_model else hands_over_body(seen["frame"], seen["shapes"])
+    overlap = [] if has_model or part["pose_at"] not in (None, part["start"]) else hands_over_body(seen["frame"], seen["shapes"])
     return {"video": {"path": request["video"], **facts}, **part, "fps": engine.fps,
             "people": seen["people"], "person": seen["person"], "choose_person": seen["choose"],
-            "hands_over_body": overlap, "use_limit": USE_LIMIT, "model_hint": MODEL_HINT}
+            "hands_over_body": overlap, "pose_words": known, "use_limit": USE_LIMIT, "model_hint": MODEL_HINT}
 
 
-# ----------------------------------------------------------------------------- a better start
+# ----------------------------------------------------------------------------- a clear moment
 #
-# "From a video" builds the model from the first frame, and a hand lying over the body there is
-# built stuck to it (`image_to_3dlab/video_hands.py`). `plan` says whose hands are; `better_start`
-# looks for the nearest moment with both hands clear. It is a suggestion: nothing here refuses,
-# changes or starts anything, and a copy onto a model you already have never asks.
+# "From a video" builds the model from the first frame, and a hand hanging against the body there is
+# built stuck to it (`image_to_3dlab/video_hands.py`). `plan` says whose hands are; `clear_moment`
+# looks for the nearest moment with both hands clear, to build the model from instead (`pose_at`).
+# The whole part is still copied: the engine works back and on from there. It is a suggestion:
+# nothing here refuses, changes or starts anything, and a copy onto a model you have never asks.
 
-LOOK_BACK, LOOK_AHEAD = 1.5, 4.0       # seconds either side of the start a better one is looked for
+LOOK_BACK, LOOK_AHEAD = 1.5, 4.0       # seconds before the start, and after it (or to the end of a longer part)
 LOOK_FPS = 10                          # ten looks a second, so the answer is a tidy tenth
 HANDS_WORDS = "A hand overlaps the body at the start, so it may stretch when it moves away."
 
@@ -502,58 +614,45 @@ def _others(shapes: list[Any], number: int) -> Any:
     return np.logical_or.reduce([np.zeros(shapes[number].shape, bool), *shapes[:number], *shapes[number + 1:]])
 
 
-def better_start(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
-    """A better moment to start "From a video", for the form and for agents: {start (as asked),
-    hands_over_body, better, words}. `better` is None, or what to ask for instead: {start,
-    seconds (None when no length was asked for), person (their number there: people can swap
-    sides)}. `words` is None when the hands are clear already. It takes a few seconds, and only
-    when a hand is over the body. ValueError (or VideoProblem) says what is wrong with the request."""
-    request = clean_request({**raw, "model": "not-yet.glb"} if isinstance(raw, dict) else raw, engine)
+def clear_moment(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
+    """A better moment to build the model from, for the form and for agents: {start (as asked),
+    hands_over_body, pose_at, words}. `pose_at` is the moment, or None when there is none to offer.
+    `words` is None when the hands are clear already. It takes a few seconds, and only when a hand
+    is over the body. ValueError (or VideoProblem) says what is wrong with the request."""
+    asked = {**raw, "model": "not-yet.glb", "pose_at": None} if isinstance(raw, dict) else raw
+    request = clean_request(asked, engine)
     source = resolve(output, request["video"], video_frames.VIDEO_SUFFIXES, "a video")
     facts = video_frames.probe(source)
-    fit_part(request, facts, engine)
+    part = fit_part(request, facts, engine)
     seen = people_at(source, request["start"], request["person"])
     if seen["choose"]:
         raise video_frames.VideoProblem(seen["choose"])
     person = seen["person"] or 1
-    told: dict[str, Any] = {"start": request["start"], "hands_over_body": False, "better": None, "words": None}
+    told: dict[str, Any] = {"start": request["start"], "hands_over_body": False, "pose_at": None, "words": None}
     if person not in hands_over_body(seen["frame"], seen["shapes"]):
         return told
-    found = _nearest_clear(source, request, person, facts, engine)
+    found = _nearest_clear(source, request["start"], part["seconds"], person, facts)
     if found is None:
         return told | {"hands_over_body": True, "words": f"{HANDS_WORDS} No better moment was found close by."}
-    later = round(found["start"] - request["start"], 2)
-    skipped = f", which skips {later:g} s of the move" if later > 0 else ""
-    return told | {"hands_over_body": True, "better": found,
-                   "words": f"{HANDS_WORDS} Both hands are clear at {found['start']:g} s{skipped}."}
+    return told | {"hands_over_body": True, "pose_at": found,
+                   "words": f"{HANDS_WORDS} Both hands are clear at {found:g} s. The 3D model can be built from there, "
+                            "and the whole part is still copied."}
 
 
-def canvas_better_words(told: dict[str, Any], person: Any = None, seconds: Any = None) -> str:
-    """What to set on a Video box to take the suggestion, naming only what changes. '' without one."""
-    better = told["better"]
-    if not better:
-        return ""
-    sets = [f"Start to {better['start']:g}"]
-    if better["seconds"] is not None and better["seconds"] != seconds:
-        sets.append(f"Length to {better['seconds']:g}")
-    if better["person"] is not None and better["person"] != person:
-        sets.append(f"Who to copy to {better['person']}")
-    listed = sets[0] if len(sets) == 1 else ", ".join(sets[:-1]) + " and " + sets[-1]
-    return f"To start there, set {listed} on the Video box."
+def canvas_clear_words(told: dict[str, Any]) -> str:
+    """What to set on a Video box to take the suggestion. '' without one."""
+    return "" if told["pose_at"] is None else f"To do that, set Build model from to {told['pose_at']:g} on the Video box."
 
 
-def _nearest_clear(source: Path, request: dict[str, Any], person: int, facts: dict[str, Any],
-                   engine: CopyEngine) -> dict[str, Any] | None:
-    """The nearest moment to start from with the person's hands clear, looking both ways."""
+def _nearest_clear(source: Path, start: float, seconds: float, person: int, facts: dict[str, Any]) -> float | None:
+    """The nearest moment with the person's hands clear, looking both ways from the start."""
     from concurrent.futures import ThreadPoolExecutor
 
-    start = request["start"]
     back = int(min(LOOK_BACK, start) * LOOK_FPS + 1e-6)
-    ahead = int(min(LOOK_AHEAD, float(facts["seconds"]) - engine.min_seconds - start) * LOOK_FPS + 1e-6)
+    ahead = int(min(max(LOOK_AHEAD, seconds), float(facts["seconds"]) - start) * LOOK_FPS + 1e-6)
     if back + ahead < 1:
         return None
-    begin = round(start - back / LOOK_FPS, 2)
-    frames = video_frames.read_frames(source, begin, (back + ahead) / LOOK_FPS, LOOK_FPS)
+    frames = video_frames.read_frames(source, round(start - back / LOOK_FPS, 2), (back + ahead) / LOOK_FPS, LOOK_FPS)
     with ThreadPoolExecutor(2) as both:         # two programs of the Mac's own, side by side
         people, joints = both.submit(find_people, frames), both.submit(find_joints, frames)
         found, bodies = people.result(), joints.result()
@@ -567,17 +666,33 @@ def _nearest_clear(source: Path, request: dict[str, Any], person: int, facts: di
         looks = [video_hands.look(bodies[k], *shapes) if kind == "good" else None
                  for k, shapes, kind in zip(at, followed.shapes, followed.kinds)]
         pick = video_hands.best(looks, LOOK_FPS)
-        if pick is None:
-            continue
-        there = video_people.people_in(found[at[pick]])
-        mine = followed.shapes[pick][0]
-        number = max(range(len(there)), key=lambda one: int((there[one] & mine).sum())) + 1
-        moment = round(start + step * pick / LOOK_FPS, 2)
-        left = math.floor((float(facts["seconds"]) - moment) * 10 + 1e-6) / 10
-        seconds = None if request["seconds"] is None else min(request["seconds"], left)
-        options.append((pick, step, {"start": moment, "seconds": seconds, "person": number if len(there) > 1 else None}))
-    # the nearest; as near both ways, the earlier one, since it skips nothing they picked
-    return min(options, key=lambda one: one[:2])[2] if options else None
+        if pick is not None:
+            options.append((pick, step))
+    if not options:
+        return None
+    pick, step = min(options)                   # the nearest; as near both ways, the earlier one
+    return round(start + step * pick / LOOK_FPS, 2)
+
+
+def person_at(source: Path, start: float, person: int | None, pose_at: float, total: float,
+              fps: float = ACTIONMESH.fps) -> int | None:
+    """The number, at `pose_at`, of the person who was `person` at the start of the part: people
+    can swap sides or walk in between the two. None when there is nobody to tell apart there.
+    `VideoProblem` when nobody was picked and it matters, or the person cannot be followed that far."""
+    begin, route = reading(start, 1, pose_at, total, fps)
+    frames = video_frames.read_frames(source, begin, (route.pictures - 1) / fps, fps)
+    found = find_people(frames)
+    if not found or not video_people.people_in(found[route.first]):
+        return None
+    person = video_people.pick(video_people.describe(frames[route.first], video_people.people_in(found[route.first])), person) or 1
+    step = 1 if route.pose >= route.first else -1
+    order = list(range(route.first, route.pose + step, step))
+    followed = video_people.follow([frames[k] for k in order], [found[k] for k in order], person, fps,
+                                   moments=[(k - route.first) / fps for k in order])
+    there, mine = video_people.people_in(found[route.pose]), followed.shapes[-1][0]
+    if len(there) < 2:
+        return None
+    return max(range(len(there)), key=lambda one: int((there[one] & mine).sum())) + 1
 
 
 # ----------------------------------------------------------------------------- the record
@@ -645,11 +760,13 @@ def copy_record(job: Any, facts: dict[str, Any], *, moving: bool, remover: str |
                                                     "url": engine.licence.license_url, "model": engine.repo}},
         "making": {"engine": engine.id, "label": engine.label, "route": engine.route, "repo": engine.repo,
                    "revision": engine.revision, "code": engine.code_repo, "code_commit": engine.code_commit,
-                   "seed": request["seed"], "steps": engine.steps, "windows": windows(part["frames"], engine.window),
+                   "seed": request["seed"], "steps": engine.steps, "windows": stretches(job.route, engine),
                    "notes": list(job.notes)},
         "parts": parts_used(engine, remover, people=bool(request.get("person"))),
         "source_record": job.source_record,
     }
+    if part.get("pose_at") is not None:
+        record["video"]["pose_at"] = part["pose_at"]          # the second of the video the model stands like
     if request.get("person"):
         record["video"]["person"] = {"number": request["person"], "counted": "from the left, in the first frame of the part",
                                      "found_with": video_people.FINDER}
@@ -693,6 +810,7 @@ def defaults_payload(engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
 
 # ----------------------------------------------------------------------------- the first frame
 
+FRAME_KIND = "video-frame"
 FRAME_SIDE = 2048       # the first frame is a 3D engine's picture: kept larger than the frames the copy reads
 
 
@@ -704,23 +822,30 @@ def studio_cutter() -> tuple[Any, str]:
     return (lambda picture: matte.cut_out(picture, session)[0]), getattr(session, "model_name", matte.matte_model())
 
 
-def frame_work(output: Path, video: str, start: Any = 0, cut: Any = None, person: Any = None):
+def frame_work(output: Path, video: str, start: Any = 0, cut: Any = None, person: Any = None, pose_at: Any = None):
     """The tool job behind a Video box and "From a video": the first frame of the part, its
     background cleared, as a picture in output/images/. A 3D engine builds from it, so the model
-    starts standing as the video does. With more than one person in it, `person` (from 1, left
+    starts standing as the video does. With `pose_at`, the frame at that moment instead, and the
+    copy works outwards from there. With more than one person in it, `person` (from 1, left
     to right) says who: the picture shows only them, and with nobody picked it is refused."""
     import tool_jobs
 
     source = resolve(output, video, video_frames.VIDEO_SUFFIXES, "a video")
-    begin = _number({"start": start}, "start", float, "the start") or 0.0
-    if not 0.0 <= begin <= 3600.0:
-        raise ValueError("the start is how many seconds into the video to begin, 0 or more")
-    who = clean_request({"model": "not-yet.glb", "video": video, "person": person})["person"]
+    asked = clean_request({"model": "not-yet.glb", "video": video, "start": start, "person": person, "pose_at": pose_at})
+    begin, who, moment = asked["start"], asked["person"], asked["pose_at"]
+    moment = None if moment == begin else moment
 
     def work(job: Any) -> dict[str, Any]:
-        job.emit("Reading the first frame", 20)
-        frame = video_frames.read_frames(source, begin, 0.0, ACTIONMESH.fps, longest=FRAME_SIDE)[0]
-        seen = people_at(source, begin, who, frame=frame)
+        job.emit("Reading the first frame" if moment is None else f"Reading the frame at {moment:g} s", 20)
+        at, number = begin, who
+        if moment is not None:
+            total = float(video_frames.probe(source)["seconds"])
+            check_moment(moment, begin, ACTIONMESH.max_seconds, total)      # how much is copied is not known here
+            first, route = reading(begin, 1, moment, total, ACTIONMESH.fps)
+            at = first + route.pose / ACTIONMESH.fps        # the very frame the copy starts from, not one beside it
+            number = person_at(source, begin, who, moment, total)
+        frame = video_frames.read_frames(source, at, 0.0, ACTIONMESH.fps, longest=FRAME_SIDE)[0]
+        seen = people_at(source, at, number, frame=frame)
         if seen["choose"]:
             raise video_frames.VideoProblem(seen["choose"])
         job.emit("Cutting out the background", 50)
@@ -732,7 +857,9 @@ def frame_work(output: Path, video: str, start: Any = 0, cut: Any = None, person
         target = tool_jobs.made_path(output, "images", tool_jobs.stem_of(source), "frame", ".png")
         target.parent.mkdir(parents=True, exist_ok=True)
         cleared[0].save(target, "PNG")
-        tool_jobs.carry_provenance(output, source, target, "video-frame")
+        # which moment of which video, so a copy onto the model built from this picture knows its pose (`built_at`)
+        tool_jobs.carry_provenance(output, source, target, FRAME_KIND,
+                                   {"video": {"sha256": _sha(source), "at": round(at, 3)}})
         return {"picture": tool_jobs.rel(output, target)}
     return work
 
@@ -750,11 +877,12 @@ FRAMES_PCT, LOADED_PCT, SAVING_PCT = 15.0, 20.0, 96.0     # how far along the ba
 
 
 def build_command(job_dir: Path, model: Path, frames: Path, work: Path, request: dict[str, Any],
-                  engine: CopyEngine = ACTIONMESH, tool: str = STUDIO_TOOL) -> list[str]:
+                  engine: CopyEngine = ACTIONMESH, tool: str = STUDIO_TOOL, route: Route | None = None) -> list[str]:
     """The runner's argument list, as a pure function so a test can read it without a model."""
+    outwards = [] if route is None or route.plain else ["--pose", str(route.pose), "--keep", str(route.first), str(route.last)]
     return [str(engine.python), str(RUNNER), "--engine", engine.id, "--model", str(model),
             "--frames", str(frames), "--out", str(work), "--fps", f"{engine.fps:g}",
-            "--seed", str(request["seed"]), "--tool", tool]
+            "--seed", str(request["seed"]), "--tool", tool, *outwards]
 
 
 def read_event(line: str) -> dict[str, Any] | None:
@@ -806,7 +934,9 @@ def create_job(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None
     data = model.read_bytes()
     video_copy_glb.check_model(data)
     facts = video_frames.probe(video)
+    known = know_the_pose(output, request, model, video, facts, engine)
     part = fit_part(request, facts, engine)
+    begin, route = reading(part["start"], part["frames"], part["pose_at"], float(facts["seconds"]), engine.fps)
     seen = people_at(video, request["start"], request["person"])
     if seen["choose"]:
         raise video_frames.VideoProblem(seen["choose"])
@@ -834,12 +964,13 @@ def create_job(raw: Any, engine: CopyEngine = ACTIONMESH, *, manager: Any = None
             prepared.write_bytes(handed)
         job = autorig_api.AnimateJob(
             uuid.uuid4().hex, JOB_KIND, directory, result,
-            [(build_command(directory, prepared, frames, work, request, engine, tool), REPO)],
+            [(build_command(directory, prepared, frames, work, request, engine, tool, route), REPO)],
             part["estimate_seconds"], {"name": stem, "request": dict(request)})
         job.request, job.engine, job.part, job.tool, job.clip = request, engine, part, tool, clip
+        job.begin, job.route = begin, route
         job.output, job.video_path, job.video_facts, job.frames_dir, job.work_dir = output, video, facts, frames, work
         job.rigged = directory / f"{stem}_rigged.glb"
-        job.taken, job.notes, job.made = taken, [], None
+        job.taken, job.notes, job.made = taken, [known] if known else [], None
         job.alone = len(seen["people"]) == 1        # one person at the start: somebody may still walk in later
         job.model_sha, job.video_sha = hashlib.sha256(data).hexdigest(), _sha(video)
         job.source_record = autorig_api.source_record_for(model)
@@ -866,22 +997,32 @@ def follow_one(job: Any, frames: list[Any]) -> Any:
     That is the person who was picked. With nobody picked because only one was there at the
     start, somebody may still walk in: then it is the one who was there first, and the note says
     so. If those two cannot be told apart, both stay in, as they always did, and the note warns."""
-    fps, picked = job.engine.fps, job.request.get("person")
+    fps, picked, before = job.engine.fps, job.request.get("person"), job.route.first
     if not picked and not job.alone:
         return None
     job.emit({"phase": "frames", "overall_pct": 1,
               "message": "Following the person you picked" if picked else "Looking for anyone else in the video"})
     found = find_people(frames)
+    # who is who is known at the start of the part. With pictures ahead of it, the walk goes back
+    # to the first of them and forward again; the way forward is the one that is kept
+    order = [*range(before, 0, -1), *range(len(frames))]
+    moments = [(number - before) / fps for number in order]
+
+    def follow(person: int) -> Any:
+        assert found is not None
+        followed = video_people.follow([frames[k] for k in order], [found[k] for k in order], person, fps, moments=moments)
+        return video_people.Followed(followed.shapes[before:], followed.kinds[before:], followed.colours)
+
     if picked:
         if found is None:
             raise video_frames.VideoProblem(video_people.no_finder_words())
-        return video_people.follow(frames, found, picked, fps)
-    joined = video_people.joined_at(found or [], fps)
+        return follow(picked)
+    joined = video_people.joined_at([found[k] for k in order] if found else [], fps)
     if joined is None:
         return None
-    came = f"Someone else comes into the picture {joined / fps:.1f} s into the part."
+    came = f"Someone else comes into the picture {video_frames.into_the_part(moments[joined])}."
     try:
-        followed = video_people.follow(frames, found, 1, fps)
+        followed = follow(1)
     except video_frames.VideoProblem:
         job.notes.append(f"{came} The two could not be told apart, so both were left in and the copy may go wrong "
                          "from there. Pick a part with one person in it.")
@@ -894,9 +1035,9 @@ def follow_one(job: Any, frames: list[Any]) -> Any:
 def prepare_frames(job: Any, cut: Any = None) -> str | None:
     """Stage one, here in the studio: the part of the video as cut-out pictures in the job's own
     folder, checked. Returns the remover's name. VideoProblem says what is wrong with the video."""
-    engine, part = job.engine, job.part
+    engine, route = job.engine, job.route
     job.emit({"phase": "frames", "overall_pct": 1, "message": "Reading the video"})
-    frames = video_frames.read_frames(job.video_path, part["start"], part["seconds"], engine.fps)
+    frames = video_frames.read_frames(job.video_path, job.begin, (route.pictures - 1) / engine.fps, engine.fps)
     followed = follow_one(job, frames)
     remover = None
     if cut is None:
@@ -911,11 +1052,11 @@ def prepare_frames(job: Any, cut: Any = None) -> str | None:
     cleared = video_frames.cut_frames(frames, cut, tell)
     if followed is not None:
         cleared = video_people.cut_people(cleared, followed)
-    job.notes += video_frames.check_subject(cleared, engine.fps)
+    job.notes += video_frames.check_subject(cleared, engine.fps, pose=route.pose, before=route.first)
     for note in job.notes:
         job.append_log(note)
     video_frames.save_frames(cleared, job.frames_dir)
-    cleared[0].save(job.directory / "input" / "first-frame.png", "PNG")
+    cleared[route.pose].save(job.directory / "input" / "first-frame.png", "PNG")       # the one the model stands like
     return remover
 
 

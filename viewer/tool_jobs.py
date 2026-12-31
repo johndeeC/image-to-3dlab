@@ -42,7 +42,7 @@ MAX_PARTS = 24
 
 # What each tool is called on screen and in its folder name.
 LABELS = {"cutout": "Cut out background", "remesh": "Quad remesh", "unwrap": "UV unwrap",
-          "export": "Save as", "combine": "Put together", "mirror": "Mirror", "frame": "First frame"}
+          "export": "Save as", "combine": "Put together", "mirror": "Mirror", "frame": "Video frame"}
 
 
 class ToolJob:
@@ -165,7 +165,7 @@ def made_path(output: Path, folder: str, stem: str, kind: str, suffix: str, stam
     return directory / f"{directory.name}{suffix}"
 
 
-def carry_provenance(output: Path, source: Path | list[Path], made: Path, kind: str) -> Path:
+def carry_provenance(output: Path, source: Path | list[Path], made: Path, kind: str, extra: dict[str, Any] | None = None) -> Path:
     """The made file's licence record (provenance.write_derived_sidecar): its source's licences and
     hashes, kept whole, and what was done to it. Put together keeps every part's record.
     Files are named from `output`, never by their place on this machine."""
@@ -173,7 +173,7 @@ def carry_provenance(output: Path, source: Path | list[Path], made: Path, kind: 
 
     sources = source if isinstance(source, list) else [source]
     others = [read_model_record(s) or {"source": str(s)} for s in sources[1:]]
-    return write_derived_sidecar(sources[0], made, operation=kind, component_records=others, output_root=output)
+    return write_derived_sidecar(sources[0], made, operation=kind, component_records=others, output_root=output, extra=extra)
 
 
 def rel(output: Path, path: Path) -> str:

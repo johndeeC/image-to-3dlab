@@ -39,7 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from image_to_3dlab.video_frames import VideoProblem
+from image_to_3dlab.video_frames import VideoProblem, into_the_part
 
 SCRIPT = Path(__file__).with_name("video_people.js")
 FINDER = "Apple Vision (VNGeneratePersonInstanceMaskRequest), on this Mac"
@@ -415,10 +415,6 @@ def split(pixels: Any, both: Any, mine: list[Any], theirs: list[Any], lean: Any 
     return main_piece(opened if opened.any() else guess)
 
 
-def _at(number: int, fps: float) -> str:
-    return f"{number / float(fps):.1f} s into the part"
-
-
 @dataclass
 class Followed:
     """One person followed through a part of a video."""
@@ -429,11 +425,13 @@ class Followed:
     colours: Colours                  # what the person wears, and what the others wear
 
 
-def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float, to_the_end: bool = True) -> Followed:
+def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float, to_the_end: bool = True,
+           moments: list[float] | None = None) -> Followed:
     """Follow person `person` (from 1, left to right in the first frame) through every frame.
     `found` is what `find_people` answered. `VideoProblem` when the pick names nobody, or the
     person is lost or stuck to somebody else for longer than `SPELL` seconds. With
-    `to_the_end=False` such a stretch is no problem: the answer stops at the last good frame before it."""
+    `to_the_end=False` such a stretch is no problem: the answer stops at the last good frame before it.
+    `moments` says how many seconds into the part each frame is, when they do not simply run from its start."""
     import numpy as np
 
     if len(frames) != len(found):
@@ -491,13 +489,14 @@ def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float, t
             run += 1
         if run > most:
             begun = number - run + 1
+            when = into_the_part(moments[begun] if moments else begun / float(fps))
             if not to_the_end:
                 return Followed(shapes[:begun], kinds[:begun], colours)
             if all(seen == "lost" for seen in kinds[begun:]):
-                raise VideoProblem(f"The person you picked could not be found from {_at(begun, fps)}. "
+                raise VideoProblem(f"The person you picked could not be found from {when}. "
                                    "Pick a part where they stay in view, or pick someone else.")
             raise VideoProblem(f"The person you picked is too close to someone else to tell them apart, from "
-                               f"{_at(begun, fps)} for over {SPELL:g} s. Pick a part where they stand apart more, "
+                               f"{when} for over {SPELL:g} s. Pick a part where they stand apart more, "
                                "or pick someone else.")
 
     # A stretch that was split looking only backwards is split again from both ends inwards,

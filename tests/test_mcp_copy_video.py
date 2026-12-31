@@ -157,20 +157,24 @@ def test_an_agent_is_told_who_is_in_the_video_and_must_ask_the_user(agent, tmp_p
     assert "people" not in alone and "ask_user" not in alone                       # one subject: nothing new to say
 
 
-def test_an_agent_is_offered_a_better_start_and_must_ask_before_taking_it(agent, tmp_path, monkeypatch):
+def test_an_agent_is_offered_a_clear_moment_and_must_ask_before_taking_it(agent, tmp_path, monkeypatch):
     import actionmesh_api
 
     monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
     monkeypatch.setattr(actionmesh_api, "find_joints", drawn_joints)
     video = str(hands_video(tmp_path / "Fight.mp4", other="swaps"))
     unpicked = ms.add_video(agent, video_path=video)
-    assert "hands" not in unpicked and "better_start" not in unpicked              # first, who
+    assert "hands" not in unpicked and "clear_moment" not in unpicked              # first, who
     out = ms.add_video(agent, video_path=video, person=1, seconds=2)
-    assert out["better_start"] == {"start": 2.1, "seconds": 2, "person": 2}
-    assert out["hands"].startswith("A hand overlaps the body at the start") and "never change it for them" in out["hands"]
-    taken = ms.add_video(agent, video_path=video, **out["better_start"])
-    assert "hands" not in taken and taken["start"] == 2.1 and taken["person"] == 2
+    assert out["clear_moment"] == {"pose_at": 2.1} and out["start"] == 0
+    assert out["hands"].startswith("A hand overlaps the body at the start") and "never set it for them" in out["hands"]
     # onto a model they already have, the first frame's hands do not matter: nothing is said, nothing looked for
-    monkeypatch.setattr(actionmesh_api, "better_start", lambda *a, **k: pytest.fail("looked for a better start"))
+    monkeypatch.setattr(actionmesh_api, "clear_moment", lambda *a, **k: pytest.fail("looked for a clear moment"))
     onto = ms.copy_video(agent, asset_id=knight(agent), video_path=video, person=1, seconds=2)
-    assert "hands" not in onto and "better_start" not in onto and "Nothing has run" in onto["to_start"]
+    assert "hands" not in onto and "clear_moment" not in onto and "pose_at" not in onto and "Nothing has run" in onto["to_start"]
+    # a model that stands like another moment: said, and carried into the run
+    asked = {"asset_id": knight(agent), "video": out["video"], "person": 1, "seconds": 2, "pose_at": 2.1}
+    assert ms.copy_video(agent, **asked)["pose_at"] == 2.1
+    started = ms.copy_video(agent, **asked, confirm=True)
+    done = ms.copy_video_status(agent, job_id=started["job_id"], wait_seconds=50, sleep=lambda s: __import__("time").sleep(0.05))
+    assert done["status"] == "done", done

@@ -20,7 +20,7 @@ export const ALLOWED = {
 // The step-by-step guide on our site; How to use, Create's tips and About all link it.
 export const FULL_GUIDE = 'https://assetfurnace.com/blog/how-to-use-assetfurnace';
 export const STEP_LABELS = { picture: 'Picture', back: 'Back picture', model: '3D model', finished: 'Finish', split: 'Split into props', rigged: 'Rig', animated: 'Animate', skin: 'Skin',
-  frame: 'First frame', copied: 'Copy a video' };   // "From a video" (copy-video.js)
+  frame: 'Video frame', copied: 'Copy a video' };   // "From a video" (copy-video.js)
 
 /** The old picture's requested goal, or its asset category when history is unavailable. */
 export function retryWant(want, category) {

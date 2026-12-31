@@ -268,8 +268,9 @@ So this line works with nothing else to set:
 Video → 3D model → Finish → Copy a video → Save as
 ```
 
-Checking the canvas also says when a hand lies over the body in that first frame, and which
-**Start** is better: see [a better start](copy-video.md#a-better-start).
+Checking the canvas also says when a hand lies over the body in that first frame, and what to put in
+**Build model from (s)** (under More settings) instead. The whole part is still copied: see
+[a hand on the body at the start](copy-video.md#a-hand-on-the-body-at-the-start).
 
 The model is built from the video's first frame, so it stands as the video starts. That is
 the one thing a model you already have cannot promise: with **Your 3D model → Copy a video**,

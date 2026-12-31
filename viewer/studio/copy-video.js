@@ -26,15 +26,17 @@ export function videoFileProblem(file, tool) {
 /** A number box's value: '' stays unset, anything else is sent for the server to judge. */
 const number = (raw) => (raw === '' || raw == null || !Number.isFinite(Number(raw)) ? null : Number(raw));
 
-/** The part of the video asked for: {video, start?, seconds?, seed?, person?}. Blank boxes are
- *  left out, so the server picks the usual length and a fresh seed. `person` is who to copy when
- *  the video shows more than one: 1 is the one on the left. */
-export function partRequest({ video, start, seconds, seed, person }) {
+/** The part of the video asked for: {video, start?, seconds?, seed?, person?, pose_at?}. Blank boxes
+ *  are left out, so the server picks the usual length and a fresh seed. `person` is who to copy
+ *  when the video shows more than one: 1 is the one on the left. `poseAt` is the second of the
+ *  video the 3D model is built from, when that is not the start. */
+export function partRequest({ video, start, seconds, seed, person, poseAt }) {
   const body = { video };
   if (number(start) != null) body.start = number(start);
   if (number(seconds) != null) body.seconds = number(seconds);
   if (number(seed) != null) body.seed = Math.trunc(number(seed));
   if (number(person) != null) body.person = Math.trunc(number(person));
+  if (number(poseAt) != null) body.pose_at = number(poseAt);
   return body;
 }
 
@@ -54,23 +56,27 @@ export function personProblem(plan, picked) {
   return `There are ${people.length} people in the video. Pick who it should copy.`;
 }
 
-/** Whether a better start is worth looking for: the one being copied has a hand over their body
- *  in the first frame. Never while it is not known who that is. The server only says so when
- *  the 3D model will be built from that frame. */
-export function wantsBetterStart(plan, picked) {
+/** Whether a better moment to build from is worth looking for: the one being copied has a hand over
+ *  their body in the first frame. Never while it is not known who that is. The server only says
+ *  so when the 3D model will be built from that frame. */
+export function wantsClearMoment(plan, picked) {
   if (!plan || personProblem(plan, picked)) return false;
   return (plan.hands_over_body || []).includes(picked || 1);
 }
 
-/** The better start on offer: the server's words, and one button that takes it. `told` null: still
- *  looking. '' when there is nothing to say. It never stops anyone starting where they chose. */
-export function betterStartHtml(told) {
-  if (!told) return '<p class="hint">A hand overlaps the body at the start. Looking for a better moment…</p>';
+/** The better moment on offer: the server's words, and one button that takes it. `told` null: still
+ *  looking. '' when there is nothing to say. It never stops anyone building from the start. */
+export function clearMomentHtml(told) {
+  if (!told) return '<p class="hint">A hand overlaps the body at the start. Looking for a better moment to build from…</p>';
   if (!told.words) return '';
-  const better = told.better;
-  const length = better && better.seconds != null ? `, ${Number(better.seconds)} s long` : '';
-  return `<p class="hint">${esc(told.words)}</p>${better
-    ? `<button type="button" class="ghost" data-cv="take">Start at ${Number(better.start)} s${length}</button>` : ''}`;
+  return `<p class="hint">${esc(told.words)}</p>${told.pose_at != null
+    ? `<button type="button" class="ghost" data-cv="take">Build the model from ${Number(told.pose_at)} s</button>` : ''}`;
+}
+
+/** The same place once it is taken: what will happen, and the way back. */
+export function takenMomentHtml(poseAt) {
+  return `<p class="hint">The 3D model will be built from ${Number(poseAt)} s. The whole part is still copied, from its start.</p>
+    <button type="button" class="ghost" data-cv="untake">Build it from the start instead</button>`;
 }
 
 /** "Who should it copy?": one real radio button for each person in the first frame of the part,
@@ -97,12 +103,14 @@ export function copyVideoModel(asset) {
 
 /** The plan "From a video" hands the studio's run: Create's own kind of plan, so it shows and
  *  resumes like any other run. */
-export function fromVideoPlan({ video, name, start, seconds, seed, person, engine, want = 'character' }) {
-  const part = partRequest({ video, start, seconds, seed, person });
+export function fromVideoPlan({ video, name, start, seconds, seed, person, poseAt, engine, want = 'character' }) {
+  const part = partRequest({ video, start, seconds, seed, person, poseAt });
+  // the picture is made from the same moment of the same person as the copy starts from
+  const picture = Object.fromEntries(['video', 'start', 'person', 'pose_at'].filter((key) => part[key] != null).map((key) => [key, part[key]]));
   return {
     have: 'video', want, steps: [...FROM_VIDEO_STEPS], engine,
     description: name || 'From a video',
-    videoSettings: { video, ...(part.start != null ? { start: part.start } : {}), ...(part.person != null ? { person: part.person } : {}) },
+    videoSettings: picture,
     copySettings: part,
     // never stood upright: the model must stay in the pose the video starts in
     finishSettings: want === 'character' ? { height_m: 1.8 } : {},
@@ -141,7 +149,7 @@ function partFields(tool) {
     </div>
     <small class="hint">Which part to copy: ${esc(l.min_seconds)} to ${esc(l.max_seconds)} seconds.</small>
     <div data-cv="who"></div>
-    <div class="better-start" data-cv="better" role="status"></div>
+    <div class="clear-moment" data-cv="clear" role="status"></div>
     <details class="adv"><summary>Advanced</summary>
       <label class="field"><span>Seed</span><input type="number" data-cv="seed" min="0" max="${esc(l.max_seed)}" step="1" placeholder="A new try each time">
         <small class="hint">The same seed gives the same result.</small></label></details>
@@ -191,7 +199,7 @@ export function fromVideoHtml(tool, engines = []) {
         ${ready ? `<section><h2>What is it?</h2>
           <div class="move-form"><label class="field">Kind<select data-cv="want"><option value="character">A character</option><option value="prop">A prop</option></select></label>
           <label class="field">3D engine<select data-cv="engine">${engines.map((e) => `<option value="${esc(e.id)}">${esc(engineTitle(e.id, e.label))}</option>`).join('')}</select>
-            <span class="hint">Builds the model from the first frame.</span></label></div></section>` : ''}
+            <span class="hint">Builds the model from one frame of the video.</span></label></div></section>` : ''}
       </div></div></div>
       <footer class="place-foot"><div class="grow">${ready ? useLimitHtml(tool.use_limit) : ''}<p class="hint" data-cv="busy" role="status" hidden></p></div>
         <button type="button" class="ghost" data-cv="back">Back</button>${ready ? '<button type="submit" class="primary" data-cv="go">Make it</button>' : ''}</footer>
@@ -216,58 +224,69 @@ export function wirePart(root, tool, { model = null, more = '', fetchImpl = fetc
   const at = (key) => root.querySelector(`[data-cv="${key}"]`);
   const say = (text) => { at('say').textContent = text; };
   let kept = null, checked = null, turn = 0, person = null, seen = null;
-  let looking = 0, taking = null;   // the better start: which look is the newest, and the pick that comes with taking it
+  let looking = 0, offer = null, poseAt = null;   // the better moment to build from: which look is the newest, what it found, and whether it is taken
   const group = `cv-person-${++forms}`;
-  const asked = () => ({ video: kept?.video, start: at('start').value, seconds: at('seconds').value, seed: at('seed').value, person });
-  const told = () => say([partWords(checked) + more, personProblem(checked, person)].filter(Boolean).join(' '));
+  const asked = () => ({ video: kept?.video, start: at('start').value, seconds: at('seconds').value, seed: at('seed').value, person, poseAt });
+  const told = () => say([partWords(checked) + more, checked?.pose_words, personProblem(checked, person)].filter(Boolean).join(' '));
   /** Draw who is in the part's first frame. A click, or the arrow keys, picks one. */
   const showPeople = () => {
     const who = at('who');
     who.innerHTML = peopleHtml(checked?.people, person, group);
-    for (const radio of who.querySelectorAll('input')) radio.onchange = () => { person = Number(radio.value); told(); offerStart(); };
+    for (const radio of who.querySelectorAll('input')) radio.onchange = () => { person = Number(radio.value); told(); offerMoment(); };
   };
-  const clearOffer = () => { looking += 1; at('better').innerHTML = ''; };
-  /** A hand over the body in the first frame: look for a better start and offer it. Only an offer:
-   *  the button to start works all along, and a look that fails says nothing. */
-  const offerStart = async () => {
-    clearOffer();
-    if (!wantsBetterStart(checked, person)) return;
-    const mine = looking, box = at('better');
-    box.innerHTML = betterStartHtml(null);
+  const clearOffer = () => { looking += 1; offer = poseAt = null; at('clear').innerHTML = ''; };
+  /** Take the moment on offer, or go back to the start (null). The part stays as it is; only how
+   *  long it takes is asked again. */
+  const buildFrom = async (moment) => {
+    const mine = turn;
+    poseAt = moment;
+    drawOffer();
+    at('clear').querySelector('button')?.focus();
     try {
-      const found = await postJson(fetchImpl, '/api/copy-video/better-start', partRequest(asked()));
+      const plan = await postJson(fetchImpl, '/api/copy-video/check', partRequest(asked()));
+      if (mine === turn && poseAt === moment && checked) { checked = { ...checked, estimate: plan.estimate }; told(); }
+    } catch { /* the words on screen still hold */ }
+  };
+  const drawOffer = () => {
+    const box = at('clear');
+    box.innerHTML = poseAt != null ? takenMomentHtml(poseAt) : clearMomentHtml(offer);
+    const take = box.querySelector('[data-cv="take"]'), back = box.querySelector('[data-cv="untake"]');
+    if (take) take.onclick = () => buildFrom(offer.pose_at);
+    if (back) back.onclick = () => buildFrom(null);
+  };
+  /** A hand over the body in the first frame: look for a better moment to build from and offer it.
+   *  Only an offer: the button to start works all along, and a look that fails says nothing. */
+  const offerMoment = async () => {
+    clearOffer();
+    if (!wantsClearMoment(checked, person)) return;
+    const mine = looking;
+    drawOffer();
+    try {
+      const found = await postJson(fetchImpl, '/api/copy-video/clear-moment', partRequest(asked()));
       if (mine !== looking) return;    // the part or the pick has changed since
-      box.innerHTML = betterStartHtml(found);
-      const take = box.querySelector('[data-cv="take"]');
-      if (take) take.onclick = () => {
-        at('start').value = found.better.start;
-        if (found.better.seconds != null) at('seconds').value = found.better.seconds;
-        taking = found.better.person;  // people can swap sides: who it is there, from the server
-        at('start').focus();
-        return check();
-      };
-    } catch { if (mine === looking) box.innerHTML = ''; }
+      offer = found;
+      drawOffer();
+    } catch { if (mine === looking) at('clear').innerHTML = ''; }
   };
   const check = async () => {
     checked = null;
     clearOffer();
     if (!kept) return;
-    const mine = ++turn, carried = taking;
-    taking = null;
+    const mine = ++turn;
     say('Looking at the video…');
     try {
       // looked at without the pick: the answer says who is there, and the pick is kept only if it still fits
       const plan = await postJson(fetchImpl, '/api/copy-video/check', model ? copyVideoRequest({ ...asked(), person: null }, model) : partRequest({ ...asked(), person: null }));
       if (mine !== turn) return;   // a newer look is on its way
-      person = carried && carried <= (plan.people || []).length ? carried : keptPerson(person, seen, plan);
+      person = keptPerson(person, seen, plan);
       checked = seen = plan;
       showPeople();
       told();
-      offerStart();   // not waited for: the form is ready now
+      offerMoment();   // not waited for: the form is ready now
     } catch (error) { if (mine === turn) { person = null; showPeople(); say(error.message); } }
   };
   at('file').onchange = async () => {
-    kept = checked = seen = person = taking = null;
+    kept = checked = seen = person = null;
     showPeople();
     clearOffer();
     const file = at('file').files?.[0];

@@ -204,6 +204,21 @@ def test_the_line_runs_each_job_with_the_right_file_and_the_video_s_own_part(tmp
     assert run.to_dict()["plan"][-1].startswith("Copy a video: Research and learning use only")
 
 
+def test_the_moment_the_model_is_built_from_goes_to_the_picture_and_to_the_copy(tmp_path):
+    line = json.loads(json.dumps(LINE))
+    line["nodes"][0]["settings"]["pose_at"] = 2.5
+    stage = ga.plan_graph(line, RECIPES).stages[0]
+    assert stage.video_settings == {"video": VIDEO, "start": 0.5, "pose_at": 2.5}
+    assert stage.copy_settings == {"video": VIDEO, "start": 0.5, "seconds": 3.0, "pose_at": 2.5}
+    jobs = Jobs(tmp_path)                                      # and out of the runner, in what each step is asked
+    (tmp_path / VIDEO).parent.mkdir(parents=True)
+    (tmp_path / VIDEO).write_bytes(b"video")
+    runner = ga.GraphRunner(tmp_path, aa.ChainRunner(tmp_path, jobs, poll=0, sleep=lambda s: None), recipes=RECIPES,
+                            sleep=lambda s: None, random=lambda: 77)
+    assert runner.start(line, background=False).status == "done"
+    assert jobs.sent[0][1]["pose_at"] == jobs.sent[3][1]["pose_at"] == 2.5
+
+
 def test_a_seed_set_on_the_box_is_kept_and_a_plan_from_the_studio_reads_the_same_keys(tmp_path):
     seeded = json.loads(json.dumps(LINE))
     seeded["nodes"][3]["settings"] = {"seed": 5}
@@ -258,9 +273,10 @@ def test_the_page_says_the_limit_in_the_same_words_and_names_the_box_by_what_it_
 @needs_node
 def test_the_fields_are_few_plain_and_say_how_the_model_should_stand():
     fields = _js("canvas-settings.js", "console.log(JSON.stringify({ video: m.FIELDS.video, copy: m.FIELDS.copyvideo }))")
-    assert [f[0] for f in fields["video"]] == ["file", "start", "seconds", "person", "goal"]
+    assert [f[0] for f in fields["video"]] == ["file", "start", "seconds", "pose_at", "person", "goal"]
     assert [f[0] for f in fields["copy"]] == ["file", "start", "seconds", "person", "seed"]
-    who = fields["video"][3]
+    pose, who = fields["video"][3], fields["video"][4]
+    assert pose[1] == "Build model from (s)" and pose[5] is True and "from the start of the video. The whole part is still copied." in pose[2]
     assert who[1] == "Who to copy" and who[4] == [1, 4] and who[5] is True and "1 is the one on the left" in who[2]
     by_key = {f[0]: f for f in fields["copy"]}
     assert "Leave empty to copy the Video box at the start of this line" in by_key["file"][2]

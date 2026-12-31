@@ -53,20 +53,23 @@ A video it cannot follow is refused in seconds, in words, before the long part:
 | The picked person goes missing | "The person you picked could not be found from 2.4 s into the part. Pick a part where they stay in view, or pick someone else." |
 | The picked person is stuck to someone | "The person you picked is too close to someone else to tell them apart, from 1.8 s into the part for over 0.5 s. Pick a part where they stand apart more, or pick someone else." |
 
-## A better start
+## A hand on the body at the start
 
 Only for **From a video**, where the model is built from the first frame. A 3D engine cannot see a
 gap that is not in the picture, so a hand hanging against the thigh is built joined to it, and
 stretches like chewing gum when it moves away.
 
 - **It says so, and offers one button**: "A hand overlaps the body at the start, so it may stretch
-  when it moves away. Both hands are clear at 3.9 s, which skips 3.9 s of the move." and **Start at
-  3.9 s**. Press it and Start changes, with Length if it no longer fits, and your pick stays on
-  the same person even if the two have swapped sides. Leave it and nothing changes.
-- **Where it looks**: up to 4 seconds after your start and 1.5 before, ten times a second. The nearest
-  moment wins, not the prettiest, and in it the picture where the hands move least, since a blurred
-  hand builds badly. Moments where someone else touches the person are passed over. With none
-  good, it says that instead.
+  when it moves away. Both hands are clear at 3.9 s. The 3D model can be built from there, and the
+  whole part is still copied." and **Build the model from 3.9 s**. Leave it and nothing changes. Press
+  it and there is a button back.
+- **Nothing is skipped.** The model rests as the person stands at 3.9 s; the move still starts where
+  you said. The engine works back from that moment to the start of the part, and on from it to
+  the end, and the two are joined there.
+- **Where it looks**: the whole part, or 4 seconds if that is longer, and 1.5 seconds before it, ten times a second.
+  The nearest moment wins, not the prettiest, and in it the picture where the hands move least,
+  since a blurred hand builds badly. Moments where someone else touches the person are passed
+  over. With none good, it says that instead.
 - **How it tells**: the Mac finds the elbows and wrists (Apple Vision, macOS 14 or newer), and a
   ring is drawn round each hand. A hand held out has only its forearm crossing the ring; a hand
   on the body has body most of the way round. Only a hanging, nearly straight arm counts: a fist
@@ -76,9 +79,14 @@ stretches like chewing gum when it moves away.
   of the 7 it let through had a hand stuck to the body.
 - **When it cannot tell** (a hand hidden behind the body, an animal, a thing) it says nothing.
 - **It takes about 5 seconds**, only when a hand is over the body, and you can start meanwhile.
-- **Not on a model you have**: its hands are its own, and another start would not match its pose.
-- On a **canvas**, checking it says what to set on the Video box. **Agents** get `better_start` from
-  `add_video` and are told to ask you, never to change it for you.
+- **The person stays the same** even if two have swapped sides by then: you pick who at the start of
+  the part, and they are followed to that moment.
+- On a **canvas**, checking it says what to put in **Build model from (s)** on the Video box. It counts
+  from the start of the video, like Start. You can type a moment of your own, inside the part or
+  within 5 seconds of it. **Agents** get `clear_moment` from `add_video` and are told to ask you, never
+  to set it for you.
+- **Copying onto a model made this way** later, or another part of the same video, works by itself:
+  the studio finds in the model's records which moment of which video it was built from, and says so.
 
 ## More than one person
 
@@ -125,7 +133,7 @@ A new rigged version of the asset, in `output/animate/<name>__rig__<time>/`:
 
 - `<name>_<video>.glb`: the model, moving.
 - `<name>_rigged.glb`: the same model with its new skin, standing still.
-- A `.provenance.json` beside each, and `input/first-frame.png`, the first frame cut out.
+- A `.provenance.json` beside each, and `input/first-frame.png`, the frame the model stands like, cut out.
 
 **Small separate parts stay on.** The engine guides a model by points spread over its surface. A
 button or a buckle too small to get one used to hang in the air while the model walked off, or
@@ -213,6 +221,10 @@ vendor/actionmesh/.venv/bin/python scripts/actionmesh_generate.py \
 `--frames` is a folder of numbered PNG pictures with clear backgrounds, 16 or more, all one
 size. The script never opens a video and never downloads.
 
+The model must stand like the first picture. If it stands like another one, say which with
+`--pose 47` (the first picture is 0). `--keep 12 60` copies only those pictures into the move; the
+others just lead from the pose to them.
+
 ## Agents
 
 `add_video` brings a video in and says the part and the estimate. `copy_video(asset_id,
@@ -223,6 +235,9 @@ starts it, once you have said yes. `copy_video_status` follows it. On a canvas t
 With two or more people in the video, `add_video` and `copy_video` answer `people` (a number
 and where each stands) and `ask_user`. The agent asks you which one, then passes `person`. It
 never picks for you, and nothing starts without it.
+
+`copy_video` also takes `pose_at`: the second of the video the model stands like, when that is not
+the start of the part.
 
 ## How well it follows
 
@@ -238,7 +253,8 @@ Checked by eye on 2026-12-30, on four runs beside their videos:
   joined there instead. A 3D engine cannot see a gap that is not in the picture.
 
 So a good model you already have gives the best result. From a video alone, pick a start where
-every limb stands clear, as in an A-pose; seen from the side, limbs often overlap.
+every limb stands clear, as in an A-pose; seen from the side, limbs often overlap. Or keep your
+start and [build the model from a clear moment](#a-hand-on-the-body-at-the-start).
 
 Not tried: a real filmed video with a busy background, or a subject that turns right round.
 

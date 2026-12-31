@@ -133,7 +133,7 @@ def test_the_part_follows_the_video_and_a_part_that_does_not_fit_says_how_long_t
     with pytest.raises(video_frames.VideoProblem, match=r"there is 2\.0 s left, and 3 s was asked for"):
         api.fit_part(asked, {"seconds": 3.0})
     assert api.fit_part(asked, {"seconds": 4.0}) == {
-        "start": 1.0, "seconds": 3.0, "frames": 37, "estimate_seconds": api.estimate_seconds(37),
+        "start": 1.0, "seconds": 3.0, "frames": 37, "pose_at": None, "estimate_seconds": api.estimate_seconds(37),
         "estimate": api.estimate_words(37)}
 
 
@@ -164,7 +164,8 @@ def test_the_form_is_told_the_words_the_limits_and_the_licence(monkeypatch):
     told = api.defaults_payload()
     assert told["name"] == "Copy a video" and told["installed"] is False and told["setup_id"] == "copy-video"
     assert told["hint"] == "Makes a 3D model move the way the subject in a video moves."
-    assert told["model_hint"] == "The model should be standing like the subject in the first frame of the part you pick."
+    assert told["model_hint"] == ("The model should be standing like the subject in the first frame of the part you pick. "
+                                  "One made here from the same video is fine as it is.")
     assert told["use_limit"] == provenance.ACTIONMESH_USE_LIMIT and told["use_limit"] in told["not_installed"]
     assert told["not_here"] == "Copy a video runs on Apple Silicon Macs only for now." and told["supported"] is False
     assert told["limits"] == {"min_seconds": 1.5, "max_seconds": 10.0, "default_seconds": 4.0, "fps": 12.0,
@@ -216,7 +217,7 @@ def test_the_first_frame_becomes_a_cut_out_picture_with_a_record(tmp_path):
         assert opened.mode == "RGBA" and opened.size == (160, 120)
         assert 0.05 < video_frames.subject_facts(opened)["cover"] < 0.3
     record = json.loads(picture.with_suffix(".provenance.json").read_text())
-    assert record["operation"] == "video-frame" and record["input"]["path"] == ask["video"]
+    assert record["operation"] == "video-frame" and record["input"]["path"] == ask["video"] and record["video"]["at"] == 0.5
     with pytest.raises(ValueError, match="not a video in output/"):
         api.frame_work(output, "videos/uploads/none.mp4")
     with pytest.raises(ValueError, match="the start is"):
@@ -529,7 +530,7 @@ def test_when_someone_walks_in_later_only_the_one_who_was_there_first_is_copied(
 
 
 def test_when_the_one_who_walks_in_cannot_be_told_apart_both_stay_and_it_says_so(walks_in, monkeypatch):
-    def cannot(*_):
+    def cannot(*_, **__):
         raise video_frames.VideoProblem("too close")
     monkeypatch.setattr(api.video_people, "follow", cannot)
     job, last = walks_in()
@@ -583,7 +584,7 @@ def test_a_big_first_frame_is_looked_at_at_the_size_the_copy_reads(tmp_path, mon
     assert [shape.shape for shape in told["shapes"]] == [(1536, 2048)] * 2 and told["shapes"][1][700, 1500]
 
 
-# ----------------------------------------------------------------------------- a better start
+# ----------------------------------------------------------------------------- a clear moment
 
 def hands_in(tmp_path, monkeypatch, **video):
     output, _, ask = studio_in(tmp_path)
@@ -593,69 +594,185 @@ def hands_in(tmp_path, monkeypatch, **video):
     return output, {"video": ask["video"]}
 
 
-def test_a_hand_on_the_body_at_the_start_is_told_only_when_the_model_comes_from_the_video(tmp_path, monkeypatch):
+def test_a_hand_on_the_body_at_the_start_is_told_only_when_the_model_comes_from_there(tmp_path, monkeypatch):
     output, ask = hands_in(tmp_path, monkeypatch)
     assert api.plan(output, ask)["hands_over_body"] == [1]
     assert api.plan(output, {**ask, "start": 3})["hands_over_body"] == []
+    assert api.plan(output, {**ask, "pose_at": 0})["hands_over_body"] == [1]      # the start, said out loud: the same
 
     def never(frames):
-        raise AssertionError("a model they already have keeps its own hands: nobody looks")
+        raise AssertionError("nobody looks when it does not matter")
     monkeypatch.setattr(api, "find_joints", never)
+    assert api.plan(output, {**ask, "pose_at": 2.1})["hands_over_body"] == []     # built from a moment they chose
     model = "finish/knight__finish__20261230-100000/knight_20k.glb"
-    assert api.plan(output, {**ask, "model": model})["hands_over_body"] == []
-    assert api.need_person(output, ask["video"]) is None                      # nor do the checks a run makes
+    assert api.plan(output, {**ask, "model": model})["hands_over_body"] == []     # it keeps its own hands
+    assert api.need_person(output, ask["video"]) is None                          # nor do the checks a run makes
 
 
-def test_the_nearest_moment_with_both_hands_clear_is_offered_with_what_it_skips(tmp_path, monkeypatch):
+def test_the_nearest_moment_with_both_hands_clear_is_offered_and_nothing_is_skipped(tmp_path, monkeypatch):
     output, ask = hands_in(tmp_path, monkeypatch, clear=((2.0, 3.0), (4.0, 6.0)))
-    told = api.better_start(output, ask)
+    told = api.clear_moment(output, ask)
     # 2.1, not 2.0: at 2.0 the hands are still on their way out, and a hand on the move is a blur
-    assert told["hands_over_body"] and told["better"] == {"start": 2.1, "seconds": None, "person": None}
-    assert told["words"] == ("A hand overlaps the body at the start, so it may stretch when it moves away. "
-                             "Both hands are clear at 2.1 s, which skips 2.1 s of the move.")
-    earlier = api.better_start(output, {**ask, "start": 3.4})                 # 2.9 is nearer than 4.0
-    assert 2.0 <= earlier["better"]["start"] <= 2.9 and "skips" not in earlier["words"]
-    assert api.plan(output, {**ask, "start": earlier["better"]["start"]})["hands_over_body"] == []
-    clear = api.better_start(output, {**ask, "start": 4.5})
-    assert clear == {"start": 4.5, "hands_over_body": False, "better": None, "words": None}
+    assert told == {"start": 0.0, "hands_over_body": True, "pose_at": 2.1, "words": (
+        "A hand overlaps the body at the start, so it may stretch when it moves away. Both hands are clear at 2.1 s. "
+        "The 3D model can be built from there, and the whole part is still copied.")}
+    part = api.plan(output, {**ask, "pose_at": told["pose_at"]})
+    assert (part["start"], part["seconds"], part["frames"], part["pose_at"]) == (0.0, 4.0, 49, 2.1)
+    earlier = api.clear_moment(output, {**ask, "start": 3.4})["pose_at"]           # 2.9 is nearer than 4.0
+    assert 2.0 <= earlier <= 2.9 and api.plan(output, {**ask, "start": earlier})["hands_over_body"] == []
+    clear = api.clear_moment(output, {**ask, "start": 4.5})
+    assert clear == {"start": 4.5, "hands_over_body": False, "pose_at": None, "words": None}
 
 
-def test_a_length_that_no_longer_fits_is_shortened_and_one_that_fits_is_kept(tmp_path, monkeypatch):
-    output, ask = hands_in(tmp_path, monkeypatch, clear=((2.0, 6.0),))
-    assert api.better_start(output, {**ask, "seconds": 3})["better"]["seconds"] == 3
-    better = api.better_start(output, {**ask, "seconds": 5.5})["better"]
-    assert better["start"] == 2.1 and 3.8 <= better["seconds"] <= 4.0
-    assert api.plan(output, {**ask, **{k: v for k, v in better.items() if v is not None}})["seconds"] == better["seconds"]
+def test_the_whole_part_is_searched_and_past_it_nothing_is_offered(tmp_path, monkeypatch):
+    output, ask = hands_in(tmp_path, monkeypatch, clear=((5.0, 6.0),))
+    told = api.clear_moment(output, ask)                                           # 4 s of it, and they are clear only later
+    assert told["pose_at"] is None and told["words"].endswith("when it moves away. No better moment was found close by.")
+    assert api.clear_moment(output, {**ask, "seconds": 6})["pose_at"] == 5.1       # a longer part reaches it
 
 
-def test_with_no_better_moment_close_by_it_says_so_and_offers_nothing(tmp_path, monkeypatch):
-    output, ask = hands_in(tmp_path, monkeypatch, clear=((5.0, 6.0),))         # too late: under 1.5 s would be left
-    told = api.better_start(output, ask)
-    assert told["better"] is None and told["words"].endswith("when it moves away. No better moment was found close by.")
+def test_the_same_person_is_built_when_the_two_have_swapped_sides(tmp_path, monkeypatch):
+    import tool_jobs
+    from PIL import Image
 
-
-def test_the_same_person_is_kept_when_the_two_have_swapped_sides(tmp_path, monkeypatch):
     output, ask = hands_in(tmp_path, monkeypatch, other="swaps")
     with pytest.raises(video_frames.VideoProblem, match="Pick which one to copy"):
-        api.better_start(output, ask)
-    assert api.plan(output, ask)["hands_over_body"] == [1]                      # the pale one, on the left at the start
-    better = api.better_start(output, {**ask, "person": 1})["better"]
-    assert better["person"] == 2 and better["start"] == 2.1
-    there = api.plan(output, {**ask, "start": better["start"], "person": better["person"]})
-    assert there["hands_over_body"] == [] and there["person"] == 2
+        api.clear_moment(output, ask)
+    assert api.plan(output, ask)["hands_over_body"] == [1]                         # the pale one, on the left at the start
+    assert api.clear_moment(output, {**ask, "person": 1})["pose_at"] == 2.1
+    source = output / ask["video"]
+    assert api.person_at(source, 0.0, 1, 2.1, 6.0) == 2 and api.person_at(source, 3.0, 2, 0.5, 6.0) == 1    # both ways
+    made = api.frame_work(output, ask["video"], 0, cut=bright_cut, person=1, pose_at=2.1)(tool_jobs.ToolJob("frame"))
+    with Image.open(output / made["picture"]) as picture:                          # the pale one, not the one now on the left
+        assert picture.getpixel((160, 120))[:3] != ORANGE and picture.getpixel((160, 120))[3] == 255
+        assert picture.getpixel((20, 120))[3] == 0
 
 
 def test_without_the_mac_s_finders_nothing_is_said_about_hands(tmp_path):
     output, _, ask = studio_in(tmp_path)
     hands_video(output / ask["video"])
     assert api.plan(output, {"video": ask["video"]})["hands_over_body"] == []
-    assert api.better_start(output, {"video": ask["video"]})["words"] is None
+    assert api.clear_moment(output, {"video": ask["video"]})["words"] is None
 
 
-def test_what_to_set_on_a_canvas_names_only_what_changes():
-    said = lambda better, *now: api.canvas_better_words({"better": better}, *now)
-    assert said({"start": 2.0, "seconds": None, "person": None}) == "To start there, set Start to 2 on the Video box."
-    assert said({"start": 2.5, "seconds": 3.0, "person": 2}, 1, 4) == (
-        "To start there, set Start to 2.5, Length to 3 and Who to copy to 2 on the Video box.")
-    assert said({"start": 2.5, "seconds": 4, "person": 1}, 1, 4) == "To start there, set Start to 2.5 on the Video box."
-    assert said(None) == ""
+def test_what_to_set_on_a_canvas_is_one_thing():
+    assert api.canvas_clear_words({"pose_at": 2.0}) == "To do that, set Build model from to 2 on the Video box."
+    assert api.canvas_clear_words({"pose_at": None}) == ""
+
+
+# ----------------------------------------------------------------------------- built from another moment
+
+@pytest.mark.parametrize(("start", "frames", "pose_at", "begin", "route"), [
+    (0.0, 49, None, 0.0, api.Route(49)),                                              # the start: as it always was
+    (0.0, 49, 2.0, 0.0, api.Route(49, pose=24, first=0, last=48)),                    # inside the part: nothing more to read
+    (2.0, 25, 1.0, 1.0, api.Route(37, pose=0, first=12, last=36)),                    # before it: read from there
+    (0.0, 25, 4.0, 0.0, api.Route(49, pose=48, first=0, last=24)),                    # after it: read up to there
+    (0.5, 25, 0.0, 0.0, api.Route(31, pose=0, first=6, last=30)),
+    (7.0, 13, 8.0, 7.0, api.Route(13, pose=12, first=0, last=12))])                   # the video's very last picture
+def test_which_pictures_are_read_for_a_model_built_from_another_moment(start, frames, pose_at, begin, route):
+    assert api.reading(start, frames, pose_at, 8.0, 12.0) == (pytest.approx(begin), route)
+
+
+def test_the_moment_must_be_in_the_video_and_near_the_part():
+    ask = {"model": "a.glb", "video": "a.mp4", "start": 10, "seconds": 2}
+    fit = lambda pose_at: api.fit_part(api.clean_request({**ask, "pose_at": pose_at}), {"seconds": 20.0})
+    assert fit(None)["pose_at"] is None and fit("11.5")["pose_at"] == 11.5 and fit(5)["pose_at"] == 5 and fit(17)["pose_at"] == 17
+    assert fit(None)["estimate_seconds"] == fit(11)["estimate_seconds"] < fit(16)["estimate_seconds"]     # more to cut out and copy
+    with pytest.raises(video_frames.VideoProblem, match=r"built from 4 s, too far from the part to copy \(10 to 12 s\)\. Pick a moment inside"):
+        fit(4)
+    with pytest.raises(video_frames.VideoProblem, match=r"The video is 20\.0 s long, so the model cannot be built from 21 s"):
+        fit(21)
+    for bad in (-1, "soon", float("nan"), 4000):
+        with pytest.raises(ValueError, match="the moment the model is built from"):
+            fit(bad)
+
+
+def test_the_command_says_the_way_only_when_there_is_one_to_say(tmp_path):
+    request = api.clean_request({"model": "a.glb", "video": "v.mp4", "seed": 9})
+    build = lambda *route: api.build_command(tmp_path, tmp_path / "in.glb", tmp_path / "f", tmp_path / "w", request, ENGINE, "t", *route)
+    assert build() == build(api.Route(49)) and "--pose" not in build()                # nothing changes for a plain copy
+    assert build(api.Route(49, pose=24, first=0, last=48))[-5:] == ["--pose", "24", "--keep", "0", "48"]
+
+
+@pytest.mark.parametrize(("start", "pose_at", "read", "drawn"), [(0.5, 1.5, 25, 12), (1.0, 0.5, 31, 0), (0.5, 2.8, 29, 28)])
+def test_the_whole_part_is_copied_from_a_model_built_at_another_moment(tmp_path, monkeypatch, start, pose_at, read, drawn):
+    kept, real = {}, api.video_frames.save_frames
+    monkeypatch.setattr(api.video_frames, "save_frames", lambda frames, folder: kept.update(frames=frames) or real(frames, folder))
+    _, _, job = run(tmp_path, monkeypatch, raw={"start": start, "seconds": 2, "pose_at": pose_at})
+    assert job.status == "done", job.events[-1]
+    assert len(kept["frames"]) == read and (job.part["start"], job.part["seconds"]) == (start, 2.0)
+    moving, _ = parse_glb(job.result.read_bytes())
+    assert moving["accessors"][moving["animations"][0]["samplers"][0]["input"]]["count"] == 25       # two seconds, all of it
+    from PIL import Image
+    with Image.open(job.directory / "input" / "first-frame.png") as shown:            # the one the model stands like
+        assert shown.tobytes() == kept["frames"][drawn].tobytes()
+    record = json.loads(job.rigged.with_suffix(".provenance.json").read_text())
+    assert record["video"]["pose_at"] == pose_at and record["video"]["start"] == start
+    assert api.status_payload(job)["pose_at"] == pose_at and api.started_payload(job)["pose_at"] == pose_at
+
+
+def test_the_person_picked_at_the_start_is_followed_back_to_an_earlier_moment(tmp_path, monkeypatch):
+    kept, real = {}, api.video_frames.save_frames
+    copy_video_stand_in.install(monkeypatch)
+    monkeypatch.setattr(api, "find_people", colour_finder)
+    monkeypatch.setattr(api.video_frames, "save_frames", lambda frames, folder: kept.update(frames=frames) or real(frames, folder))
+    output, manager, ask = studio_in(tmp_path)
+    hands_video(output / ask["video"], other="swaps")                                 # they swap at 1 s: the pale one is 2 from then on
+    job = api.create_job({**ask, "start": 1.5, "seconds": 2, "person": 2, "pose_at": 0.5}, manager=manager)
+    api.run_job(job, manager)
+    assert job.status == "done", job.events[-1]
+    assert len(kept["frames"]) == 37
+    for frame in (kept["frames"][0], kept["frames"][12], kept["frames"][-1]):         # the pale one all along, nobody else
+        assert frame.getpixel((160, 120))[3] == 255 and frame.getpixel((20, 120))[3] == frame.getpixel((295, 120))[3] == 0
+
+
+def test_a_person_lost_before_the_part_is_said_in_the_part_s_own_time(tmp_path, monkeypatch):
+    copy_video_stand_in.install(monkeypatch)
+
+    def gone_early(frames):                                                           # nobody at all in the first half second
+        return [one if len(frames) == 1 or number >= 6 else [] for number, one in enumerate(colour_finder(frames))]
+    monkeypatch.setattr(api, "find_people", gone_early)
+    output, manager, ask = studio_in(tmp_path)
+    hands_video(output / ask["video"], other="stays")
+    job = api.create_job({**ask, "start": 1, "seconds": 2, "person": 1, "pose_at": 0}, manager=manager)
+    api.run_job(job, manager)
+    assert job.status == "error"
+    assert job.events[-1]["message"].startswith("The person you picked could not be found from 0.6 s before the part.")
+
+
+def test_a_model_built_from_this_video_knows_its_moment_through_every_step_between(tmp_path):
+    """The picture, then a 3D engine's own record, then Finish's: only the checksums join them up."""
+    import tool_jobs
+
+    output, _, ask = studio_in(tmp_path, seconds=4.0)
+    made = api.frame_work(output, ask["video"], 0, cut=bright_cut, pose_at=1.5)(tool_jobs.ToolJob("frame"))
+    picture = output / made["picture"]
+    note = json.loads(picture.with_suffix(".provenance.json").read_text())
+    assert note["video"] == {"sha256": provenance.sha256_file(output / ask["video"]), "at": 1.5}
+    built = output / "knight__pixal3d" / "knight.glb"
+    built.parent.mkdir()
+    built.write_bytes(plain_model_glb())
+    built.with_suffix(".provenance.json").write_text(json.dumps({
+        "license": {"name": "MIT"}, "input": {"path": "input.png", "sha256": provenance.sha256_file(picture)}}))
+    finished = output / ask["model"]
+    provenance.write_derived_sidecar(built, finished, operation="finish", output_root=output)
+    told = api.plan(output, ask)
+    assert told["pose_at"] == 1.5 and told["pose_words"] == (
+        "This model was built from this video at 1.5 s, so the copy works back and on from there.")
+    assert api.plan(output, {**ask, "pose_at": 0.5})["pose_at"] == 0.5                # what they say wins
+    assert api.plan(output, {**ask, "pose_at": 0})["pose_words"] is None              # the start too
+    assert api.plan(output, {**ask, "start": 1.55})["pose_at"] is None                # less than a picture apart
+    same = api.plan(output, {**ask, "start": 1.5})
+    assert same["pose_at"] is None and same["pose_words"] is None                     # it is the start: nothing to say
+    other = output / api.VIDEO_FOLDER / "Other__00000000.mp4"
+    blob_video(other, seconds=5.0)
+    assert api.plan(output, {**ask, "video": f"{api.VIDEO_FOLDER}/{other.name}"})["pose_at"] is None
+
+
+def test_a_model_from_anywhere_else_has_no_moment_and_a_broken_note_is_passed_over(tmp_path):
+    output, _, ask = studio_in(tmp_path)
+    assert api.plan(output, ask)["pose_words"] is None
+    broken = output / "images" / "x__frame__1" / "x__frame__1.provenance.json"
+    broken.parent.mkdir(parents=True)
+    broken.write_text("{")
+    assert api.built_at(output, output / ask["model"], output / ask["video"]) is None

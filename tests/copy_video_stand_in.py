@@ -50,6 +50,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("engine", "model", "frames", "out", "fps", "seed", "tool", "fail"):
         parser.add_argument("--" + name)
     parser.add_argument("--wait", action="store_true")
+    parser.add_argument("--pose", type=int, default=0)
+    parser.add_argument("--keep", type=int, nargs=2)
     args = parser.parse_args(argv)
     frames = sorted(Path(args.frames).glob("*.png"))
     if not Path(args.model).is_file() or len(frames) < 16:
@@ -68,9 +70,13 @@ def main(argv: list[str] | None = None) -> int:
         say("problem", error=args.fail)
         return 1
     say("saving")
+    first, last = args.keep or (0, len(frames) - 1)
+    if not (0 <= args.pose < len(frames) and 0 <= first <= last < len(frames)):
+        say("problem", error=f"stand-in: {len(frames)} pictures, pose {args.pose}, keep {first} to {last}")
+        return 1
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    copied_video_glb(out / "animated.glb", joints=8, frames=len(frames), fps=float(args.fps or 12), rings=9, around=8)
+    copied_video_glb(out / "animated.glb", joints=8, frames=last - first + 1, fps=float(args.fps or 12), rings=9, around=8)
     say("done", file=str(out / "animated.glb"))
     return 0
 

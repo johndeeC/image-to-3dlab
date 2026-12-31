@@ -109,8 +109,9 @@ export const FIELDS = {
   ],
   video: [
     ['file', 'Video', 'An MP4, MOV or WEBM, up to 200 MB, showing all of one subject.', 'file'],
-    ['start', 'Start (s)', 'Where the part to copy begins. Its first frame becomes the picture: pick a moment where arms and legs are clear of each other.', 'number', [0, 3600]],
+    ['start', 'Start (s)', 'Where the part to copy begins. Its first frame becomes the picture: pick a moment where arms and legs are clear of each other, or set Build model from.', 'number', [0, 3600]],
     ['seconds', 'Length (s)', 'How much to copy, 1.5 to 10 seconds. Blank is 4, or what the video has.', 'number', [1.5, 10]],
+    ['pose_at', 'Build model from (s)', 'For when a hand touches the body at the start. Seconds from the start of the video. The whole part is still copied. Check the canvas and it says which moment is good. Blank is the start.', 'number', [0, 3600], true],
     ['person', 'Who to copy', 'Only when the video shows more than one person: 1 is the one on the left, 2 the next to the right. Check the canvas and it says who is there.', 'number', [1, 4], true],
     ['goal', 'It is', 'Finish stands a character 1.8 m tall and a prop upright.', 'select', () => [['character', 'A character'], ['prop', 'A prop']], true],
   ],

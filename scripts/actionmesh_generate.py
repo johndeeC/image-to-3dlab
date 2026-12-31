@@ -12,7 +12,9 @@ studio starts it for "Copy a video"; it also works by hand:
 in the first frame. `--frames` is a folder of at least 16 numbered PNG pictures, all one size,
 each with its background already clear. The studio makes that folder from a video
 (`image_to_3dlab/video_frames.py`); this script never opens a video and never removes a
-background. `--out` gets `animated.glb`: the same model with a skin of up to 1,024 loose joints
+background. If the model stands like a later picture, `--pose` says which one (counting from 0),
+and the movement is copied outwards from there, both ways; `--keep` names the first and last
+picture that become the move, when some are only there to reach that pose. `--out` gets `animated.glb`: the same model with a skin of up to 1,024 loose joints
 and one move. Not a normal skeleton: ready-made moves cannot be played on it.
 
 Research and learning use only, never for money. Meta's licence does not let you sell this, or
@@ -31,6 +33,7 @@ Progress goes to standard output as one JSON object per line, which is what the 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import sys
@@ -44,6 +47,7 @@ sys.path[:0] = [str(REPO), str(REPO / "viewer")]
 import actionmesh_api
 
 from image_to_3dlab import video_copy_glb, weight_gate
+from image_to_3dlab.video_route import Route
 
 BOOTSTRAP = "scripts/bootstrap_actionmesh.py"
 MADE = "animated.glb"          # what the port's own save writes
@@ -56,11 +60,23 @@ USES: dict[str, dict[str, tuple[str, ...]]] = {
         "ActionMeshV2Pipeline.__init__": ("weights_dir", "dinov2_dir", "triposg_dir", "config", "verbose"),
         "ActionMeshV2Pipeline.load_models": (),
         "ActionMeshV2Pipeline.animate": ("frames", "asset"),
+        "ActionMeshV2Pipeline._generate_poses": ("video_features", "identity", "nodes_ref"),
     },
     "mlx_actionmesh_v2/video.py": {"load_frames": ("path",), "preprocess_frames": ("frames",)},
-    "mlx_actionmesh_v2/mesh/representation.py": {"MeshAnimation.save": ("output_dir", "fps", "glb_format")},
+    "mlx_actionmesh_v2/mesh/representation.py": {
+        "MeshAnimation": ("node_positions", "node_rotations", "vertices", "skinning"),
+        "MeshAnimation.save": ("output_dir", "fps", "glb_format"),
+    },
+    "mlx_actionmesh_v2/mesh/deformation.py": {"Skinning": ("positions", "rotations")},
     "mlx_actionmesh_v2/models/flow.py": {"FlowSampler.sample": ("progress",)},
 }
+# From a later pose, what the port is given to fit the skin to starts with the pose the model stands
+# in (it measures every other pose against the first one), then the start of the move held for a
+# moment: the port blurs each pose with the three either side, and the standing one must not
+# leak into the start. These lead-in poses are taken off again before the file is written.
+HELD = 4
+LEAD = 1 + HELD
+APART = 1_000                  # between the seeds of the two runs: the port adds the number of the stretch to each
 STEP_LOOP = ("mlx_actionmesh_v2/models/flow.py", "tqdm")     # the name the port's pass loop walks through
 
 
@@ -147,25 +163,65 @@ def step_reporter(report: Callable[[int, int, int], None]) -> Callable[..., Iter
     return walk
 
 
+# ----------------------------------------------------------------------------- outwards from a later pose
+
+def outwards(pipeline: Any, route: Route, window: int, numbers: Any) -> Callable[..., tuple[Any, Any, int]]:
+    """Stands in for the port's own pose maker during one copy: runs it back and on from the
+    picture the model stands like, and hands over the lead-in (`LEAD`) and then the part, in the
+    order it was filmed. `numbers` is the library its lists of numbers are made with (MLX)."""
+    own, settings = pipeline._generate_poses, pipeline.config
+    legs, places = route.legs(window), route.places(window)
+
+    def poses(video_features: Any, identity: Any, nodes_ref: Any) -> tuple[Any, Any, int]:
+        made = []
+        try:
+            for number, leg in enumerate(legs):
+                # each run its own chance: the same one both ways would mirror its wobble where they meet
+                pipeline.config = dataclasses.replace(settings, seed=settings.seed + number * APART)
+                made.append(own(video_features[:, numbers.array(leg)], identity, nodes_ref))
+        finally:
+            pipeline.config = settings
+        keep = numbers.array([0] + [places[0]] * HELD + places)
+        positions, rotations = (numbers.concatenate([run[which] for run in made], axis=0)[keep] for which in (0, 1))
+        return positions, rotations, sum(run[2] for run in made)
+    return poses
+
+
+def without_lead(animation: Any) -> Any:
+    """What the port made, without the lead-in `outwards` put before the move."""
+    skin = animation.skinning
+    return dataclasses.replace(
+        animation, node_positions=animation.node_positions[LEAD:], node_rotations=animation.node_rotations[LEAD:],
+        vertices=animation.vertices[LEAD:],
+        skinning=dataclasses.replace(skin, positions=skin.positions[LEAD:], rotations=skin.rotations[LEAD:]))
+
+
 # ----------------------------------------------------------------------------- the model
 
 class Copier:
     """ActionMesh V2 through the port's own code: pictures and a model in, a moving model out."""
 
-    def __init__(self, pipeline: Any, video: Any, flow: Any):
-        self.pipeline, self.video, self.flow = pipeline, video, flow
+    def __init__(self, pipeline: Any, video: Any, flow: Any, numbers: Any = None):
+        self.pipeline, self.video, self.flow, self.numbers = pipeline, video, flow, numbers
 
-    def copy(self, frames: Path, model: Path, out: Path, fps: float, *, stretches: int,
-             tell: Callable[..., None] = say) -> Path:
+    def copy(self, frames: Path, model: Path, out: Path, fps: float, *, stretches: int, route: Route | None = None,
+             window: int = actionmesh_api.ACTIONMESH.window, tell: Callable[..., None] = say) -> Path:
         pictures = self.video.preprocess_frames(frames=self.video.load_frames(path=str(frames)))
         own = getattr(self.flow, STEP_LOOP[1])
         setattr(self.flow, STEP_LOOP[1], step_reporter(
             lambda stretch, done, total: tell("step", window=stretch, windows=stretches, step=done, total=total)))
+        both_ways = route is not None and not route.plain
+        if both_ways:                                      # on this one object, over its own method
+            self.pipeline._generate_poses = outwards(self.pipeline, route, window, self.numbers)
         try:
             tell("reading")
             animation = self.pipeline.animate(frames=pictures, asset=str(model))
         finally:
             setattr(self.flow, STEP_LOOP[1], own)          # back to the port's own
+            if both_ways:
+                del self.pipeline._generate_poses
+        if both_ways:
+            animation = without_lead(animation)
         tell("saving")
         animation.save(output_dir=str(out), fps=float(fps), glb_format="skinned")
         return Path(out) / MADE
@@ -176,6 +232,7 @@ def load_copier(engine: actionmesh_api.CopyEngine, weights: Path, seed: int) -> 
     if str(engine.code) not in sys.path:
         sys.path.insert(0, str(engine.code))
     import huggingface_hub.constants as hub_settings
+    import mlx.core as numbers
     import mlx_actionmesh_v2
 
     # seconds now, against a download or the wrong code minutes in
@@ -196,7 +253,7 @@ def load_copier(engine: actionmesh_api.CopyEngine, weights: Path, seed: int) -> 
         weights_dir=str(weights), dinov2_dir=str(weights / "dinov2-large"), triposg_dir=str(weights / "triposg"),
         config=config, verbose=False)
     made.load_models()
-    return Copier(made, video, flow)
+    return Copier(made, video, flow, numbers)
 
 
 def metal_here() -> bool:
@@ -217,6 +274,10 @@ def main(argv: list[str] | None = None, load: Callable[[actionmesh_api.CopyEngin
     parser.add_argument("--frames", type=Path, required=True,
                         help="A folder of numbered PNG pictures with clear backgrounds, 16 or more, all one size.")
     parser.add_argument("--out", type=Path, required=True, help="The folder animated.glb is written into.")
+    parser.add_argument("--pose", type=int, default=0, metavar="NUMBER",
+                        help="Which picture the model stands like, counting from 0. Default 0, the first.")
+    parser.add_argument("--keep", type=int, nargs=2, metavar=("FIRST", "LAST"),
+                        help="The first and last picture that become the move, counting from 0. Default: all of them.")
     parser.add_argument("--fps", type=float, default=actionmesh_api.ACTIONMESH.fps,
                         help="How many of the pictures make one second. Default 12.")
     parser.add_argument("--seed", type=int, default=42, help="Another seed, another try at the same video.")
@@ -231,6 +292,10 @@ def main(argv: list[str] | None = None, load: Callable[[actionmesh_api.CopyEngin
         # everything that takes seconds, before the 5 GB of models are read
         data = check_model(args.model)
         frames = check_frames(args.frames, engine.min_frames)
+        try:
+            route = Route(len(frames), args.pose, *(args.keep or ()))
+        except ValueError as exc:
+            raise CopyProblem(f"--pose and --keep: {exc}.") from exc
     except CopyProblem as exc:
         say("problem", error=str(exc))
         return 1
@@ -249,8 +314,8 @@ def main(argv: list[str] | None = None, load: Callable[[actionmesh_api.CopyEngin
     say("loading", engine=engine.id, frames=len(frames))
     copier = load(engine, weights, args.seed)
     try:
-        made = copier.copy(args.frames, model, args.out, args.fps,
-                           stretches=actionmesh_api.windows(len(frames), engine.window))
+        made = copier.copy(args.frames, model, args.out, args.fps, route=route, window=engine.window,
+                           stretches=sum(actionmesh_api.windows(len(leg), engine.window) for leg in route.legs(engine.window)))
         held, inside = video_copy_glb.hold_inner_skin(made.read_bytes())
         held, parts = video_copy_glb.hold_loose_parts(held)
         made.write_bytes(video_copy_glb.with_required(held, taken))

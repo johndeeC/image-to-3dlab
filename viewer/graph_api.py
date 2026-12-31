@@ -95,7 +95,7 @@ SETTINGS: dict[str, dict[str, tuple]] = {
                 "count": ("int", 1, 4), "shape": ("choice", *SHAPES)},
     "asset": {"file": ("path",), "goal": ("choice", "character", "prop")},
     "video": {"file": ("path",), "start": ("float", *VIDEO_START), "seconds": ("float", *VIDEO_SECONDS),
-              "person": ("int", *VIDEO_PERSON), "goal": ("choice", "character", "prop")},
+              "pose_at": ("float", *VIDEO_START), "person": ("int", *VIDEO_PERSON), "goal": ("choice", "character", "prop")},
     "copyvideo": {"file": ("path",), "start": ("float", *VIDEO_START), "seconds": ("float", *VIDEO_SECONDS),
                   "person": ("int", *VIDEO_PERSON), "seed": ("int", 0, MAX_SEED)},
     "back": {"picture_engine": ("text",)},
@@ -596,7 +596,7 @@ class _Planner:
                 stage.first_move = s["move"]
                 stage.move_settings = {k: s[k] for k in ("speed", "in_place") if k in s}
             elif kind == "video":
-                stage.video_settings = {"video": s["file"], **{k: s[k] for k in ("start", "person") if k in s}}
+                stage.video_settings = {"video": s["file"], **{k: s[k] for k in ("start", "person", "pose_at") if k in s}}
             elif kind == "copyvideo":
                 stage.copy_settings = copy_settings(s, root["settings"] if root["type"] == "video" else {})
             nexts = self.step_children(at)
@@ -777,10 +777,10 @@ def plan_redo(raw: Any, node_id: str, file: str, note: str | None, results: dict
 def copy_settings(box: dict[str, Any], video_box: dict[str, Any]) -> dict[str, Any]:
     """What a Copy a video box copies: its own video and the part it names, or, with no video
     of its own, the Video box's at the head of its line, part and all (the model was built from
-    that part's first frame, so that is the part it stands like), and the person picked there.
+    that part's first frame, or from the moment in `pose_at`), and the person picked there.
     The seed is the box's own."""
     source = box if box.get("file") else video_box
-    out = {"video": source["file"], **{k: source[k] for k in ("start", "seconds", "person") if k in source}}
+    out = {"video": source["file"], **{k: source[k] for k in ("start", "seconds", "person", "pose_at") if k in source}}
     if "seed" in box:
         out["seed"] = box["seed"]
     return out
@@ -1332,7 +1332,10 @@ def box_types() -> dict[str, Any]:
             "notes": ["A canvas starts at a picture, asset or video box; every other box has exactly one line in.",
                       ("A video box holds an uploaded video (MP4, MOV or WEBM, up to 200 MB) and makes a picture: the "
                        "first frame of the part that starts at `start`, cut out. A 3D model built from it stands as "
-                       "the video starts. Pick a start where the limbs are clear of each other: parts that touch come out joined."),
+                       "the video starts. Parts that touch in that frame come out joined and stretch when they part: then set `pose_at`, "
+                       "a second of the video where they are clear (counted from the start of the video, not of the part), and the model is built from "
+                       "that moment instead. The whole part is still copied. Checking the canvas says when a hand touches, and which moment is better: "
+                       "ask the user before setting it."),
                       ("A copyvideo box makes a model or a finished model move as the subject in a video moves. With "
                        "no `file` of its own it copies the video box at the head of its line, part and all. The model "
                        "must be standing like the first frame. " + COPY_VIDEO_USE_LIMIT + " That covers what it "

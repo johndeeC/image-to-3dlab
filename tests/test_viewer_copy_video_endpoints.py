@@ -380,7 +380,7 @@ def test_the_first_frame_tool_takes_the_person(studio, tmp_path, monkeypatch):
     assert wait(studio, f"/api/tool/{job['job_id']}/status")["status"] == "done"
 
 
-# ----------------------------------------------------------------------------- a better start
+# ----------------------------------------------------------------------------- a clear moment
 
 def hands_on_the_body(studio, tmp_path, monkeypatch, **video):
     monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
@@ -390,15 +390,15 @@ def hands_on_the_body(studio, tmp_path, monkeypatch, **video):
     return kept["video"]
 
 
-def test_a_better_start_is_answered_and_a_bad_request_is_refused_in_words(studio, tmp_path, monkeypatch):
+def test_a_clear_moment_is_answered_and_a_bad_request_is_refused_in_words(studio, tmp_path, monkeypatch):
     video = hands_on_the_body(studio, tmp_path, monkeypatch)
     status, told = call(studio, "POST", "/api/copy-video/check", {"video": video})
     assert status == 200 and told["hands_over_body"] == [1]
-    status, told = call(studio, "POST", "/api/copy-video/better-start", {"video": video})
-    assert status == 200 and told["better"] == {"start": 2.1, "seconds": None, "person": None}
+    status, told = call(studio, "POST", "/api/copy-video/clear-moment", {"video": video})
+    assert status == 200 and told["pose_at"] == 2.1
     assert not studio.manager.busy()
     for body, words in (({"video": "../secret.mp4"}, "video"), ({}, "pick a video"), ({"video": video, "start": 40}, "The video is")):
-        status, told = call(studio, "POST", "/api/copy-video/better-start", body)
+        status, told = call(studio, "POST", "/api/copy-video/clear-moment", body)
         assert status == 422 and words in told["error"], told
 
 
@@ -413,7 +413,10 @@ def test_checking_a_canvas_says_what_to_set_and_never_refuses_for_it(studio, tmp
     status, told = call(studio, "POST", "/api/graphs/check", graph(seconds=5))
     assert status == 200, told
     assert told["plan"][-1] == ("A hand overlaps the body at the start, so it may stretch when it moves away. Both hands are clear at "
-                                "2.1 s, which skips 2.1 s of the move. To start there, set Start to 2.1, Length to 3.9 and Who to copy "
-                                "to 2 on the Video box.")
-    status, told = call(studio, "POST", "/api/graphs/check", graph(start=2.1, seconds=3.8, person=2))
+                                "2.1 s. The 3D model can be built from there, and the whole part is still copied. To do that, set Build "
+                                "model from to 2.1 on the Video box.")
+    status, told = call(studio, "POST", "/api/graphs/check", graph(seconds=5, pose_at=40))
+    assert status == 422 and told["error"] == ("The video is 6.0 s long, so the model cannot be built from 40 s. "
+                                               "Set Build model from on the Video box.")
+    status, told = call(studio, "POST", "/api/graphs/check", graph(seconds=5, pose_at=2.1))
     assert status == 200 and not any("hand" in line for line in told["plan"])

@@ -38,7 +38,7 @@ LABELS = {"picture": "Picture", "back": "Back picture", "model": "3D model", "fi
           "remesh": "Quad remesh", "unwrap": "UV unwrap", "export": "Save as", "combine": "Put together",
           "left": "Left view", "right": "Right view", "fix": "Fix the picture",
           # a video's first frame, cut out; and a model made to move as the video does (viewer/actionmesh_api.py)
-          "frame": "First frame", "copied": "Copy a video"}
+          "frame": "Video frame", "copied": "Copy a video"}
 KIND = {"picture": "image", "back": "image", "model": "generate", "finished": "finish", "split": "props",
         "rigged": "animate", "animated": "animate", "part": "image", "repaint": "generate",
         **{step: "tool" for step in ("cutout", "remesh", "unwrap", "export", "combine", "frame")},
@@ -51,8 +51,8 @@ STEP_MADE = {"picture": "picture", "back": "back", "model": "model", "finished":
              "fix": "picture", "frame": "picture", "copied": "animated"}
 # The Finish choices a plan may carry (the same ones the Steps panel's Finish sends).
 MOVE_KEYS = ("speed", "arm_spread", "in_place")
-VIDEO_KEYS = ("video", "start", "person")        # what a plan may tell the first-frame job
-COPY_KEYS = ("video", "start", "seconds", "seed", "person")   # ...and Copy a video (viewer/actionmesh_api.py checks them)
+VIDEO_KEYS = ("video", "start", "person", "pose_at")        # what a plan may tell the first-frame job
+COPY_KEYS = ("video", "start", "seconds", "seed", "person", "pose_at")   # ...and Copy a video (viewer/actionmesh_api.py checks them)
 SPLIT_KEYS = ("names",)       # what a plan may tell the props job (props_api.normalise_names checks them)
 RIG_KEYS = ("bone_names",)   # what a plan may tell the rig job (autorig_api checks the value)
 # Every Detail choice the studio and agents offer must be able to pass (mcp_server.FINISH_DETAILS):

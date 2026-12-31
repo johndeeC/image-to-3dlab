@@ -26,12 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the person holds in a hand is left out. On a canvas it is **Who to copy** on the Video box;
   agents are told who is there and ask you. It uses the Mac's own people finder: nothing to
   install, and nothing leaves the machine.
-- **Copy a video** suggests a better start. When the 3D model is built from the video and a hand
+- **Copy a video** no longer needs a perfect start. When the 3D model is built from the video and a hand
   hangs against the body in the first frame, that hand comes out stuck there and stretches. The studio
-  now says so, finds the nearest moment with both hands clear, and offers **Start at 2.5 s** as one
-  button, with how much of the move that skips. It never changes the start by itself. A canvas says
-  it when you check it, and agents are told to ask you. Also done by the Mac itself: nothing to
-  install, and nothing leaves the machine.
+  now says so, finds the nearest moment with both hands clear, and offers **Build the model from 3.9 s**
+  as one button. The whole part is still copied, from its start. It never does this by itself. A canvas
+  says it when you check it (**Build model from** on the Video box), and agents are told to ask you. Also
+  done by the Mac itself: nothing to install, and nothing leaves the machine.
+- **Copy a video** onto a model that was built here from the same video knows which moment it stands
+  like, so another part of that video can be copied onto it.
 - Canvas: two new boxes. **Video** holds an uploaded video and hands on its first frame, cut
   out, as a picture. **Copy a video** takes a model or a game-ready model and makes it move;
   with no video of its own it copies the Video box at the start of its line, so

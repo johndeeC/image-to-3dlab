@@ -9,8 +9,10 @@ import dataclasses
 import json
 import sys
 import textwrap
+import types
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
@@ -134,16 +136,34 @@ LOOK_ALIKE = {
             def sample(self, model, noise, video_features, known, known_values, pinned, progress=False):
                 return [i for i in tqdm(range(15), desc="Flow steps", disable=not progress, leave=False)]
     ''',
+    "mesh/deformation.py": '''
+        from dataclasses import dataclass
+        from typing import Any
+        @dataclass
+        class Skinning:
+            positions: Any
+            rotations: Any
+    ''',
     "mesh/representation.py": '''
         import os, shutil
+        from dataclasses import dataclass
+        from typing import Any
+        SAVED = []
+        @dataclass
         class MeshAnimation:
-            def __init__(self, asset): self.asset = asset
+            asset: Any
+            node_positions: Any
+            node_rotations: Any
+            vertices: Any
+            skinning: Any
             def save(self, output_dir, fps=24.0, save_frames=False, frame_ext="glb", glb_format="skinned"):
-                self.saved = (fps, glb_format)
+                SAVED.append(self)
                 shutil.copy(os.environ["LOOK_ALIKE_RESULT"], os.path.join(output_dir, "animated.glb"))
     ''',
     "pipeline.py": '''
         from dataclasses import dataclass
+        import numpy as np
+        from mlx_actionmesh_v2.mesh.deformation import Skinning
         from mlx_actionmesh_v2.mesh.representation import MeshAnimation
         from mlx_actionmesh_v2.models.flow import FlowSampler
         MADE = []
@@ -161,10 +181,26 @@ LOOK_ALIKE = {
                 self.loaded = True
             def animate(self, frames, asset):
                 assert self.loaded
-                self.asked = (len(frames), asset)
-                for _ in range(2):                       # two stretches of the video
+                self.asked, self.runs = (len(frames), asset), []
+                # what a picture "shows" is its number; the pose made from it is that number
+                positions, rotations, _ = self._generate_poses(np.arange(len(frames), dtype=float)[None, :], None, None)
+                self.handed = positions[0].item()        # what the skin is fitted against: the pose the model stands in
+                positions = blurred(positions)
+                return MeshAnimation(asset, positions, rotations, positions, Skinning(positions, rotations))
+            def _generate_poses(self, video_features, identity, nodes_ref):
+                shown, windows = video_features[0], 1 + max(0, -(-(video_features.shape[1] - 16) // 15))
+                assert len(shown) >= self.config.window_size and (abs(np.diff(shown)) == 1).all()
+                self.runs.append([int(n) for n in shown])
+                self.seeds = [*getattr(self, "seeds", []), self.config.seed]
+                for _ in range(windows):                 # one stretch of the video after another
                     self.sampler.sample(None, None, None, None, None, None, progress=self.verbose)
-                return MeshAnimation(asset)
+                return shown[:, None], shown[:, None] * 10, windows
+        def blurred(poses):
+            """Each pose mixed with the three either side; the first is kept as it is."""
+            wide = np.pad(poses, ((3, 3), (0, 0)), mode="edge")
+            out = sum(wide[k:k + len(poses)] for k in range(7)) / 7
+            out[0] = poses[0]
+            return out
     ''',
 }
 
@@ -193,6 +229,12 @@ def look_alike(tmp_path, monkeypatch):
         monkeypatch.setenv("HF_HUB_OFFLINE", "1")
         import huggingface_hub.constants as hub_settings
         monkeypatch.setattr(hub_settings, "HF_HUB_OFFLINE", True)
+        core = types.ModuleType("mlx.core")          # numpy does here what the runner asks of MLX
+        core.array, core.concatenate = np.array, np.concatenate
+        package = types.ModuleType("mlx")
+        package.core = core
+        monkeypatch.setitem(sys.modules, "mlx", package)
+        monkeypatch.setitem(sys.modules, "mlx.core", core)
         return engine
     yield build
     for name in [n for n in sys.modules if n == "mlx_actionmesh_v2" or n.startswith("mlx_actionmesh_v2.")]:
@@ -228,12 +270,52 @@ def test_a_run_goes_through_the_port_s_own_calls_and_reports_each_pass(tmp_path,
     assert made.config.seed == 7 and made.verbose is False and made.loaded
     # the model the port was handed no longer requires the picture extension; what it made does again
     handed = Path(made.asked[1])
+    assert made.runs == [list(range(31))]                                      # one run, from the first picture
     assert made.asked[0] == 31 and handed.parent == tmp_path / "out" and not handed.exists()
     assert port_video.CALLS == [("load_frames", str(tmp_path / "frames")), ("preprocess_frames", 31)]
     assert flow.tqdm.__module__ == "tqdm.std"                                  # the port's own bar is back
     done = lines[-1]
     assert done["file"] == str(tmp_path / "out" / "animated.glb") and done["joints"] == 9 and done["frames"] == 16
     assert parse_glb((tmp_path / "out" / "animated.glb").read_bytes())[0]["extensionsRequired"] == ["EXT_texture_webp"]
+
+
+def test_from_a_later_pose_it_works_outwards_and_the_move_is_whole_and_in_order(tmp_path, capsys, look_alike):
+    look_alike()
+    code, lines = run(tmp_path, capsys, "--pose", "28", "--keep", "0", "30")
+    import mlx_actionmesh_v2.mesh.representation as shapes
+    import mlx_actionmesh_v2.pipeline as port
+    made, saved = port.MADE[-1], shapes.SAVED[-1]
+    assert code == 0 and lines[-1]["event"] == "done"
+    back, on = made.runs
+    assert back == list(range(28, -1, -1)) and on[:3] == [28, 29, 30] and len(on) == 16
+    assert made.handed == 28                                                    # the skin is fitted against the standing pose
+    # exactly the poses a copy that never had a lead-in would have: the standing pose did not leak into the start
+    whole = port.blurred(np.arange(31, dtype=float)[:, None])
+    whole[0] = np.pad(np.arange(31.0), 3, mode="edge")[:7].mean()               # that one keeps its first pose unblurred
+    for poses in (saved.skinning.positions, saved.node_positions, saved.vertices):
+        assert poses == pytest.approx(whole)
+    assert saved.skinning.rotations[:, 0].tolist() == [n * 10.0 for n in range(31)] == saved.node_rotations[:, 0].tolist()
+    steps = [line for line in lines if line["event"] == "step"]                 # three stretches in all, counted as one job
+    assert {line["windows"] for line in steps} == {3} and steps[-1]["window"] == 3
+    assert "_generate_poses" not in vars(made)                                  # the port's own is back
+    assert made.seeds == [7, 7 + runner.APART] and made.config.seed == 7        # not the same chance both ways
+
+
+@pytest.mark.parametrize("pose, first, last, runs", [(30, 0, 20, 1), (0, 8, 30, 1), (12, 0, 30, 2)])
+def test_pictures_that_only_lead_to_the_pose_are_not_in_the_move(tmp_path, capsys, look_alike, pose, first, last, runs):
+    look_alike()
+    assert run(tmp_path, capsys, "--pose", str(pose), "--keep", str(first), str(last))[0] == 0
+    import mlx_actionmesh_v2.mesh.representation as shapes
+    import mlx_actionmesh_v2.pipeline as port
+    assert len(port.MADE[-1].runs) == runs and port.MADE[-1].handed == pose
+    assert shapes.SAVED[-1].skinning.rotations[:, 0].tolist() == [n * 10.0 for n in range(first, last + 1)]
+
+
+def test_a_pose_that_is_not_there_is_refused_before_the_models_load(tmp_path, capsys, look_alike):
+    look_alike()
+    for ask in (("--pose", "31"), ("--keep", "5", "31"), ("--keep", "9", "3")):
+        code, lines = run(tmp_path, capsys, *ask)
+        assert code == 1 and "there are 31 pictures, numbered from 0" in lines[0]["error"] and len(lines) == 1
 
 
 def test_loose_parts_are_tied_on_before_the_file_is_handed_over(tmp_path, capsys, look_alike):
@@ -331,6 +413,15 @@ class TestAgainstTheRealPort:
         loops = [node for node in ast.walk(sample) if isinstance(node, ast.For) and isinstance(node.iter, ast.Call)
                  and getattr(node.iter.func, "id", None) == name]
         assert len(loops) == 1 and loops[0].iter.args, "the passes are no longer walked through one tqdm(...) call"
+
+    def test_the_port_still_measures_against_the_first_pose_and_blurs_over_three(self):
+        """What the lead-in (`runner.LEAD`) is for. If the port stops doing either, it can go."""
+        source = (CLONE / "mlx_actionmesh_v2" / "mesh" / "deformation.py").read_text(encoding="utf-8")
+        assert "np.swapaxes(rot[0], -1, -2)" in source and "pos[0]" in source
+        nodes = (CLONE / "mlx_actionmesh_v2" / "nodes.py").read_text(encoding="utf-8")
+        assert "math.ceil(3.0 * sigma)" in nodes and "sigma = math.sqrt(2.0 * smoothing)" in nodes
+        shapes = (CLONE / "mlx_actionmesh_v2" / "mesh" / "representation.py").read_text(encoding="utf-8")
+        assert "smoothing: float = 0.5" in shapes and runner.HELD > 3
 
     def test_the_port_s_own_numbers_are_the_ones_we_planned_for(self):
         source = (CLONE / "mlx_actionmesh_v2" / "pipeline.py").read_text(encoding="utf-8")
