@@ -54,6 +54,25 @@ export function personProblem(plan, picked) {
   return `There are ${people.length} people in the video. Pick who it should copy.`;
 }
 
+/** Whether a better start is worth looking for: the one being copied has a hand over their body
+ *  in the first frame. Never while it is not known who that is. The server only says so when
+ *  the 3D model will be built from that frame. */
+export function wantsBetterStart(plan, picked) {
+  if (!plan || personProblem(plan, picked)) return false;
+  return (plan.hands_over_body || []).includes(picked || 1);
+}
+
+/** The better start on offer: the server's words, and one button that takes it. `told` null: still
+ *  looking. '' when there is nothing to say. It never stops anyone starting where they chose. */
+export function betterStartHtml(told) {
+  if (!told) return '<p class="hint">A hand overlaps the body at the start. Looking for a better moment…</p>';
+  if (!told.words) return '';
+  const better = told.better;
+  const length = better && better.seconds != null ? `, ${Number(better.seconds)} s long` : '';
+  return `<p class="hint">${esc(told.words)}</p>${better
+    ? `<button type="button" class="ghost" data-cv="take">Start at ${Number(better.start)} s${length}</button>` : ''}`;
+}
+
 /** "Who should it copy?": one real radio button for each person in the first frame of the part,
  *  each with their small picture. '' with one person or none: nothing to choose. */
 export function peopleHtml(people, picked, group = 'cv-person') {
@@ -122,6 +141,7 @@ function partFields(tool) {
     </div>
     <small class="hint">Which part to copy: ${esc(l.min_seconds)} to ${esc(l.max_seconds)} seconds.</small>
     <div data-cv="who"></div>
+    <div class="better-start" data-cv="better" role="status"></div>
     <details class="adv"><summary>Advanced</summary>
       <label class="field"><span>Seed</span><input type="number" data-cv="seed" min="0" max="${esc(l.max_seed)}" step="1" placeholder="A new try each time">
         <small class="hint">The same seed gives the same result.</small></label></details>
@@ -196,6 +216,7 @@ export function wirePart(root, tool, { model = null, more = '', fetchImpl = fetc
   const at = (key) => root.querySelector(`[data-cv="${key}"]`);
   const say = (text) => { at('say').textContent = text; };
   let kept = null, checked = null, turn = 0, person = null, seen = null;
+  let looking = 0, taking = null;   // the better start: which look is the newest, and the pick that comes with taking it
   const group = `cv-person-${++forms}`;
   const asked = () => ({ video: kept?.video, start: at('start').value, seconds: at('seconds').value, seed: at('seed').value, person });
   const told = () => say([partWords(checked) + more, personProblem(checked, person)].filter(Boolean).join(' '));
@@ -203,25 +224,52 @@ export function wirePart(root, tool, { model = null, more = '', fetchImpl = fetc
   const showPeople = () => {
     const who = at('who');
     who.innerHTML = peopleHtml(checked?.people, person, group);
-    for (const radio of who.querySelectorAll('input')) radio.onchange = () => { person = Number(radio.value); told(); };
+    for (const radio of who.querySelectorAll('input')) radio.onchange = () => { person = Number(radio.value); told(); offerStart(); };
+  };
+  const clearOffer = () => { looking += 1; at('better').innerHTML = ''; };
+  /** A hand over the body in the first frame: look for a better start and offer it. Only an offer:
+   *  the button to start works all along, and a look that fails says nothing. */
+  const offerStart = async () => {
+    clearOffer();
+    if (!wantsBetterStart(checked, person)) return;
+    const mine = looking, box = at('better');
+    box.innerHTML = betterStartHtml(null);
+    try {
+      const found = await postJson(fetchImpl, '/api/copy-video/better-start', partRequest(asked()));
+      if (mine !== looking) return;    // the part or the pick has changed since
+      box.innerHTML = betterStartHtml(found);
+      const take = box.querySelector('[data-cv="take"]');
+      if (take) take.onclick = () => {
+        at('start').value = found.better.start;
+        if (found.better.seconds != null) at('seconds').value = found.better.seconds;
+        taking = found.better.person;  // people can swap sides: who it is there, from the server
+        at('start').focus();
+        return check();
+      };
+    } catch { if (mine === looking) box.innerHTML = ''; }
   };
   const check = async () => {
     checked = null;
+    clearOffer();
     if (!kept) return;
-    const mine = ++turn;
+    const mine = ++turn, carried = taking;
+    taking = null;
+    say('Looking at the video…');
     try {
       // looked at without the pick: the answer says who is there, and the pick is kept only if it still fits
       const plan = await postJson(fetchImpl, '/api/copy-video/check', model ? copyVideoRequest({ ...asked(), person: null }, model) : partRequest({ ...asked(), person: null }));
       if (mine !== turn) return;   // a newer look is on its way
-      person = keptPerson(person, seen, plan);
+      person = carried && carried <= (plan.people || []).length ? carried : keptPerson(person, seen, plan);
       checked = seen = plan;
       showPeople();
       told();
+      offerStart();   // not waited for: the form is ready now
     } catch (error) { if (mine === turn) { person = null; showPeople(); say(error.message); } }
   };
   at('file').onchange = async () => {
-    kept = checked = seen = person = null;
+    kept = checked = seen = person = taking = null;
     showPeople();
+    clearOffer();
     const file = at('file').files?.[0];
     at('picked').textContent = file?.name || 'Drop a video here, or click to choose';
     const problem = videoFileProblem(file, tool);

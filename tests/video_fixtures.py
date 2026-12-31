@@ -90,3 +90,66 @@ def colour_finder(frames):
         masks = [mask.astype(np.float32) for mask in (pale, bright & ~pale) if mask.any()]
         found.append(masks[::-1] if number % 2 else masks)
     return found
+
+
+# A drawn person with joints, for the tests of hands (image_to_3dlab/video_hands.py): standing in the
+# middle of a 320 x 240 picture, their back 60 pixels long. Arms are (elbow, wrist), in pixels.
+FREE_ARMS = {"left": ((205, 90), (245, 90)), "right": ((115, 90), (75, 90))}
+HANDS_ON_THIGHS = {"left": ((182, 105), (172, 132)), "right": ((138, 105), (148, 132))}
+
+
+def person_drawn(arms=FREE_ARMS, across: int = 0, size: tuple[int, int] = (320, 240)):
+    """(their outline as a yes-or-no shape, their joints as the Mac's finder tells them, in pixels).
+    `across` moves them sideways."""
+    import cv2
+    import numpy as np
+
+    width, height = size
+    drawn = np.zeros((height, width), np.uint8)
+    points = {"neck_1_joint": (160, 70), "root": (160, 130), "head_joint": (160, 50),
+              "left_shoulder_1_joint": (176, 74), "right_shoulder_1_joint": (144, 74),
+              "left_upLeg_joint": (170, 132), "right_upLeg_joint": (150, 132), "left_leg_joint": (172, 170),
+              "right_leg_joint": (148, 170), "left_foot_joint": (174, 210), "right_foot_joint": (146, 210)}
+    for side, (elbow, wrist) in arms.items():
+        points |= {f"{side}_forearm_joint": elbow, f"{side}_hand_joint": wrist}
+    points = {name: (x + across, y) for name, (x, y) in points.items()}
+    cv2.rectangle(drawn, (140 + across, 66), (180 + across, 138), 1, -1)
+    cv2.circle(drawn, points["head_joint"], 13, 1, -1)
+    for side in ("left", "right"):
+        chain = [points[f"{side}_{name}_joint"] for name in ("upLeg", "leg", "foot")]
+        cv2.polylines(drawn, [np.array(chain, np.int32)], False, 1, 19)
+        elbow, wrist = points[f"{side}_forearm_joint"], points[f"{side}_hand_joint"]
+        cv2.polylines(drawn, [np.array([points[f"{side}_shoulder_1_joint"], elbow, wrist], np.int32)], False, 1, 8)
+        cv2.circle(drawn, wrist, 6, 1, -1)
+    return drawn > 0, {name: (float(x), float(y), 0.9) for name, (x, y) in points.items()}
+
+
+def hands_video(path: Path, *, seconds: float = 6.0, clear: tuple[tuple[float, float], ...] = ((2.0, 6.0),),
+                other: str | None = None, fps: float = 24.0) -> Path:
+    """A pale person standing in the middle with their hands on their thighs, held out only during
+    the `clear` spans (seconds). `other`: an orange one stands on the right ("stays"), or is on the
+    right for the first second and then on the left ("swaps")."""
+    import cv2
+    import numpy as np
+
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), fps, (320, 240))
+    assert writer.isOpened(), "this OpenCV cannot write an MP4"
+    drawn = {arms: person_drawn(FREE_ARMS if arms else HANDS_ON_THIGHS)[0] for arms in (True, False)}
+    for number in range(int(round(seconds * fps)) + 1):
+        now = number / fps + 1e-6
+        frame = np.zeros((240, 320, 3), np.uint8)
+        frame[drawn[any(begin <= now < end for begin, end in clear)]] = PALE
+        if other:
+            left = 5 if other == "swaps" and now >= 1.0 else 278
+            frame[60:210, left:left + 37] = ORANGE
+        writer.write(np.ascontiguousarray(frame[..., ::-1]))
+    writer.release()
+    return Path(path)
+
+
+def drawn_joints(frames):
+    """A stand-in for the Mac's joint finder on `hands_video`: their arms are out where the picture is pale there."""
+    import numpy as np
+
+    return [[person_drawn(FREE_ARMS if np.asarray(frame.convert("RGB"))[90, 235].min() > 150 else HANDS_ON_THIGHS)[1]]
+            for frame in frames]

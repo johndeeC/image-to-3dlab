@@ -53,7 +53,7 @@ if str(REPO) not in sys.path:
 
 import moves_api
 
-from image_to_3dlab import host, video_copy_glb, video_frames, video_people
+from image_to_3dlab import host, video_copy_glb, video_frames, video_hands, video_people
 from image_to_3dlab.host import venv_python
 from image_to_3dlab.provenance import (
     ACTIONMESH_USE_LIMIT,
@@ -460,9 +460,124 @@ def plan(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, A
     facts = video_frames.probe(video)
     part = fit_part(request, facts, engine)
     seen = people_at(video, request["start"], request["person"])
+    # only when the model will be built from the first frame: a model they already have keeps its own hands
+    overlap = [] if has_model else hands_over_body(seen["frame"], seen["shapes"])
     return {"video": {"path": request["video"], **facts}, **part, "fps": engine.fps,
             "people": seen["people"], "person": seen["person"], "choose_person": seen["choose"],
-            "use_limit": USE_LIMIT, "model_hint": MODEL_HINT}
+            "hands_over_body": overlap, "use_limit": USE_LIMIT, "model_hint": MODEL_HINT}
+
+
+# ----------------------------------------------------------------------------- a better start
+#
+# "From a video" builds the model from the first frame, and a hand lying over the body there is
+# built stuck to it (`image_to_3dlab/video_hands.py`). `plan` says whose hands are; `better_start`
+# looks for the nearest moment with both hands clear. It is a suggestion: nothing here refuses,
+# changes or starts anything, and a copy onto a model you already have never asks.
+
+LOOK_BACK, LOOK_AHEAD = 1.5, 4.0       # seconds either side of the start a better one is looked for
+LOOK_FPS = 10                          # ten looks a second, so the answer is a tidy tenth
+HANDS_WORDS = "A hand overlaps the body at the start, so it may stretch when it moves away."
+
+
+def find_joints(frames: list[Any]) -> list[list[dict[str, Any]]] | None:
+    """Everybody's joints in each picture (`video_hands.find_joints`). Here by name so a test can
+    stand in for the Mac's finder."""
+    return video_hands.find_joints(frames)
+
+
+def hands_over_body(frame: Any, shapes: list[Any]) -> list[int]:
+    """Whose hands lie over their body in this frame, as numbers from the left (`people_at`).
+    Empty when nobody's do, and when it cannot be told."""
+    joints = find_joints([frame]) if shapes else None
+    if not joints:
+        return []
+    looks = [video_hands.look(joints[0], mine, _others(shapes, number)) for number, mine in enumerate(shapes)]
+    return [number for number, one in enumerate(looks, start=1) if one is not None and one.state == "touching"]
+
+
+def _others(shapes: list[Any], number: int) -> Any:
+    """Everybody's outline but one person's, together."""
+    import numpy as np
+
+    return np.logical_or.reduce([np.zeros(shapes[number].shape, bool), *shapes[:number], *shapes[number + 1:]])
+
+
+def better_start(output: Path, raw: Any, engine: CopyEngine = ACTIONMESH) -> dict[str, Any]:
+    """A better moment to start "From a video", for the form and for agents: {start (as asked),
+    hands_over_body, better, words}. `better` is None, or what to ask for instead: {start,
+    seconds (None when no length was asked for), person (their number there: people can swap
+    sides)}. `words` is None when the hands are clear already. It takes a few seconds, and only
+    when a hand is over the body. ValueError (or VideoProblem) says what is wrong with the request."""
+    request = clean_request({**raw, "model": "not-yet.glb"} if isinstance(raw, dict) else raw, engine)
+    source = resolve(output, request["video"], video_frames.VIDEO_SUFFIXES, "a video")
+    facts = video_frames.probe(source)
+    fit_part(request, facts, engine)
+    seen = people_at(source, request["start"], request["person"])
+    if seen["choose"]:
+        raise video_frames.VideoProblem(seen["choose"])
+    person = seen["person"] or 1
+    told: dict[str, Any] = {"start": request["start"], "hands_over_body": False, "better": None, "words": None}
+    if person not in hands_over_body(seen["frame"], seen["shapes"]):
+        return told
+    found = _nearest_clear(source, request, person, facts, engine)
+    if found is None:
+        return told | {"hands_over_body": True, "words": f"{HANDS_WORDS} No better moment was found close by."}
+    later = round(found["start"] - request["start"], 2)
+    skipped = f", which skips {later:g} s of the move" if later > 0 else ""
+    return told | {"hands_over_body": True, "better": found,
+                   "words": f"{HANDS_WORDS} Both hands are clear at {found['start']:g} s{skipped}."}
+
+
+def canvas_better_words(told: dict[str, Any], person: Any = None, seconds: Any = None) -> str:
+    """What to set on a Video box to take the suggestion, naming only what changes. '' without one."""
+    better = told["better"]
+    if not better:
+        return ""
+    sets = [f"Start to {better['start']:g}"]
+    if better["seconds"] is not None and better["seconds"] != seconds:
+        sets.append(f"Length to {better['seconds']:g}")
+    if better["person"] is not None and better["person"] != person:
+        sets.append(f"Who to copy to {better['person']}")
+    listed = sets[0] if len(sets) == 1 else ", ".join(sets[:-1]) + " and " + sets[-1]
+    return f"To start there, set {listed} on the Video box."
+
+
+def _nearest_clear(source: Path, request: dict[str, Any], person: int, facts: dict[str, Any],
+                   engine: CopyEngine) -> dict[str, Any] | None:
+    """The nearest moment to start from with the person's hands clear, looking both ways."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    start = request["start"]
+    back = int(min(LOOK_BACK, start) * LOOK_FPS + 1e-6)
+    ahead = int(min(LOOK_AHEAD, float(facts["seconds"]) - engine.min_seconds - start) * LOOK_FPS + 1e-6)
+    if back + ahead < 1:
+        return None
+    begin = round(start - back / LOOK_FPS, 2)
+    frames = video_frames.read_frames(source, begin, (back + ahead) / LOOK_FPS, LOOK_FPS)
+    with ThreadPoolExecutor(2) as both:         # two programs of the Mac's own, side by side
+        people, joints = both.submit(find_people, frames), both.submit(find_joints, frames)
+        found, bodies = people.result(), joints.result()
+    if not found or not bodies:
+        return None
+    options = []
+    # forwards from the start, then backwards from it: the same walk with the frames turned round
+    for step, order in ((1, range(back, len(frames))), (-1, range(back, -1, -1))):
+        at = list(order)
+        followed = video_people.follow([frames[k] for k in at], [found[k] for k in at], person, LOOK_FPS, to_the_end=False)
+        looks = [video_hands.look(bodies[k], *shapes) if kind == "good" else None
+                 for k, shapes, kind in zip(at, followed.shapes, followed.kinds)]
+        pick = video_hands.best(looks, LOOK_FPS)
+        if pick is None:
+            continue
+        there = video_people.people_in(found[at[pick]])
+        mine = followed.shapes[pick][0]
+        number = max(range(len(there)), key=lambda one: int((there[one] & mine).sum())) + 1
+        moment = round(start + step * pick / LOOK_FPS, 2)
+        left = math.floor((float(facts["seconds"]) - moment) * 10 + 1e-6) / 10
+        seconds = None if request["seconds"] is None else min(request["seconds"], left)
+        options.append((pick, step, {"start": moment, "seconds": seconds, "person": number if len(there) > 1 else None}))
+    # the nearest; as near both ways, the earlier one, since it skips nothing they picked
+    return min(options, key=lambda one: one[:2])[2] if options else None
 
 
 # ----------------------------------------------------------------------------- the record

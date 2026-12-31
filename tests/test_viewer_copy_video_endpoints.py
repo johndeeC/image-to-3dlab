@@ -28,7 +28,13 @@ import copy_video_stand_in
 import generate_api
 import tool_jobs
 from glb_fixtures import plain_model_glb
-from video_fixtures import blob_video, colour_finder, two_people_video
+from video_fixtures import (
+    blob_video,
+    colour_finder,
+    drawn_joints,
+    hands_video,
+    two_people_video,
+)
 
 from image_to_3dlab import provenance
 from image_to_3dlab.blender import find_blender
@@ -372,3 +378,42 @@ def test_the_first_frame_tool_takes_the_person(studio, tmp_path, monkeypatch):
     assert "Pick which one to copy" in wait(studio, f"/api/tool/{job['job_id']}/status")["error"]
     status, job = call(studio, "POST", "/api/tool/frame", {"video": kept["video"], "person": 2})
     assert wait(studio, f"/api/tool/{job['job_id']}/status")["status"] == "done"
+
+
+# ----------------------------------------------------------------------------- a better start
+
+def hands_on_the_body(studio, tmp_path, monkeypatch, **video):
+    monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
+    monkeypatch.setattr(actionmesh_api, "find_joints", drawn_joints)
+    status, kept = upload(studio, name="Standing.mp4", data=hands_video(tmp_path / "hands.mp4", **video).read_bytes())
+    assert status == 200, kept
+    return kept["video"]
+
+
+def test_a_better_start_is_answered_and_a_bad_request_is_refused_in_words(studio, tmp_path, monkeypatch):
+    video = hands_on_the_body(studio, tmp_path, monkeypatch)
+    status, told = call(studio, "POST", "/api/copy-video/check", {"video": video})
+    assert status == 200 and told["hands_over_body"] == [1]
+    status, told = call(studio, "POST", "/api/copy-video/better-start", {"video": video})
+    assert status == 200 and told["better"] == {"start": 2.1, "seconds": None, "person": None}
+    assert not studio.manager.busy()
+    for body, words in (({"video": "../secret.mp4"}, "video"), ({}, "pick a video"), ({"video": video, "start": 40}, "The video is")):
+        status, told = call(studio, "POST", "/api/copy-video/better-start", body)
+        assert status == 422 and words in told["error"], told
+
+
+def test_checking_a_canvas_says_what_to_set_and_never_refuses_for_it(studio, tmp_path, monkeypatch):
+    video = hands_on_the_body(studio, tmp_path, monkeypatch, other="swaps")
+
+    def graph(**settings):
+        boxes = [{"id": "v1", "type": "video", "x": 0, "y": 0, "settings": {"file": video, "person": 1, **settings}},
+                 {"id": "m1", "type": "model", "x": 200, "y": 0, "settings": {"engine": "pixal3d"}},
+                 {"id": "c1", "type": "copyvideo", "x": 400, "y": 0, "settings": {}}]
+        return {"name": "Fight", "nodes": boxes, "edges": [{"from": "v1", "to": "m1"}, {"from": "m1", "to": "c1"}]}
+    status, told = call(studio, "POST", "/api/graphs/check", graph(seconds=5))
+    assert status == 200, told
+    assert told["plan"][-1] == ("A hand overlaps the body at the start, so it may stretch when it moves away. Both hands are clear at "
+                                "2.1 s, which skips 2.1 s of the move. To start there, set Start to 2.1, Length to 3.9 and Who to copy "
+                                "to 2 on the Video box.")
+    status, told = call(studio, "POST", "/api/graphs/check", graph(start=2.1, seconds=3.8, person=2))
+    assert status == 200 and not any("hand" in line for line in told["plan"])

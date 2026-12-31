@@ -10,7 +10,13 @@ from test_viewer_copy_video_endpoints import (  # noqa: F401  (the fixture)
     MODEL,
     studio,
 )
-from video_fixtures import blob_video, colour_finder, two_people_video
+from video_fixtures import (
+    blob_video,
+    colour_finder,
+    drawn_joints,
+    hands_video,
+    two_people_video,
+)
 
 from image_to_3dlab import mcp_server as ms
 
@@ -149,3 +155,22 @@ def test_an_agent_is_told_who_is_in_the_video_and_must_ask_the_user(agent, tmp_p
     assert done["status"] == "done"
     alone = ms.add_video(agent, video_path=str(blob_video(tmp_path / "hop.mp4", seconds=3)))
     assert "people" not in alone and "ask_user" not in alone                       # one subject: nothing new to say
+
+
+def test_an_agent_is_offered_a_better_start_and_must_ask_before_taking_it(agent, tmp_path, monkeypatch):
+    import actionmesh_api
+
+    monkeypatch.setattr(actionmesh_api, "find_people", colour_finder)
+    monkeypatch.setattr(actionmesh_api, "find_joints", drawn_joints)
+    video = str(hands_video(tmp_path / "Fight.mp4", other="swaps"))
+    unpicked = ms.add_video(agent, video_path=video)
+    assert "hands" not in unpicked and "better_start" not in unpicked              # first, who
+    out = ms.add_video(agent, video_path=video, person=1, seconds=2)
+    assert out["better_start"] == {"start": 2.1, "seconds": 2, "person": 2}
+    assert out["hands"].startswith("A hand overlaps the body at the start") and "never change it for them" in out["hands"]
+    taken = ms.add_video(agent, video_path=video, **out["better_start"])
+    assert "hands" not in taken and taken["start"] == 2.1 and taken["person"] == 2
+    # onto a model they already have, the first frame's hands do not matter: nothing is said, nothing looked for
+    monkeypatch.setattr(actionmesh_api, "better_start", lambda *a, **k: pytest.fail("looked for a better start"))
+    onto = ms.copy_video(agent, asset_id=knight(agent), video_path=video, person=1, seconds=2)
+    assert "hands" not in onto and "better_start" not in onto and "Nothing has run" in onto["to_start"]

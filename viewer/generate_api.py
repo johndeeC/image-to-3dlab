@@ -2914,7 +2914,7 @@ class Handler(SimpleHTTPRequestHandler):
                 node, mode = (body.get("node"), body.get("mode", "all")) if "graph" in body else (None, "all")
                 plan = self._graphs().plan(graph, node, mode)
                 self._canvas_people(plan)
-                self._send_json(200, {"plan": graph_api.describe_plan(plan)})
+                self._send_json(200, {"plan": graph_api.describe_plan(plan) + self._canvas_hands(plan)})
             elif parts[3] == "delete":
                 graph_api.delete_graph(OUTPUT_ROOT, parts[2])
                 self._send_json(200, {"id": parts[2], "deleted": True})
@@ -3159,6 +3159,9 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if parts == ["api", "copy-video", "check"]:
             self._copy_video("check")
+            return
+        if parts == ["api", "copy-video", "better-start"]:
+            self._copy_video("better-start")
             return
         if parts == ["api", "copy-video", "upload"]:
             self._copy_video("upload")
@@ -4859,11 +4862,35 @@ class Handler(SimpleHTTPRequestHandler):
                     except actionmesh_api.video_frames.VideoProblem as problem:
                         raise ValueError(f"{problem} Set Who to copy on the Video or Copy a video box.") from None
 
+    @staticmethod
+    def _canvas_hands(plan) -> list[str]:
+        """Lines for the canvas's check when a 3D model will be built from a video's first frame and
+        a hand lies over the body there: which start is better, and what to set. Never a refusal."""
+        if not any("model" in stage.steps for stage in plan.stages):
+            return []
+        lengths = {(s.get("video"), s.get("start", 0)): s.get("seconds") for s in (stage.copy_settings for stage in plan.stages) if s}
+        lines, asked = [], set()
+        for stage in plan.stages:
+            ask = stage.video_settings
+            key = (ask.get("video"), ask.get("start", 0), ask.get("person"))
+            if not key[0] or key in asked:
+                continue
+            asked.add(key)
+            try:
+                told = actionmesh_api.better_start(OUTPUT_ROOT, {**ask, "seconds": lengths.get(key[:2])})
+            except ValueError:
+                continue              # what is wrong with the video is said by the run's own checks
+            if told["words"]:
+                lines.append(" ".join([told["words"], actionmesh_api.canvas_better_words(told, key[2], lengths.get(key[:2]))]).strip())
+        return lines
+
     def _copy_video(self, action: str) -> None:
         """Copy a video (viewer/actionmesh_api.py). `upload`: a video in field `file`, kept once it
         passes every check. `check`: {video, model?, start?, seconds?, person?} answers the part that
         would be copied, how long it should take, who is in its first frame (`people`) and the
-        licence words, and starts nothing. `start`: {model, video, start?, seconds?, seed?, person?}
+        licence words, and starts nothing. `better-start`: {video, start?, seconds?, person?} answers the
+        nearest moment with both hands clear of the body, when they are not at the start: only for a
+        model built from the video, and only ever a suggestion. `start`: {model, video, start?, seconds?, seed?, person?}
         copies it; with two or more people in the picture and no `person` it is refused in words. It is an Animate job: status, events
         and cancel are the Animate ones (`/api/animate/<id>/...`). Never downloads: with the
         engine missing it answers 503 and points at Setup."""
@@ -4893,6 +4920,9 @@ class Handler(SimpleHTTPRequestHandler):
             engine = actionmesh_api.pick_engine(str(payload.get("engine") or "") or None)
             if action == "check":
                 self._send_json(200, actionmesh_api.plan(OUTPUT_ROOT, payload, engine))
+                return
+            if action == "better-start":
+                self._send_json(200, actionmesh_api.better_start(OUTPUT_ROOT, payload, engine))
                 return
             actionmesh_api.clean_request(payload, engine)   # a bad request is refused before "busy" or "not set up"
         except ValueError as exc:

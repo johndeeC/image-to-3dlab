@@ -24,6 +24,8 @@ from video_fixtures import (
     blob_video,
     bright_cut,
     colour_finder,
+    drawn_joints,
+    hands_video,
     two_people_video,
 )
 
@@ -579,3 +581,81 @@ def test_a_big_first_frame_is_looked_at_at_the_size_the_copy_reads(tmp_path, mon
     told = api.people_at(tmp_path / "unused.mp4", 0.0, 2, frame=big)
     assert seen == [(1024, 768)] and told["person"] == 2
     assert [shape.shape for shape in told["shapes"]] == [(1536, 2048)] * 2 and told["shapes"][1][700, 1500]
+
+
+# ----------------------------------------------------------------------------- a better start
+
+def hands_in(tmp_path, monkeypatch, **video):
+    output, _, ask = studio_in(tmp_path)
+    hands_video(output / ask["video"], **video)
+    monkeypatch.setattr(api, "find_people", colour_finder)
+    monkeypatch.setattr(api, "find_joints", drawn_joints)
+    return output, {"video": ask["video"]}
+
+
+def test_a_hand_on_the_body_at_the_start_is_told_only_when_the_model_comes_from_the_video(tmp_path, monkeypatch):
+    output, ask = hands_in(tmp_path, monkeypatch)
+    assert api.plan(output, ask)["hands_over_body"] == [1]
+    assert api.plan(output, {**ask, "start": 3})["hands_over_body"] == []
+
+    def never(frames):
+        raise AssertionError("a model they already have keeps its own hands: nobody looks")
+    monkeypatch.setattr(api, "find_joints", never)
+    model = "finish/knight__finish__20261230-100000/knight_20k.glb"
+    assert api.plan(output, {**ask, "model": model})["hands_over_body"] == []
+    assert api.need_person(output, ask["video"]) is None                      # nor do the checks a run makes
+
+
+def test_the_nearest_moment_with_both_hands_clear_is_offered_with_what_it_skips(tmp_path, monkeypatch):
+    output, ask = hands_in(tmp_path, monkeypatch, clear=((2.0, 3.0), (4.0, 6.0)))
+    told = api.better_start(output, ask)
+    # 2.1, not 2.0: at 2.0 the hands are still on their way out, and a hand on the move is a blur
+    assert told["hands_over_body"] and told["better"] == {"start": 2.1, "seconds": None, "person": None}
+    assert told["words"] == ("A hand overlaps the body at the start, so it may stretch when it moves away. "
+                             "Both hands are clear at 2.1 s, which skips 2.1 s of the move.")
+    earlier = api.better_start(output, {**ask, "start": 3.4})                 # 2.9 is nearer than 4.0
+    assert 2.0 <= earlier["better"]["start"] <= 2.9 and "skips" not in earlier["words"]
+    assert api.plan(output, {**ask, "start": earlier["better"]["start"]})["hands_over_body"] == []
+    clear = api.better_start(output, {**ask, "start": 4.5})
+    assert clear == {"start": 4.5, "hands_over_body": False, "better": None, "words": None}
+
+
+def test_a_length_that_no_longer_fits_is_shortened_and_one_that_fits_is_kept(tmp_path, monkeypatch):
+    output, ask = hands_in(tmp_path, monkeypatch, clear=((2.0, 6.0),))
+    assert api.better_start(output, {**ask, "seconds": 3})["better"]["seconds"] == 3
+    better = api.better_start(output, {**ask, "seconds": 5.5})["better"]
+    assert better["start"] == 2.1 and 3.8 <= better["seconds"] <= 4.0
+    assert api.plan(output, {**ask, **{k: v for k, v in better.items() if v is not None}})["seconds"] == better["seconds"]
+
+
+def test_with_no_better_moment_close_by_it_says_so_and_offers_nothing(tmp_path, monkeypatch):
+    output, ask = hands_in(tmp_path, monkeypatch, clear=((5.0, 6.0),))         # too late: under 1.5 s would be left
+    told = api.better_start(output, ask)
+    assert told["better"] is None and told["words"].endswith("when it moves away. No better moment was found close by.")
+
+
+def test_the_same_person_is_kept_when_the_two_have_swapped_sides(tmp_path, monkeypatch):
+    output, ask = hands_in(tmp_path, monkeypatch, other="swaps")
+    with pytest.raises(video_frames.VideoProblem, match="Pick which one to copy"):
+        api.better_start(output, ask)
+    assert api.plan(output, ask)["hands_over_body"] == [1]                      # the pale one, on the left at the start
+    better = api.better_start(output, {**ask, "person": 1})["better"]
+    assert better["person"] == 2 and better["start"] == 2.1
+    there = api.plan(output, {**ask, "start": better["start"], "person": better["person"]})
+    assert there["hands_over_body"] == [] and there["person"] == 2
+
+
+def test_without_the_mac_s_finders_nothing_is_said_about_hands(tmp_path):
+    output, _, ask = studio_in(tmp_path)
+    hands_video(output / ask["video"])
+    assert api.plan(output, {"video": ask["video"]})["hands_over_body"] == []
+    assert api.better_start(output, {"video": ask["video"]})["words"] is None
+
+
+def test_what_to_set_on_a_canvas_names_only_what_changes():
+    said = lambda better, *now: api.canvas_better_words({"better": better}, *now)
+    assert said({"start": 2.0, "seconds": None, "person": None}) == "To start there, set Start to 2 on the Video box."
+    assert said({"start": 2.5, "seconds": 3.0, "person": 2}, 1, 4) == (
+        "To start there, set Start to 2.5, Length to 3 and Who to copy to 2 on the Video box.")
+    assert said({"start": 2.5, "seconds": 4, "person": 1}, 1, 4) == "To start there, set Start to 2.5 on the Video box."
+    assert said(None) == ""

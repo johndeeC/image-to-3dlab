@@ -53,6 +53,33 @@ A video it cannot follow is refused in seconds, in words, before the long part:
 | The picked person goes missing | "The person you picked could not be found from 2.4 s into the part. Pick a part where they stay in view, or pick someone else." |
 | The picked person is stuck to someone | "The person you picked is too close to someone else to tell them apart, from 1.8 s into the part for over 0.5 s. Pick a part where they stand apart more, or pick someone else." |
 
+## A better start
+
+Only for **From a video**, where the model is built from the first frame. A 3D engine cannot see a
+gap that is not in the picture, so a hand hanging against the thigh is built joined to it, and
+stretches like chewing gum when it moves away.
+
+- **It says so, and offers one button**: "A hand overlaps the body at the start, so it may stretch
+  when it moves away. Both hands are clear at 3.9 s, which skips 3.9 s of the move." and **Start at
+  3.9 s**. Press it and Start changes, with Length if it no longer fits, and your pick stays on
+  the same person even if the two have swapped sides. Leave it and nothing changes.
+- **Where it looks**: up to 4 seconds after your start and 1.5 before, ten times a second. The nearest
+  moment wins, not the prettiest, and in it the picture where the hands move least, since a blurred
+  hand builds badly. Moments where someone else touches the person are passed over. With none
+  good, it says that instead.
+- **How it tells**: the Mac finds the elbows and wrists (Apple Vision, macOS 14 or newer), and a
+  ring is drawn round each hand. A hand held out has only its forearm crossing the ring; a hand
+  on the body has body most of the way round. Only a hanging, nearly straight arm counts: a fist
+  held up in front of the chest overlaps too, but the 3D engine builds the air behind it.
+- **It is a hint, not a verdict.** We built 12 models from fight clips to check it. Of the 5 it
+  warned about, 3 had a hand on or almost on the thigh, and 2 were fine (both in the middle of a high kick). None
+  of the 7 it let through had a hand stuck to the body.
+- **When it cannot tell** (a hand hidden behind the body, an animal, a thing) it says nothing.
+- **It takes about 5 seconds**, only when a hand is over the body, and you can start meanwhile.
+- **Not on a model you have**: its hands are its own, and another start would not match its pose.
+- On a **canvas**, checking it says what to set on the Video box. **Agents** get `better_start` from
+  `add_video` and are told to ask you, never to change it for you.
+
 ## More than one person
 
 It can only follow one. With two people in the picture it used to copy one and leave the other

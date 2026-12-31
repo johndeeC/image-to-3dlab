@@ -429,10 +429,11 @@ class Followed:
     colours: Colours                  # what the person wears, and what the others wear
 
 
-def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float) -> Followed:
+def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float, to_the_end: bool = True) -> Followed:
     """Follow person `person` (from 1, left to right in the first frame) through every frame.
     `found` is what `find_people` answered. `VideoProblem` when the pick names nobody, or the
-    person is lost or stuck to somebody else for longer than `SPELL` seconds."""
+    person is lost or stuck to somebody else for longer than `SPELL` seconds. With
+    `to_the_end=False` such a stretch is no problem: the answer stops at the last good frame before it."""
     import numpy as np
 
     if len(frames) != len(found):
@@ -490,6 +491,8 @@ def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float) -
             run += 1
         if run > most:
             begun = number - run + 1
+            if not to_the_end:
+                return Followed(shapes[:begun], kinds[:begun], colours)
             if all(seen == "lost" for seen in kinds[begun:]):
                 raise VideoProblem(f"The person you picked could not be found from {_at(begun, fps)}. "
                                    "Pick a part where they stay in view, or pick someone else.")

@@ -108,7 +108,7 @@ USED = {"api/chains", "api/chains/*/cancel", "api/setup/*/download", "api/reveal
         "api/sound", "api/sound/*/keep", "api/sound/*/cancel", "api/sounds/*/set", "api/footsteps",
         "api/sound/layers/split", "api/sound/layers/add", "api/sound/layers/save",
         "api/animate/moves/import", "api/moves", "api/animate/*/cancel",
-        "api/copy-video", "api/copy-video/check", "api/copy-video/upload",
+        "api/copy-video", "api/copy-video/check", "api/copy-video/better-start", "api/copy-video/upload",
         "api/voice", "api/voice/join", "api/music"}
 
 
@@ -1069,21 +1069,43 @@ def _people_told(part: dict[str, Any]) -> dict[str, Any]:
     return told
 
 
+BETTER_START = ("This matters only when the 3D model is built from this video (a canvas `video` box), not when copying onto "
+                "a model the user has. Tell the user, and ask before changing the start; never change it for them. Then "
+                "pass better_start's start, and its seconds and person when they are given.")
+
+
+def _hands_told(studio: Studio, ask: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    """When a hand lies over the body in the first frame: what that does, and a better moment to
+    start. Looked for only once it is known who is copied."""
+    if part.get("choose_person") or (part.get("person") or 1) not in (part.get("hands_over_body") or []):
+        return {}
+    told = studio.post_json("api/copy-video/better-start", ask)
+    if not told.get("words"):
+        return {}
+    better = {key: value for key, value in (told.get("better") or {}).items() if value is not None}
+    return {"hands": f"{told['words']} {BETTER_START if better else ''}".strip(), **({"better_start": better} if better else {})}
+
+
+def _send_video(studio: Studio, video_path: str | None) -> dict[str, Any]:
+    """Send a video on this machine to the studio, which keeps it once it passes every check."""
+    upload = _upload(video_path, VIDEO_KINDS)
+    if upload is None:
+        raise StudioError("Give video_path: an MP4, MOV or WEBM on this machine.")
+    return studio.post("api/copy-video/upload", files={"file": upload})
+
+
 def add_video(studio: Studio, *, video_path: str, start: float | None = None,
               seconds: float | None = None, person: int | None = None) -> dict[str, Any]:
     """Bring a video on this machine into the studio and say whether Copy a video can use it:
     how long it is, the part that would be copied, who is in it and about how long that takes.
     Starts nothing."""
-    upload = _upload(video_path, VIDEO_KINDS)
-    if upload is None:
-        raise StudioError("Give video_path: an MP4, MOV or WEBM on this machine.")
-    kept = studio.post("api/copy-video/upload", files={"file": upload})
+    kept = _send_video(studio, video_path)
     ask = {"video": kept["video"], **({"start": start} if start is not None else {}),
            **({"seconds": seconds} if seconds is not None else {}), **({"person": person} if person is not None else {})}
     part = studio.post_json("api/copy-video/check", ask)
     return {"video": kept["video"], "video_seconds": kept.get("seconds"), "size": [kept.get("width"), kept.get("height")],
             "start": part["start"], "seconds": part["seconds"], "frames": part["frames"], "estimate": part["estimate"],
-            **_people_told(part), "tell_user": COPY_VIDEO_NOTE,
+            **_people_told(part), **_hands_told(studio, ask, part), "tell_user": COPY_VIDEO_NOTE,
             "next": "copy_video(asset_id, video=<this video>) copies it onto a model the user has, which must be "
                     "standing like the first frame. Or put it in a canvas `video` box (box_types): a 3D model built "
                     "from that box starts in the right pose."}
@@ -1102,7 +1124,7 @@ def copy_video(studio: Studio, *, asset_id: str, video: str | None = None, video
     if not model:
         raise StudioError("That asset has no 3D model yet. continue_asset makes one.")
     if video_path and not video:
-        video = add_video(studio, video_path=video_path, start=start, seconds=seconds, person=person)["video"]
+        video = _send_video(studio, video_path)["video"]
     if not video:
         raise StudioError("Give video_path (a video on this machine) or video (what add_video answered).")
     body: dict[str, Any] = {"model": model, "video": video}
@@ -2115,7 +2137,8 @@ def build_server(studio: Studio | None = None):
         here, in words, if it is too short or is not a video. Starts nothing. When the first frame of the part
         shows two or more people the answer lists them (`people`: number, where, box) and `ask_user`: put that
         question to the user and never pick for them; their answer is `person` (1 is the one on the left),
-        here, on copy_video and on a canvas box. Found by the Mac's own people finder; nothing leaves the machine. The answer's `video` goes to
+        here, on copy_video and on a canvas box. When a hand lies over the body in that frame it says so in `hands`,
+        with a better moment in `better_start` if there is one: ask the user, never change the start for them. Found by the Mac's own people finder; nothing leaves the machine. The answer's `video` goes to
         copy_video, or into a canvas `video` box. Research and learning use only, never for money: Meta's licence
         does not let the user sell what Copy a video makes, or use it in a game they make money from. Tell them."""
         return safe(lambda: add_video(studio, video_path=video_path, start=start, seconds=seconds, person=person))
