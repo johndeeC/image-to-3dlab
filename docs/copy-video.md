@@ -213,4 +213,8 @@ Not tried: a real filmed video with a busy background, or a subject that turns r
 Against outlines drawn by hand on four of the videos, the cut-out agreed 93 to 98% on average,
 and 81% on the worst single frame (one fencer lying on the floor). What is left to see by eye:
 the other fencer's blade across the picked one's back for a few frames, and a stub of their
-own sword at the hand. Not tried through the engine yet, and not on two people dressed alike.
+own sword at the hand. Then through the engine: two of those parts copied onto a game
+character came out as close to the video as with outlines cut by hand (within 1 cm of it, on a
+body 180 cm tall). Someone walking in later was checked on three of the
+films, changed so the second fencer appears part-way: the first was followed to the end each
+time, with at most 0.5% of the other left in. Not tried: two people dressed alike on film.

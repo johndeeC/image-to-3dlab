@@ -51,6 +51,7 @@ STAYS = 0.25                  # seconds somebody new must be there to count as h
 REACH = 0.008                 # how far past the person's shape the remover's edge may run, as a share of the longer side
 THUMB = 112                   # the longer side of a person's small picture, in pixels
 TOUCHING = 0.35               # a shape that covers this much of two people at once is both of them, merged
+MOSTLY = 0.5                  # a second shape is the person's too when this much of it lies where they just were
 WORN = 0.002                  # a colour the person wears: this share of them is that colour, or more
 STICK = 0.02                  # thinner than this (half its width, against the person's size)...
 LONG = 0.12                   # ...and longer than this is a stick or a blade, not a part of the person
@@ -542,19 +543,23 @@ def follow(frames: list[Any], found: list[list[Any]], person: int, fps: float) -
 
 
 def _whose(found: list[Any], last_mine: Any, last_theirs: Any, lean: Any, trust: float) -> tuple[Any, Any]:
-    """Sort the shapes found in one frame into (the person, everybody else). A shape lying where
-    the person just was is theirs, unless more of it lies where the others were or it is in the
-    others' colours. A shape touching nobody's last place is the person only when nothing else
-    is, it is the nearer to where they were, and it is not in the others' colours."""
+    """Sort the shapes found in one frame into (the person, everybody else). The shape that lies
+    most where the person just was is theirs, unless more of it lies where the others were or it
+    is in the others' colours. Any other shape is theirs too (a leg the finder split off) only
+    when most of it lies there: somebody who arrives touching them overlaps a little as well. A
+    shape touching nobody's last place is the person only when nothing else is, it is the nearer
+    to where they were, and it is not in the others' colours."""
     import cv2
     import numpy as np
 
     mine, theirs = np.zeros(last_mine.shape, bool), np.zeros(last_mine.shape, bool)
     apart = []
+    most = max((_area(shape & last_mine) for shape in found), default=0)
     for shape in found:
         on_mine, on_theirs = _area(shape & last_mine), _area(shape & last_theirs)
         colour = trust * (float((lean[shape] > 0).mean()) * 2.0 - 1.0)
-        if on_mine and (on_mine - on_theirs) / _area(shape) + colour >= 0:
+        needs = 0.0 if on_mine == most else MOSTLY
+        if on_mine and (on_mine - on_theirs) / _area(shape) + colour >= needs:
             mine |= shape
         elif on_mine or on_theirs:
             theirs |= shape

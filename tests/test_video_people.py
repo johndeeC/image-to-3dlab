@@ -226,6 +226,25 @@ def test_somebody_walking_in_later_counts_once_they_stay_a_moment():
     assert vp.joined_at([[]] + [both] * 9, 12) is None                                    # it started with nobody
 
 
+def test_someone_new_who_arrives_touching_the_person_is_not_taken_for_part_of_them():
+    """Seen on a real film: the newcomer's arm already lay on the person when they were first found."""
+    frames = [two_people_frame(gap=0)] * 9
+    person, new = shape((240, 320), (40, 200, 110, 160)), shape((240, 320), (40, 200, 160, 210))
+    reaching = new | shape((240, 320), (90, 100, 150, 160))
+    found = [[person.astype(np.float32)]] * 4 + [[(person & ~reaching).astype(np.float32), reaching.astype(np.float32)]] * 5
+    followed = vp.follow(frames, found, 1, 12)
+    for mine, theirs in followed.shapes[4:]:
+        assert not (mine & new).any() and (theirs & new).sum() == new.sum()
+
+
+def test_a_leg_the_finder_split_off_is_still_the_person_s():
+    body, leg = shape((240, 320), (40, 150, 110, 160)), shape((240, 320), (150, 200, 110, 130))
+    whole = (body | leg).astype(np.float32)
+    found = [[whole]] * 3 + [[body.astype(np.float32), leg.astype(np.float32)]] * 2
+    followed = vp.follow([two_people_frame(gap=0)] * 5, found, 1, 12)
+    assert (followed.shapes[-1][0] & leg).sum() == leg.sum() and not followed.shapes[-1][1].any()
+
+
 def test_the_cut_out_shows_only_the_person_and_keeps_the_remover_s_edge():
     frame = two_people_frame()
     mine, theirs = vp.people_in(colour_finder([frame])[0])

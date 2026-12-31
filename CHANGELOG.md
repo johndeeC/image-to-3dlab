@@ -20,6 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as takes it. It moves by many loose joints, not a skeleton, so ready-made moves cannot be
   played on it. Needs the Copy a video engine (Meta ActionMesh V2, 5.35 GB) from Setup; Apple
   Silicon only. 4 seconds of video take about a minute on an M5 Max. See `docs/copy-video.md`.
+- **Copy a video** notices when a video shows more than one person and asks who to copy, with a
+  small picture of each. Only that person is followed; before, one was copied and the other
+  stood frozen, without a word. Someone who walks in later is left out too, and it says so. What
+  the person holds in a hand is left out. On a canvas it is **Who to copy** on the Video box;
+  agents are told who is there and ask you. It uses the Mac's own people finder: nothing to
+  install, and nothing leaves the machine.
 - Canvas: two new boxes. **Video** holds an uploaded video and hands on its first frame, cut
   out, as a picture. **Copy a video** takes a model or a game-ready model and makes it move;
   with no video of its own it copies the Video box at the start of its line, so
